@@ -1,7 +1,8 @@
 """
 Payroll computation: turn stored shifts into per-employee hours and pay for a
 date range, applying the configurable Ontario rules (unpaid break deduction,
-weekly overtime, vacation pay accrual), then render a CSV.
+weekly overtime, vacation pay accrual), then render a CSV or a condensed
+one-page printable summary.
 
 IMPORTANT LIMITATION (documented in the UI and README): overtime is a WEEKLY
 calculation. When an export range does not align to whole work weeks, the 44-hour
@@ -35,7 +36,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from . import repo
 from .models import Settings
-from .timeutil import hours_between, now_local, parse_iso, week_start_for
+from .timeutil import hours_between, now_local, parse_iso, week_end_for, week_start_for
 
 # Ontario ESA "three-hour rule": an employee who regularly works more than
 # three hours a day but is sent home early must still be paid at least three
@@ -415,27 +416,149 @@ def _row_flags(r: PayrollRow) -> str:
     return "; ".join(flags)
 
 
-def to_csv(rows: list[PayrollRow], start: date, end: date) -> str:
-    """Render payroll rows to a CSV string. Written with a UTF-8 BOM by the
-    caller so Excel opens accented names correctly."""
-    settings = repo.load_settings()
+_WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+                  "Saturday", "Sunday"]
+
+
+def _rules_text(settings: Settings) -> str:
+    """One-line statement of the pay rules in effect, for report headers."""
     ot = settings.overtime
     br = settings.break_rules
-    buf = io.StringIO()
-    writer = csv.writer(buf)
-
-    # --- Report header: what/when/assumptions, for the record ----------------
-    writer.writerow([f"Payroll export {start.isoformat()} to {end.isoformat()}"])
-    writer.writerow([f"Generated {now_local().strftime('%Y-%m-%d %H:%M')}"])
-    writer.writerow([
-        "Rules: overtime "
+    return (
+        "overtime "
         + (f"{ot.multiplier:g}x after {ot.weekly_threshold:g} h/week"
            if ot.enabled else "off")
         + "; unpaid break "
         + (f"{br.duration_minutes:g} min over {br.trigger_hours:g} h"
            if br.enabled else "off")
         + f"; minimum wage ${settings.min_wage.rate:.2f}"
-    ])
+    )
+
+
+def range_alignment_note(start: date, end: date, week_start_weekday: int) -> str | None:
+    """Warning when [start, end] splits a work week — overtime is weekly, so a
+    partial week can under-count it (see the module docstring). None if the
+    range covers whole work weeks only."""
+    starts_on_week = week_start_for(start, week_start_weekday) == start
+    ends_on_week = week_end_for(week_start_for(end, week_start_weekday)) == end
+    if starts_on_week and ends_on_week:
+        return None
+    first_day = _WEEKDAY_NAMES[week_start_weekday]
+    last_day = _WEEKDAY_NAMES[(week_start_weekday + 6) % 7]
+    return (f"Range splits a work week (weeks run {first_day}–{last_day}) — "
+            "overtime may be under-counted.")
+
+
+def _fmt_long_date(d: date) -> str:
+    """e.g. "Sep 1, 2026" (portable: no %-d, which Windows strftime lacks)."""
+    return f"{d:%b} {d.day}, {d.year}"
+
+
+@dataclass
+class DepartmentTotal:
+    department: str
+    hours: float
+    pay: float
+
+
+@dataclass
+class PayrollSummary:
+    """Everything the one-page printable summary shows, pre-totalled so the
+    template only formats. Money totals are summed in Decimal from the
+    per-employee cent amounts, so they match the CSV's TOTAL row exactly."""
+    period_label: str                 # "Sep 1, 2026 – Sep 14, 2026"
+    day_count: int
+    generated: str                    # "YYYY-MM-DD HH:MM"
+    rules: str
+    alignment_note: str | None
+    rows: list[PayrollRow]            # employees with any shift in range
+    shift_count: int                  # closed (paid) shifts
+    regular_hours: float
+    overtime_hours: float
+    regular_pay: float
+    overtime_pay: float
+    total_wages: float
+    vacation_pay: float
+    total_payable: float
+    departments: list[DepartmentTotal]
+    department_pay_total: float       # can differ from total_wages by cents (per-role rounding)
+    attention: list[str]              # human-readable review items, with names
+
+
+def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSummary:
+    """Condense computed payroll rows into the one-page summary."""
+    settings = repo.load_settings()
+    active = [r for r in rows if r.shift_details]
+
+    def dsum(values) -> Decimal:
+        return sum((_dec(v) for v in values), Decimal(0))
+
+    wages = dsum(r.total_pay for r in active)
+    vacation = dsum(r.vacation_pay for r in active)
+
+    dept_acc: dict[str, list] = {}   # department -> [hours, pay Decimal]
+    for r in active:
+        for rp in r.role_pay:
+            acc = dept_acc.setdefault(rp.department, [0.0, Decimal(0)])
+            acc[0] += rp.hours
+            acc[1] += _dec(rp.pay)
+    departments = sorted(
+        (DepartmentTotal(department=k, hours=round(v[0], 2), pay=_money(v[1]))
+         for k, v in dept_acc.items()),
+        key=lambda d: d.department.lower(),
+    )
+
+    def names(pred) -> list[str]:
+        return [r.name for r in active if pred(r)]
+
+    attention: list[str] = []
+    for label, who in (
+        ("Open shift(s) excluded from pay", names(lambda r: r.open_shift_count)),
+        ("Auto-closed shift(s) — verify times", names(lambda r: r.auto_clocked_out_count)),
+        (f"Shift(s) under {SHORT_SHIFT_HOURS:g}h — 3-hour rule may apply",
+         names(lambda r: r.short_shift_count)),
+        ("A role rated below minimum wage", names(lambda r: r.below_min_wage)),
+    ):
+        if who:
+            attention.append(f"{label}: {', '.join(who)}")
+
+    return PayrollSummary(
+        period_label=f"{_fmt_long_date(start)} – {_fmt_long_date(end)}",
+        day_count=(end - start).days + 1,
+        generated=now_local().strftime("%Y-%m-%d %H:%M"),
+        rules=_rules_text(settings),
+        alignment_note=range_alignment_note(
+            start, end, settings.overtime.week_start_weekday),
+        rows=active,
+        shift_count=sum(1 for r in active for d in r.shift_details
+                        if d.paid_hours is not None),
+        regular_hours=round(sum(r.regular_hours for r in active), 2),
+        overtime_hours=round(sum(r.overtime_hours for r in active), 2),
+        regular_pay=_money(dsum(r.regular_pay for r in active)),
+        overtime_pay=_money(dsum(r.overtime_pay for r in active)),
+        total_wages=_money(wages),
+        vacation_pay=_money(vacation),
+        total_payable=_money(wages + vacation),
+        departments=departments,
+        department_pay_total=_money(dsum(d.pay for d in departments)),
+        attention=attention,
+    )
+
+
+def to_csv(rows: list[PayrollRow], start: date, end: date) -> str:
+    """Render payroll rows to a CSV string. Written with a UTF-8 BOM by the
+    caller so Excel opens accented names correctly."""
+    settings = repo.load_settings()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+
+    # --- Report header: what/when/assumptions, for the record ----------------
+    writer.writerow([f"Payroll export {start.isoformat()} to {end.isoformat()}"])
+    writer.writerow([f"Generated {now_local().strftime('%Y-%m-%d %H:%M')}"])
+    writer.writerow(["Rules: " + _rules_text(settings)])
+    note = range_alignment_note(start, end, settings.overtime.week_start_weekday)
+    if note:
+        writer.writerow([f"WARNING: {note}"])
     writer.writerow([])
 
     # --- Main per-employee summary -------------------------------------------

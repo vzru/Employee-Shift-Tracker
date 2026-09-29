@@ -24,6 +24,8 @@
   {% if rows %}
   <a href="/admin/payroll/export?start={{ start }}&end={{ end }}"
      class="rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white hover:bg-emerald-500">Download CSV</a>
+  <a href="/admin/payroll/summary?start={{ start }}&end={{ end }}" target="_blank"
+     class="rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium text-slate-700 hover:bg-slate-50">Print summary</a>
   {% endif %}
 </form>
 

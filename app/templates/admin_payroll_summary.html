@@ -1,0 +1,233 @@
+<!doctype html>
+{# One-page printable payroll summary for the records. Standalone (does not
+   extend base.html) with its own inline print CSS, so it prints cleanly on a
+   single Letter page without the app chrome or a Tailwind rebuild. #}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Payroll summary {{ start }} to {{ end }}</title>
+  <link rel="icon" href="/static/favicon.ico">
+  <style>
+    @page { size: letter portrait; margin: 0.5in; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: #e2e8f0; color: #0f172a;
+      font: 10pt/1.35 "Segoe UI", Arial, sans-serif;
+      -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    }
+    .toolbar {
+      display: flex; gap: 8px; justify-content: center; padding: 12px;
+    }
+    .toolbar button, .toolbar a {
+      font: inherit; font-size: 11pt; padding: 6px 16px; border-radius: 6px;
+      border: 1px solid #94a3b8; background: #fff; color: #0f172a;
+      text-decoration: none; cursor: pointer;
+    }
+    .toolbar button { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    .sheet {
+      width: 8.5in; min-height: 11in; margin: 0 auto 24px; padding: 0.5in;
+      background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.15);
+    }
+    @media print {
+      body { background: #fff; }
+      .toolbar { display: none; }
+      .sheet { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
+      /* Shrink-to-fit so the summary always prints on ONE sheet; --fit is
+         measured by the script at the bottom (1 when it already fits). */
+      .content { zoom: var(--fit, 1); }
+    }
+
+    header { display: flex; justify-content: space-between; align-items: flex-end;
+             border-bottom: 2px solid #0f172a; padding-bottom: 6px; }
+    .biz { font-size: 9pt; text-transform: uppercase; letter-spacing: .08em; color: #475569; }
+    h1 { margin: 2px 0 0; font-size: 17pt; }
+    .period { text-align: right; }
+    .period strong { display: block; font-size: 12pt; }
+    .muted { color: #64748b; font-size: 8.5pt; }
+
+    .warn { margin-top: 8px; padding: 4px 8px; border: 1px solid #b45309;
+            background: #fffbeb; color: #78350f; font-size: 9pt; }
+
+    .stats { display: grid; grid-template-columns: repeat(6, 1fr); margin-top: 10px;
+             border: 1px solid #cbd5e1; }
+    .stat { padding: 6px 8px; border-left: 1px solid #cbd5e1; }
+    .stat:first-child { border-left: 0; }
+    .stat .label { font-size: 7.5pt; text-transform: uppercase; letter-spacing: .05em; color: #64748b; }
+    .stat .value { font-size: 12.5pt; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .stat .sub { font-size: 8pt; color: #64748b; }
+    .stat.key { background: #f1f5f9; }
+
+    h2 { font-size: 10pt; text-transform: uppercase; letter-spacing: .06em;
+         margin: 14px 0 4px; color: #334155; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    th, td { padding: 3px 6px; border-bottom: 1px solid #e2e8f0; }
+    th { font-size: 8pt; font-weight: 600; text-align: left; color: #475569;
+         border-bottom: 1.5px solid #0f172a; white-space: nowrap; }
+    td.num, th.num { text-align: right; white-space: nowrap; }
+    td.name { white-space: nowrap; }
+    td.note { font-size: 8pt; color: #92400e; }
+    tfoot td { font-weight: 700; border-top: 1.5px solid #0f172a; border-bottom: 0; }
+    tr { break-inside: avoid; }
+
+    /* Many employees: tighten rows so the page still fits on one sheet. */
+    .dense { font-size: 8.5pt; }
+    .dense th, .dense td { padding: 1.5px 5px; }
+
+    .cols { display: grid; grid-template-columns: 1fr 1.25fr; gap: 20px; }
+    ul { margin: 0; padding-left: 16px; font-size: 9pt; }
+    li { margin: 2px 0; }
+    .ok { font-size: 9pt; color: #166534; }
+    .rules { font-size: 8.5pt; color: #334155; margin-top: 6px; }
+
+    .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 26px; }
+    .sign div { border-top: 1px solid #0f172a; padding-top: 3px; font-size: 8.5pt; color: #475569;
+                display: flex; justify-content: space-between; }
+    footer { margin-top: 14px; font-size: 7.5pt; color: #94a3b8; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button type="button" onclick="window.print()">Print</button>
+    <a href="/admin/payroll?start={{ start }}&end={{ end }}">Back to payroll</a>
+  </div>
+
+  <div class="sheet"><div class="content">
+    <header>
+      <div>
+        <div class="biz">Employee Shift Tracker</div>
+        <h1>Payroll Summary</h1>
+      </div>
+      <div class="period">
+        <strong>{{ s.period_label }}</strong>
+        <span class="muted">{{ s.day_count }} day{{ '' if s.day_count == 1 else 's' }} · generated {{ s.generated }}</span>
+      </div>
+    </header>
+
+    {% if s.alignment_note %}
+    <div class="warn"><strong>Note:</strong> {{ s.alignment_note }}</div>
+    {% endif %}
+
+    <div class="stats">
+      <div class="stat"><div class="label">Employees</div><div class="value">{{ s.rows|length }}</div></div>
+      <div class="stat"><div class="label">Shifts</div><div class="value">{{ s.shift_count }}</div></div>
+      <div class="stat"><div class="label">Total hours</div>
+        <div class="value">{{ '{:,.2f}'.format(s.regular_hours + s.overtime_hours) }}</div>
+        {% if s.overtime_hours %}<div class="sub">incl. {{ '{:,.2f}'.format(s.overtime_hours) }} OT</div>{% endif %}</div>
+      <div class="stat"><div class="label">Total wages</div><div class="value">${{ '{:,.2f}'.format(s.total_wages) }}</div></div>
+      <div class="stat"><div class="label">Vacation pay</div><div class="value">${{ '{:,.2f}'.format(s.vacation_pay) }}</div></div>
+      <div class="stat key"><div class="label">Total payable</div><div class="value">${{ '{:,.2f}'.format(s.total_payable) }}</div></div>
+    </div>
+
+    <h2>By employee</h2>
+    <table class="{{ 'dense' if s.rows|length > 24 else '' }}">
+      <thead>
+        <tr>
+          <th>Employee</th>
+          <th class="num">Shifts</th>
+          <th class="num">Reg hrs</th>
+          <th class="num">OT hrs</th>
+          <th class="num">Reg pay</th>
+          <th class="num">OT pay</th>
+          <th class="num">Wages</th>
+          <th class="num">Vacation</th>
+          <th class="num">Payable</th>
+          <th>Notes</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in s.rows %}
+        <tr>
+          <td class="name">{{ r.name }}</td>
+          <td class="num">{{ r.shift_details | selectattr('paid_hours', 'ne', none) | list | length }}</td>
+          <td class="num">{{ '{:,.2f}'.format(r.regular_hours) }}</td>
+          <td class="num">{{ '{:,.2f}'.format(r.overtime_hours) if r.overtime_hours else '–' }}</td>
+          <td class="num">{{ '{:,.2f}'.format(r.regular_pay) }}</td>
+          <td class="num">{{ '{:,.2f}'.format(r.overtime_pay) if r.overtime_pay else '–' }}</td>
+          <td class="num">{{ '{:,.2f}'.format(r.total_pay) }}</td>
+          <td class="num">{{ '{:,.2f}'.format(r.vacation_pay) }} <span class="muted">{{ '%g'|format(r.vacation_pay_percent) }}%</span></td>
+          <td class="num"><strong>{{ '{:,.2f}'.format(r.total_pay + r.vacation_pay) }}</strong></td>
+          <td class="note">
+            {%- set notes = [] -%}
+            {%- if r.open_shift_count %}{% set _ = notes.append(r.open_shift_count ~ ' open') %}{% endif -%}
+            {%- if r.auto_clocked_out_count %}{% set _ = notes.append(r.auto_clocked_out_count ~ ' auto-closed') %}{% endif -%}
+            {%- if r.short_shift_count %}{% set _ = notes.append(r.short_shift_count ~ ' under 3h') %}{% endif -%}
+            {%- if r.below_min_wage %}{% set _ = notes.append('below min wage') %}{% endif -%}
+            {{ notes | join(' · ') }}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="10" class="muted" style="text-align:center;padding:12px">No shifts in this range.</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td>Total</td>
+          <td class="num">{{ s.shift_count }}</td>
+          <td class="num">{{ '{:,.2f}'.format(s.regular_hours) }}</td>
+          <td class="num">{{ '{:,.2f}'.format(s.overtime_hours) }}</td>
+          <td class="num">{{ '{:,.2f}'.format(s.regular_pay) }}</td>
+          <td class="num">{{ '{:,.2f}'.format(s.overtime_pay) }}</td>
+          <td class="num">{{ '{:,.2f}'.format(s.total_wages) }}</td>
+          <td class="num">{{ '{:,.2f}'.format(s.vacation_pay) }}</td>
+          <td class="num">${{ '{:,.2f}'.format(s.total_payable) }}</td>
+          <td></td>
+        </tr>
+      </tfoot>
+    </table>
+
+    <div class="cols">
+      <div>
+        <h2>By department</h2>
+        <table>
+          <thead><tr><th>Department</th><th class="num">Hours</th><th class="num">Wages</th></tr></thead>
+          <tbody>
+            {% for d in s.departments %}
+            <tr><td>{{ d.department }}</td><td class="num">{{ '{:,.2f}'.format(d.hours) }}</td><td class="num">{{ '{:,.2f}'.format(d.pay) }}</td></tr>
+            {% else %}
+            <tr><td colspan="3" class="muted">—</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% if s.department_pay_total != s.total_wages %}
+        <div class="muted" style="margin-top:3px">Department wages sum to ${{ '{:,.2f}'.format(s.department_pay_total) }}; differs from total wages by per-role cent rounding.</div>
+        {% endif %}
+      </div>
+      <div>
+        <h2>Items to review</h2>
+        {% if s.attention %}
+        <ul>{% for item in s.attention %}<li>{{ item }}</li>{% endfor %}</ul>
+        {% else %}
+        <div class="ok">No flagged shifts in this period.</div>
+        {% endif %}
+        <div class="rules"><strong>Rules applied:</strong> {{ s.rules }}.</div>
+      </div>
+    </div>
+
+    <div class="sign">
+      <div><span>Prepared by</span><span>Date</span></div>
+      <div><span>Approved by</span><span>Date</span></div>
+    </div>
+
+    <footer>
+      Figures match the CSV export for the same range; see it for weekly hours and itemized shifts.
+      Configurable estimates, not legal or payroll advice — verify against the current Ontario ESA.
+    </footer>
+  </div></div>
+
+  <script>
+    // Printable area of a Letter page inside the 0.5in @page margins, in CSS
+    // px (96/in), less a little slack for rounding. The on-screen sheet has
+    // the same 7.5in content width as the printed page, so its height here
+    // is what will print; scale it down only if it would overflow.
+    function fitToPage() {
+      const available = 10 * 96 - 8;
+      const height = document.querySelector('.content').scrollHeight;
+      const fit = height > available ? Math.max(0.5, available / height) : 1;
+      document.documentElement.style.setProperty('--fit', fit.toFixed(3));
+    }
+    window.addEventListener('load', fitToPage);
+    window.addEventListener('beforeprint', fitToPage);
+  </script>
+</body>
+</html>

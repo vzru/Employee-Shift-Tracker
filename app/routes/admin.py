@@ -1,6 +1,7 @@
 """
 Admin (password-protected) routes: first-run setup, login, employee management,
-shift correction, Ontario payroll settings, and CSV payroll export.
+shift correction, Ontario payroll settings, CSV payroll export, and the
+printable one-page payroll summary.
 """
 
 from __future__ import annotations
@@ -769,4 +770,29 @@ def payroll_export(
         content=csv_text.encode("utf-8-sig"),
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/payroll/summary")
+def payroll_summary(
+    request: Request,
+    start: str = "",
+    end: str = "",
+    _: bool = Depends(require_admin),
+):
+    """One-page printable payroll summary for the records (same numbers as the
+    CSV export, condensed; printed from the browser)."""
+    try:
+        parsed_start = date.fromisoformat(start)
+        parsed_end = date.fromisoformat(end)
+        if parsed_end < parsed_start:
+            raise ValueError
+    except ValueError:
+        return redirect("/admin/payroll?err=Choose+a+valid+date+range+first")
+    rows = payroll.compute_payroll(parsed_start, parsed_end)
+    return templates.TemplateResponse(
+        request,
+        "admin_payroll_summary.html",
+        {"s": payroll.build_summary(rows, parsed_start, parsed_end),
+         "start": start, "end": end},
     )

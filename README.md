@@ -49,6 +49,9 @@ payroll export.
   under 3 hours (ESA three-hour rule may apply), open shifts excluded, and
   below-minimum-wage roles — flagged in both the preview and the CSV.
 - **CSV payroll export** for any date range.
+- **Printable one-page payroll summary** (Payroll → Print summary) for the
+  records: totals, per-employee and per-department pay, items to review, and
+  sign-off lines. Scales itself to fit a single Letter page.
 - **Local-only admin password reset** — no network backdoor.
 - **Automatic daily backups:** while the app is running, a dated copy of the
   entire `/data` folder is written once per calendar day to BOTH

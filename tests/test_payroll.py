@@ -269,3 +269,57 @@ class TestHolidayPay:
         make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
         rows, _, _ = payroll.compute_holiday_pay(date(2026, 7, 1))
         assert rows == []
+
+
+class TestSummary:
+    def test_totals_and_departments(self, make_employee, make_shift, settings_writer):
+        settings_writer()
+        make_employee(rate=20.0, vacation_pay_percent=4.0, roles=[
+            {"id": "r1", "title": "Cook", "department": "Restaurant", "hourly_rate": 20.0},
+            {"id": "r2", "title": "Desk", "department": "Lanes", "hourly_rate": 18.0},
+        ])
+        make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")          # 8h @ 20
+        make_shift("2026-06-30T09:00:00", "2026-06-30T13:00:00", rate=18.0,
+                   role_id="r2", role_title="Desk", department="Lanes")   # 4h @ 18
+        s = payroll.build_summary(payroll.compute_payroll(*RANGE), *RANGE)
+        assert s.shift_count == 2
+        assert s.regular_hours == 12.0
+        assert s.total_wages == 232.0
+        assert s.vacation_pay == 9.28
+        assert s.total_payable == 241.28
+        assert [(d.department, d.hours, d.pay) for d in s.departments] == [
+            ("Lanes", 4.0, 72.0), ("Restaurant", 8.0, 160.0)]
+        assert s.department_pay_total == s.total_wages
+        assert s.attention == []
+        assert s.alignment_note is None          # RANGE is one whole Sunday-start week
+
+    def test_only_employees_with_shifts_listed(self, make_employee, make_shift, settings_writer):
+        settings_writer()
+        make_employee()
+        make_employee(emp_id="e2", first="Sam", last="Lee", rate=1.0)  # no shifts, below min wage
+        make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
+        s = payroll.build_summary(payroll.compute_payroll(*RANGE), *RANGE)
+        assert [r.name for r in s.rows] == ["Jane Doe"]
+        assert s.attention == []                 # Sam's rate isn't flagged: not in this payroll
+
+    def test_attention_names_employees(self, make_employee, make_shift, settings_writer):
+        settings_writer()
+        make_employee()
+        make_employee(emp_id="e2", first="Sam", last="Lee")
+        make_shift("2026-06-29T09:00:00", "2026-06-29T11:00:00")               # under 3h
+        make_shift("2026-06-30T09:00:00", None, emp_id="e2")                   # open
+        s = payroll.build_summary(payroll.compute_payroll(*RANGE), *RANGE)
+        assert [r.name for r in s.rows] == ["Jane Doe", "Sam Lee"]  # open-only still listed
+        assert s.shift_count == 1
+        assert any(a.startswith("Open shift") and "Sam Lee" in a for a in s.attention)
+        assert any("3-hour rule" in a and "Jane Doe" in a for a in s.attention)
+
+    def test_split_week_warning(self, make_employee, make_shift, settings_writer):
+        settings_writer()
+        make_employee()
+        start, end = date(2026, 6, 29), date(2026, 7, 5)   # Mon..Sun: splits two weeks
+        s = payroll.build_summary(payroll.compute_payroll(start, end), start, end)
+        assert "splits a work week" in s.alignment_note
+        assert "Sunday–Saturday" in s.alignment_note
+        assert "WARNING: Range splits" in payroll.to_csv([], start, end)
+        assert "WARNING" not in payroll.to_csv([], *RANGE)

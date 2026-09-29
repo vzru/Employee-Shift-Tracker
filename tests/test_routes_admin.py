@@ -298,6 +298,27 @@ class TestPayroll:
         assert r.status_code == 303
         assert "valid+date+range" in r.headers["location"]
 
+    def test_print_summary(self, admin_client, make_employee, make_shift):
+        make_employee(rate=20.0)
+        make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
+        r = admin_client.get("/admin/payroll/summary?start=2026-06-28&end=2026-07-04")
+        assert r.status_code == 200
+        assert "Payroll Summary" in r.text
+        assert "Jane Doe" in r.text
+        assert "$166.40" in r.text                # 160 wages + 4% vacation
+        assert "Jun 28, 2026 – Jul 4, 2026" in r.text
+
+    def test_print_summary_bad_range_is_friendly(self, admin_client):
+        r = admin_client.get("/admin/payroll/summary?start=2026-07-10&end=2026-07-01")
+        assert r.status_code == 303
+        assert "valid+date+range" in r.headers["location"]
+
+    def test_preview_links_to_print_summary(self, admin_client, make_employee, make_shift):
+        make_employee(rate=20.0)
+        make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
+        r = admin_client.get("/admin/payroll?start=2026-06-28&end=2026-07-04")
+        assert "/admin/payroll/summary?start=2026-06-28&amp;end=2026-07-04" in r.text             or "/admin/payroll/summary?start=2026-06-28&end=2026-07-04" in r.text
+
     def test_holiday_page(self, admin_client, make_employee, make_shift):
         make_employee(rate=20.0)
         make_shift("2026-06-15T09:00:00", "2026-06-15T17:00:00")  # in the 4wk window
