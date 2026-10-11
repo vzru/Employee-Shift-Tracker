@@ -1,15 +1,16 @@
 <!doctype html>
 {# One-page printable payroll summary for the records. Standalone (does not
    extend base.html) with its own inline print CSS, so it prints cleanly on a
-   single Letter page without the app chrome or a Tailwind rebuild. #}
+   single Letter page without the app chrome or a Tailwind rebuild. Portrait
+   or landscape is picked in the toolbar (remembered per browser). #}
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Payroll summary {{ start }} to {{ end }}</title>
   <link rel="icon" href="/static/favicon.ico">
+  <style id="page-size">@page { size: letter portrait; margin: 0.5in; }</style>
   <style>
-    @page { size: letter portrait; margin: 0.5in; }
     * { box-sizing: border-box; }
     body {
       margin: 0; background: #e2e8f0; color: #0f172a;
@@ -24,19 +25,31 @@
       border: 1px solid #94a3b8; background: #fff; color: #0f172a;
       text-decoration: none; cursor: pointer;
     }
-    .toolbar button { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    .toolbar button.print { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    .toolbar .orient { display: inline-flex; }
+    .toolbar .orient button { border-radius: 0; }
+    .toolbar .orient button:first-child { border-radius: 6px 0 0 6px; }
+    .toolbar .orient button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+    .toolbar .orient button[aria-pressed="true"] { background: #e0e7ff; border-color: #4f46e5; font-weight: 600; }
     .sheet {
       width: 8.5in; min-height: 11in; margin: 0 auto 24px; padding: 0.5in;
       background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.15);
+    }
+    @media screen {
+      html[data-orient="landscape"] .sheet { width: 11in; min-height: 8.5in; }
     }
     @media print {
       body { background: #fff; }
       .toolbar { display: none; }
       .sheet { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
-      /* Shrink-to-fit so the summary always prints on ONE sheet; --fit is
-         measured by the script at the bottom (1 when it already fits). */
-      .content { zoom: var(--fit, 1); }
+      .fit-note { display: none; }
     }
+    /* Shrink-to-fit so the summary always prints on ONE sheet; --fit is
+       measured by the script at the bottom (1 when it already fits). Applied
+       on screen too, so the preview sheet shows exactly what will print. */
+    .content { zoom: var(--fit, 1); }
+    .fit-note { text-align: center; margin: -4px 0 10px; font-size: 9pt; color: #475569; }
+    .fit-note[hidden], .extra[hidden] { display: none; }
 
     header { display: flex; justify-content: space-between; align-items: flex-end;
              border-bottom: 2px solid #0f172a; padding-bottom: 6px; }
@@ -70,6 +83,21 @@
     tfoot td { font-weight: 700; border-top: 1.5px solid #0f172a; border-bottom: 0; }
     tr { break-inside: avoid; }
 
+    .grid td { vertical-align: top; }
+    /* Same-day shifts sit on one line ("4.50 + 3.08") and wrap only when
+       the column is too narrow, so double shifts don't double the row. */
+    .grid td.day { min-width: 0.55in; white-space: normal; }
+    .grid td.day .sh { white-space: nowrap; }
+    .grid td.day .plus { color: #94a3b8; }
+    .grid td.week { white-space: nowrap; color: #475569; }
+    .grid td.total { font-weight: 700; }
+    .grid tbody.emp { break-inside: avoid; }
+    .grid tbody.emp tr:last-child td, .grid td[rowspan] { border-bottom: 1px solid #94a3b8; }
+    .grid tbody.emp tr:not(:last-child) td:not([rowspan]) { border-bottom: 1px dashed #e2e8f0; }
+    .grid sup { font-size: 6.5pt; color: #b45309; }
+    .grid .open { font-style: italic; color: #92400e; font-size: 8pt; }
+    .legend { margin-top: 3px; }
+
     /* Many employees: tighten rows so the page still fits on one sheet. */
     .dense { font-size: 8.5pt; }
     .dense th, .dense td { padding: 1.5px 5px; }
@@ -88,9 +116,15 @@
 </head>
 <body>
   <div class="toolbar">
-    <button type="button" onclick="window.print()">Print</button>
+    <span class="orient" role="group" aria-label="Page orientation">
+      <button type="button" data-orient="portrait" aria-pressed="true">Portrait</button>
+      <button type="button" data-orient="landscape" aria-pressed="false">Landscape</button>
+    </span>
+    <button type="button" class="print" onclick="window.print()">Print</button>
     <a href="/admin/payroll?start={{ start }}&end={{ end }}">Back to payroll</a>
   </div>
+  <div class="fit-note" hidden>Department totals, items to review and the footer are left off so the
+    page fits on one sheet. Try the other orientation, or see the payroll page / CSV for them.</div>
 
   <div class="sheet"><div class="content">
     <header>
@@ -104,7 +138,6 @@
       </div>
     </header>
 
-    {% set show_hol = s.premium_pay or s.holiday_pay %}
     {% if s.holidays %}
     <div class="warn"><strong>Public holiday:</strong> {{ s.holidays | join(', ') }} — holiday pay for eligible staff;
       hours worked that day at premium pay (not counted toward overtime).</div>
@@ -124,67 +157,54 @@
       <div class="stat key"><div class="label">Total payable</div><div class="value">${{ '{:,.2f}'.format(s.total_payable) }}</div></div>
     </div>
 
-    <h2>By employee</h2>
-    <table class="{{ 'dense' if s.rows|length > 24 else '' }}">
+    <h2>Hours by day</h2>
+    {% set week_rows = s.grid | sum(attribute='weeks', start=[]) | length %}
+    <table class="grid {{ 'dense' if week_rows > 24 else '' }}">
       <thead>
         <tr>
           <th>Employee</th>
-          <th class="num">Shifts</th>
-          <th class="num">Reg hrs</th>
-          <th class="num">OT hrs</th>
-          <th class="num">Reg pay</th>
-          <th class="num">OT pay</th>
-          {% if show_hol %}<th class="num">Holiday</th>{% endif %}
-          <th class="num">Wages</th>
-          <th class="num">Vacation</th>
-          <th class="num">Payable</th>
-          <th>Notes</th>
+          {% if s.multi_week %}<th>Week of</th>{% endif %}
+          {% for label in s.day_labels %}<th class="num">{{ label }}</th>{% endfor %}
+          {% if s.multi_week %}<th class="num">Week hrs</th>{% endif %}
+          <th class="num">Total hrs</th>
         </tr>
       </thead>
-      <tbody>
-        {% for r in s.rows %}
+      {% for g in s.grid %}
+      <tbody class="emp">
+        {% for w in g.weeks %}
         <tr>
-          <td class="name">{{ r.name }}</td>
-          <td class="num">{{ r.shift_details | selectattr('paid_hours', 'ne', none) | list | length }}</td>
-          <td class="num">{{ '{:,.2f}'.format(r.regular_hours) }}</td>
-          <td class="num">{{ '{:,.2f}'.format(r.overtime_hours) if r.overtime_hours else '–' }}</td>
-          <td class="num">{{ '{:,.2f}'.format(r.regular_pay) }}</td>
-          <td class="num">{{ '{:,.2f}'.format(r.overtime_pay) if r.overtime_pay else '–' }}</td>
-          {% if show_hol %}<td class="num">{{ '{:,.2f}'.format(r.premium_pay + r.holiday_pay) if (r.premium_pay or r.holiday_pay) else '–' }}</td>{% endif %}
-          <td class="num">{{ '{:,.2f}'.format(r.total_pay) }}</td>
-          <td class="num">{{ '{:,.2f}'.format(r.vacation_pay) }} <span class="muted">{{ '%g'|format(r.vacation_pay_percent) }}%</span></td>
-          <td class="num"><strong>{{ '{:,.2f}'.format(r.total_pay + r.vacation_pay) }}</strong></td>
-          <td class="note">
-            {%- set notes = [] -%}
-            {%- if r.open_shift_count %}{% set _ = notes.append(r.open_shift_count ~ ' open') %}{% endif -%}
-            {%- if r.auto_clocked_out_count %}{% set _ = notes.append(r.auto_clocked_out_count ~ ' auto-closed') %}{% endif -%}
-            {%- if r.short_shift_count %}{% set _ = notes.append(r.short_shift_count ~ ' under 3h') %}{% endif -%}
-            {%- if r.below_min_wage %}{% set _ = notes.append('below min wage') %}{% endif -%}
-            {{ notes | join(' · ') }}
+          {% if loop.first %}<td class="name" rowspan="{{ g.weeks|length }}">{{ g.name }}</td>{% endif %}
+          {% if s.multi_week %}<td class="week">{{ w.label }}</td>{% endif %}
+          {% for cell in w.days %}
+          <td class="num day">
+            {%- for sh in cell -%}
+            {% if not loop.first %} <span class="plus">+</span> {% endif -%}
+            <span class="sh">{% if sh.hours is none %}<span class="open">open</span>{% else %}{{ '{:,.2f}'.format(sh.hours) }}{% if sh.holiday %}<sup>H</sup>{% endif %}{% endif %}</span>
+            {%- else -%}<span class="muted">–</span>{%- endfor -%}
           </td>
+          {% endfor %}
+          {% if s.multi_week %}<td class="num">{{ '{:,.2f}'.format(w.hours) }}</td>{% endif %}
+          {% if loop.first %}<td class="num total" rowspan="{{ g.weeks|length }}">{{ '{:,.2f}'.format(g.total_hours) }}</td>{% endif %}
         </tr>
-        {% else %}
-        <tr><td colspan="{{ 11 if show_hol else 10 }}" class="muted" style="text-align:center;padding:12px">No shifts in this range.</td></tr>
         {% endfor %}
       </tbody>
+      {% else %}
+      <tbody>
+        <tr><td colspan="{{ 11 if s.multi_week else 9 }}" class="muted" style="text-align:center;padding:12px">No shifts in this range.</td></tr>
+      </tbody>
+      {% endfor %}
       <tfoot>
         <tr>
-          <td>Total</td>
-          <td class="num">{{ s.shift_count }}</td>
-          <td class="num">{{ '{:,.2f}'.format(s.regular_hours) }}</td>
-          <td class="num">{{ '{:,.2f}'.format(s.overtime_hours) }}</td>
-          <td class="num">{{ '{:,.2f}'.format(s.regular_pay) }}</td>
-          <td class="num">{{ '{:,.2f}'.format(s.overtime_pay) }}</td>
-          {% if show_hol %}<td class="num">{{ '{:,.2f}'.format(s.premium_pay + s.holiday_pay) }}</td>{% endif %}
-          <td class="num">{{ '{:,.2f}'.format(s.total_wages) }}</td>
-          <td class="num">{{ '{:,.2f}'.format(s.vacation_pay) }}</td>
-          <td class="num">${{ '{:,.2f}'.format(s.total_payable) }}</td>
-          <td></td>
+          <td colspan="{{ 10 if s.multi_week else 8 }}">Total</td>
+          <td class="num">{{ '{:,.2f}'.format(s.regular_hours + s.overtime_hours + s.premium_hours) }}</td>
         </tr>
       </tfoot>
     </table>
+    <div class="muted legend">Each shift is listed under the day it started (an overnight shift stays on its start day); hours are after unpaid breaks.
+      {%- if s.holidays %} <sup>H</sup> includes public-holiday hours.{% endif %}
+      {%- if s.rows | selectattr('open_shift_count') | list %} “open” = no clock-out yet, not paid.{% endif %}</div>
 
-    <div class="cols">
+    <div class="cols extra">
       <div>
         <h2>By department</h2>
         <table>
@@ -217,23 +237,68 @@
       <div><span>Approved by</span><span>Date</span></div>
     </div>
 
-    <footer>
-      Figures match the CSV export for the same range; see it for weekly hours and itemized shifts.
+    <footer class="extra">
+      Figures match the CSV export for the same range; see it for per-employee pay and itemized shifts.
       Configurable estimates, not legal or payroll advice — verify against the current Ontario ESA.
     </footer>
   </div></div>
 
   <script>
-    // Printable area of a Letter page inside the 0.5in @page margins, in CSS
-    // px (96/in), less a little slack for rounding. The on-screen sheet has
-    // the same 7.5in content width as the printed page, so its height here
-    // is what will print; scale it down only if it would overflow.
-    function fitToPage() {
-      const available = 10 * 96 - 8;
-      const height = document.querySelector('.content').scrollHeight;
-      const fit = height > available ? Math.max(0.5, available / height) : 1;
-      document.documentElement.style.setProperty('--fit', fit.toFixed(3));
+    // Printable height of a Letter page inside the 0.5in @page margins, in
+    // CSS px (96/in), less headroom: print layout runs a few percent taller
+    // than the screen (font hinting at small zoom). The on-screen sheet has
+    // the same content width as the printed page, so what fits here prints.
+    const MIN_FIT = 0.5;        // never shrink below half size
+    const KEEP_EXTRAS = 0.9;    // keep the sections below the table only if they fit at >= 90%
+
+    // Largest zoom (<= 1) at which .content fits the page. Re-measured after
+    // each step: shrinking widens the columns relative to the text, so
+    // wrapped cells unwrap and the height drops faster than the zoom.
+    function solveFit(content, target) {
+      const root = document.documentElement;
+      let fit = 1;
+      for (let i = 0; i < 8; i++) {
+        root.style.setProperty('--fit', fit.toFixed(3));
+        const h = content.getBoundingClientRect().height;
+        if (h > target && fit > MIN_FIT) fit = Math.max(MIN_FIT, fit * target / h);
+        else if (h < target * 0.97 && fit < 1) fit = Math.min(1, fit * target / h);
+        else break;
+      }
+      root.style.setProperty('--fit', fit.toFixed(3));
+      return fit;
     }
+
+    // If the page doesn't fit, first try a light shrink; past that, drop the
+    // secondary sections below the hours table (.extra) and shrink the rest.
+    function fitToPage() {
+      const root = document.documentElement;
+      const content = document.querySelector('.content');
+      const extras = document.querySelectorAll('.extra');
+      const target = 0.96 * (root.dataset.orient === 'landscape' ? 7.5 : 10) * 96;
+      extras.forEach(el => { el.hidden = false; });
+      let trimmed = false;
+      if (solveFit(content, target) < KEEP_EXTRAS) {
+        extras.forEach(el => { el.hidden = true; });
+        solveFit(content, target);
+        trimmed = true;
+      }
+      document.querySelector('.fit-note').hidden = !trimmed;
+    }
+    function setOrient(orient) {
+      document.documentElement.dataset.orient = orient;
+      document.getElementById('page-size').textContent =
+        `@page { size: letter ${orient}; margin: 0.5in; }`;
+      document.querySelectorAll('.orient button').forEach(b =>
+        b.setAttribute('aria-pressed', String(b.dataset.orient === orient)));
+      fitToPage();
+    }
+    document.querySelectorAll('.orient button').forEach(b => b.addEventListener('click', () => {
+      setOrient(b.dataset.orient);
+      try { localStorage.setItem('summaryOrient', b.dataset.orient); } catch (e) {}
+    }));
+    let saved = null;
+    try { saved = localStorage.getItem('summaryOrient'); } catch (e) {}
+    setOrient(saved === 'landscape' ? 'landscape' : 'portrait');
     window.addEventListener('load', fitToPage);
     window.addEventListener('beforeprint', fitToPage);
   </script>

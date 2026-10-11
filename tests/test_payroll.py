@@ -334,6 +334,45 @@ class TestSummary:
         assert any(a.startswith("Open shift") and "Sam Lee" in a for a in s.attention)
         assert any("3-hour rule" in a and "Jane Doe" in a for a in s.attention)
 
+    def test_day_grid_one_week(self, make_employee, make_shift, settings_writer):
+        settings_writer()
+        make_employee()
+        make_employee(emp_id="e2", first="Sam", last="Lee")
+        make_shift("2026-06-29T09:00:00", "2026-06-29T13:00:00")              # Mon 4h
+        make_shift("2026-06-29T17:00:00", "2026-06-29T20:30:00")              # Mon 3.5h
+        make_shift("2026-07-03T20:00:00", "2026-07-04T02:00:00")              # Fri overnight 6h
+        make_shift("2026-07-01T09:00:00", None, emp_id="e2")                  # Wed open
+        s = payroll.build_summary(payroll.compute_payroll(*RANGE), *RANGE)
+        assert s.day_labels[0] == "Sun Jun 28" and s.day_labels[6] == "Sat Jul 4"
+        assert not s.multi_week
+        jane, sam = s.grid
+        (week,) = jane.weeks
+        assert [[d.hours for d in cell] for cell in week.days] == [
+            [], [4.0, 3.5], [], [], [], [6.0], []]                # overnight stays on Friday
+        assert week.hours == jane.total_hours == 13.5
+        assert [d.hours for d in sam.weeks[0].days[3]] == [None]
+        assert sam.total_hours == 0.0
+
+    def test_day_grid_multi_week_and_pay_week_start(self, make_employee, make_shift, settings_writer):
+        from app import repo
+        settings_writer()
+        s = repo.load_settings()
+        s.pay_week = s.pay_week.model_validate({"weekday": 5, "start_time": "06:00"})
+        repo.save_settings(s)
+        make_employee()
+        make_shift("2026-09-26T05:00:00", "2026-09-26T08:00:00")    # Sat 5am: previous week's last day
+        make_shift("2026-09-26T09:00:00", "2026-09-26T17:00:00")    # Sat: first day of the next week
+        start, end = datetime(2026, 9, 19, 6), datetime(2026, 10, 3, 6)
+        summ = payroll.build_summary(payroll.compute_payroll(start, end), start, end)
+        assert summ.multi_week
+        assert summ.day_labels == ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"]
+        (jane,) = summ.grid
+        assert [w.label for w in jane.weeks] == ["Sep 19", "Sep 26"]
+        assert [d.hours for d in jane.weeks[0].days[6]] == [3.0]
+        assert [d.hours for d in jane.weeks[1].days[0]] == [8.0]
+        assert [w.hours for w in jane.weeks] == [3.0, 8.0]
+        assert jane.total_hours == 11.0
+
     def test_split_week_warning(self, make_employee, make_shift, settings_writer):
         settings_writer()
         make_employee()

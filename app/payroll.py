@@ -716,6 +716,50 @@ class DepartmentTotal:
 
 
 @dataclass
+class DayShift:
+    """One shift in a summary day cell."""
+    hours: float | None               # paid hours; None if still open
+    holiday: bool = False             # some of those hours fell on a public holiday
+
+
+@dataclass
+class WeekGrid:
+    """One employee's pay week on the summary: shifts under the pay-week day
+    of their clock-in (an overnight shift stays on the day it started)."""
+    week_start: datetime | None       # None for a holiday-pay-only row (no shifts)
+    days: list[list[DayShift]]        # 7 cells, day 0 = the pay week's first day
+    hours: float                      # paid hours that week (matches WeeklyHours)
+
+    @property
+    def label(self) -> str:
+        """e.g. "Jun 28"; "—" for a row with no shifts."""
+        if self.week_start is None:
+            return "—"
+        return f"{self.week_start:%b} {self.week_start.day}"
+
+
+@dataclass
+class EmployeeGrid:
+    name: str
+    weeks: list[WeekGrid]             # chronological; at least one row
+    total_hours: float                # regular + overtime + holiday hours
+
+
+def _week_grids(row: PayrollRow, pw_day: int, pw_time: time) -> list[WeekGrid]:
+    week_hours = {wh.week_start: wh.hours for wh in row.weekly_hours}
+    weeks: dict[datetime, list[list[DayShift]]] = {}
+    for d in row.shift_details:   # already chronological
+        ci = datetime.fromisoformat(f"{d.date}T{d.clock_in}")
+        ws = pay_week_start_for(ci, pw_day, pw_time)
+        days = weeks.setdefault(ws, [[] for _ in range(7)])
+        days[(ci - ws).days].append(DayShift(hours=d.paid_hours, holiday=d.holiday_hours > 0))
+    if not weeks:
+        return [WeekGrid(week_start=None, days=[[] for _ in range(7)], hours=0.0)]
+    return [WeekGrid(week_start=ws, days=days, hours=week_hours.get(ws, 0.0))
+            for ws, days in sorted(weeks.items())]
+
+
+@dataclass
 class PayrollSummary:
     """Everything the one-page printable summary shows, pre-totalled so the
     template only formats. Money totals are summed in Decimal from the
@@ -726,6 +770,9 @@ class PayrollSummary:
     rules: str
     alignment_note: str | None
     rows: list[PayrollRow]            # employees with any shift in range
+    grid: list[EmployeeGrid]          # same employees, hours by pay-week day
+    day_labels: list[str]             # 7 column headers, from the pay week's first day
+    multi_week: bool                  # shifts span more than one pay week
     shift_count: int                  # closed (paid) shifts
     regular_hours: float
     overtime_hours: float
@@ -785,6 +832,21 @@ def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSumm
         if who:
             attention.append(f"{label}: {', '.join(who)}")
 
+    pw_day, pw_time = settings.pay_week.weekday, parse_hhmm(settings.pay_week.start_time)
+    grid = [
+        EmployeeGrid(name=r.name, weeks=_week_grids(r, pw_day, pw_time),
+                     total_hours=round(r.regular_hours + r.overtime_hours + r.premium_hours, 2))
+        for r in active
+    ]
+    week_starts = sorted({w.week_start for g in grid for w in g.weeks if w.week_start})
+    weekday_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    if len(week_starts) == 1:
+        # One week: date the headers ("Sun Jun 28") so no Week column is needed.
+        day_labels = [f"{d:%a} {d:%b} {d.day}"
+                      for d in (week_starts[0] + timedelta(days=i) for i in range(7))]
+    else:
+        day_labels = [weekday_names[(pw_day + i) % 7] for i in range(7)]
+
     return PayrollSummary(
         period_label=format_period(start, end),
         day_count=round((period_bounds(start, end)[1] - period_bounds(start, end)[0])
@@ -793,6 +855,9 @@ def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSumm
         rules=_rules_text(settings),
         alignment_note=range_alignment_note(start, end, settings),
         rows=active,
+        grid=grid,
+        day_labels=day_labels,
+        multi_week=len(week_starts) > 1,
         shift_count=sum(1 for r in active for d in r.shift_details
                         if d.paid_hours is not None),
         regular_hours=round(sum(r.regular_hours for r in active), 2),

@@ -307,6 +307,19 @@ class TestPayroll:
         assert "Jane Doe" in r.text
         assert "$166.40" in r.text                # 160 wages + 4% vacation
         assert "Jun 28, 2026 – Jul 4, 2026" in r.text
+        assert "Mon Jun 29" in r.text and "Total hrs" in r.text   # hours-by-day grid
+        assert "Reg pay" not in r.text and "Week of" not in r.text
+
+    def test_print_summary_two_weeks(self, admin_client, make_employee, make_shift):
+        make_employee(rate=20.0)
+        make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
+        make_shift("2026-07-06T09:00:00", "2026-07-06T13:00:00")
+        make_shift("2026-07-07T09:00:00", None)
+        r = admin_client.get("/admin/payroll/summary?start=2026-06-28&end=2026-07-11")
+        assert r.status_code == 200
+        assert "Week of" in r.text and "Jun 28" in r.text and "Jul 5" in r.text
+        assert 'rowspan="2"' in r.text            # one employee, two week rows
+        assert "no clock-out yet" in r.text       # open-shift legend
 
     def test_print_summary_bad_range_is_friendly(self, admin_client):
         r = admin_client.get("/admin/payroll/summary?start=2026-07-10&end=2026-07-01")

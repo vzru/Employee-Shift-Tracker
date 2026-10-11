@@ -56,6 +56,13 @@ payroll export.
 - **Scheduled automatic clock-out** (Settings): a closing time per day (times
   before noon mean after midnight). Shifts still open are closed at exactly
   that time and flagged for review; the hours-based safety net remains.
+- **Public holiday policy** (Settings, on by default): Ontario's 9 holidays are
+  built in. Payroll gives every eligible employee (full- or part-time) public
+  holiday pay — (4 weeks' regular wages + vacation pay) / 20 — in the period
+  containing the holiday, and pays hours worked on the holiday at 1.5x on top,
+  outside the overtime count. Untick ineligible staff ("last and first" rule)
+  on the Holiday pay page. A $0 rate is treated as "not entered yet", not as
+  below minimum wage.
 - **Kiosk shift list**: the clock in/out window shows that employee's shifts
   so far this pay week (each shift only — no totals or pay).
 - **CSV shift import** (Shifts → Import CSV): re-load shifts from a payroll
@@ -64,8 +71,9 @@ payroll export.
   is safe. Shows a preview; nothing is saved until you confirm. Pay rate,
   role, break deduction, and auto-clock-out flag are carried over as exported.
 - **Printable one-page payroll summary** (Payroll → Print summary) for the
-  records: totals, per-employee and per-department pay, items to review, and
-  sign-off lines. Scales itself to fit a single Letter page.
+  records: totals, each employee's shift hours by day of the week (one row per
+  pay week), per-department pay, items to review, and sign-off lines. Prints
+  portrait or landscape and scales itself to fit a single Letter page.
 - **Local-only admin password reset** — no network backdoor.
 - **Automatic daily backups:** while the app is running, a dated copy of the
   entire `/data` folder is written once per calendar day to BOTH
