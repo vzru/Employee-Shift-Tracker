@@ -105,6 +105,9 @@ class TestMinimumWageFlag:
         settings_writer()
         make_employee(rate=0.0)
         make_employee(emp_id="e2", first="Sam", last="Lee", rate=15.0)
+        # The flag comes from shifts actually paid in the range.
+        make_shift("2026-06-29T09:00:00", "2026-06-29T13:00:00", rate=0.0)
+        make_shift("2026-06-29T09:00:00", "2026-06-29T13:00:00", emp_id="e2", rate=15.0)
         rows = payroll.compute_payroll(*RANGE)
         assert not _row(rows).below_min_wage
         assert _row(rows, "Sam Lee").below_min_wage

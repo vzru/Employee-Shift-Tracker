@@ -112,7 +112,12 @@
               <span x-show="r.open_shift_count" class="block text-amber-700" x-text="r.open_shift_count + ' open excluded'"></span>
               <span x-show="r.auto_clocked_out_count" class="block text-amber-700" x-text="r.auto_clocked_out_count + ' auto-closed — verify times'"></span>
               <span x-show="r.short_shift_count" class="block text-amber-700" x-text="r.short_shift_count + ' under 3h — 3-hour rule may apply'"></span>
-              <span x-show="r.below_min_wage" class="block text-red-600">a role is below min wage</span>
+              <span x-show="r.below_min_wage_count" class="block text-red-600" x-text="r.below_min_wage_count + ' paid below min wage'"></span>
+              <span x-show="r.rest_period_count" class="block text-amber-700" x-text="r.rest_period_count + ' short on ESA rest time'"></span>
+              <span x-show="r.eating_period_count" class="block text-amber-700" x-text="r.eating_period_count + ' over 5h, no eating period'"></span>
+              <template x-for="wk in r.student_over_hours_weeks" :key="wk">
+                <span class="block text-amber-700" x-text="'student over 28h, week of ' + wk + ' — general min wage applies in the school year'"></span>
+              </template>
               <button type="button" x-show="r.flagged_shifts.length" @click="showDetails(r)"
                       class="mt-1 font-medium text-indigo-600 hover:underline">
                 View <span x-text="r.flagged_shifts.length"></span> shift(s)

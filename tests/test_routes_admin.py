@@ -246,13 +246,16 @@ class TestSettings:
         r = admin_client.post("/admin/settings", data={
             "break_duration_minutes": "45", "break_trigger_hours": "5",
             "ot_multiplier": "2", "ot_weekly_threshold": "40", "ot_week_start_weekday": "0",
-            "min_wage_rate": "18.00", "role_catalog_json": "{}",
+            "min_wage_effective": ["2025-10-01", "2026-10-01"],
+            "min_wage_general": ["18.00", "18.50"], "min_wage_student": ["17.00", "17.50"],
+            "role_catalog_json": "{}",
             "auto_clockout_threshold_hours": "12"})
         assert "Settings+saved" in r.headers["location"]
         s = repo.load_settings()
         assert s.overtime.weekly_threshold == 40.0
         assert s.overtime.week_start_weekday == 0
-        assert s.min_wage.rate == 18.0
+        assert [(r.effective, r.general, r.student) for r in s.min_wage.rates] == [
+            ("2025-10-01", 18.0, 17.0), ("2026-10-01", 18.5, 17.5)]
         # Unchecked checkboxes => disabled.
         assert s.break_rules.enabled is False
         assert s.overtime.enabled is False

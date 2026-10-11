@@ -38,7 +38,7 @@ class TestAdminPassword:
         settings_writer(min_wage=20.0)
         security.set_admin_password("pw1234")
         from app import repo
-        assert repo.load_settings().min_wage.rate == 20.0  # settings untouched
+        assert repo.load_settings().min_wage.rates[0].general == 20.0  # settings untouched
 
 
 class TestSessionSecret:

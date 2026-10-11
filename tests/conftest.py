@@ -29,11 +29,12 @@ def data_dir(tmp_path: Path, monkeypatch) -> Path:
 def make_employee(data_dir: Path):
     """Append an employee record to employees.json and return its dict."""
     def _make(emp_id="e1", first="Jane", last="Doe", rate=20.0, active=True,
-              vacation_pay_percent=4.0, roles=None, preferred_name=""):
+              vacation_pay_percent=4.0, roles=None, preferred_name="", student=False):
         emp = {
             "id": emp_id, "first_name": first, "last_name": last,
             "preferred_name": preferred_name,
             "active": active, "vacation_pay_percent": vacation_pay_percent,
+            "student": student,
             "roles": roles if roles is not None else [
                 {"id": "r1", "title": "Cook", "department": "Restaurant",
                  "hourly_rate": rate},

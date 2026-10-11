@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from app.models import (
     AdminData, AutoClockoutSettings, BreakSettings, Employee, MinWageSettings,
     OvertimeSettings, Role, Settings, Shift,
@@ -90,7 +92,9 @@ class TestSettings:
         assert s.overtime.multiplier == 1.5
         assert s.overtime.weekly_threshold == 44.0
         assert s.overtime.week_start_weekday == 6
-        assert s.min_wage.rate == 17.60
+        assert s.min_wage.rate_on(date(2026, 9, 30)) == 17.60
+        assert s.min_wage.rate_on(date(2026, 10, 1)) == 17.95
+        assert s.min_wage.rate_on(date(2026, 10, 1), student=True) == 16.90
         assert s.auto_clockout.enabled is True
         assert s.auto_clockout.threshold_hours == 24.0
         assert s.role_catalog == {"General": ["General"]}
@@ -103,5 +107,5 @@ class TestSettings:
     def test_component_models_independent_defaults(self):
         assert BreakSettings().duration_minutes == 30
         assert OvertimeSettings().weekly_threshold == 44.0
-        assert MinWageSettings().rate == 17.60
+        assert MinWageSettings().rate_on(date(2026, 7, 1)) == 17.60
         assert AutoClockoutSettings().threshold_hours == 24.0

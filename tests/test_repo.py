@@ -500,9 +500,9 @@ class TestSettingsPersistence:
 
     def test_save_and_load_settings(self, data_dir):
         s = repo.load_settings()
-        s.min_wage.rate = 19.25
+        s.min_wage.rates[0].general = 19.25
         repo.save_settings(s)
-        assert repo.load_settings().min_wage.rate == 19.25
+        assert repo.load_settings().min_wage.rates[0].general == 19.25
 
     def test_new_id_is_unique_hex(self):
         ids = {repo.new_id() for _ in range(200)}

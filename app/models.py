@@ -17,6 +17,7 @@ Storage schemas are deliberately minimal and human-readable:
 from __future__ import annotations
 
 import re
+from datetime import date
 from typing import Optional
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -51,6 +52,10 @@ class Employee(BaseModel):
     # 4% (6% once the employee reaches 5 years of service — bump it manually).
     # Shown as its own column in the payroll export ("paid as earned" style).
     vacation_pay_percent: float = 4.0
+    # Paid at Ontario's student minimum wage: under 18 and working 28 h/week
+    # or less during the school year (any hours on school breaks). Untick at
+    # 18. Payroll checks the student rate for them and flags weeks over 28 h.
+    student: bool = False
 
     @property
     def name(self) -> str:
@@ -165,10 +170,74 @@ class HolidayPaySettings(BaseModel):
     premium_multiplier: float = 1.5
 
 
+class MinWageRate(BaseModel):
+    """Minimum wages in effect from ``effective`` (YYYY-MM-DD) until the next
+    entry's date."""
+    effective: str
+    general: float
+    student: float      # under 18, <= 28 h/week in the school year
+
+    @field_validator("effective")
+    @classmethod
+    def _check_date(cls, v: str) -> str:
+        return date.fromisoformat(v.strip()).isoformat()
+
+
+# Ontario's published rates; the operator adds new ones in Settings as they're
+# announced (each October 1).
+ONTARIO_MIN_WAGES = [
+    {"effective": "2025-10-01", "general": 17.60, "student": 16.60},
+    {"effective": "2026-10-01", "general": 17.95, "student": 16.90},
+]
+
+
 class MinWageSettings(BaseModel):
-    # Ontario general minimum wage. 17.60 as of 2026-07-04; rises to 17.95 on
-    # 2026-10-01. Editable so the operator keeps it current.
-    rate: float = 17.60
+    """
+    Minimum wage history, oldest first. A shift is checked against the rate in
+    effect on its date, so a rate increase never re-flags earlier shifts. The
+    earliest entry also covers dates before it.
+    """
+    rates: list[MinWageRate] = Field(
+        default_factory=lambda: [MinWageRate(**r) for r in ONTARIO_MIN_WAGES])
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_single_rate(cls, data):
+        # Settings saved before the history existed held one general "rate".
+        # Keep it as the base (student = $1 less, Ontario's usual gap) and add
+        # the Oct 1, 2026 increase if that rate predates it.
+        if isinstance(data, dict) and "rates" not in data and "rate" in data:
+            rate = float(data["rate"])
+            rates = [{"effective": "2025-10-01", "general": rate,
+                      "student": round(max(0.0, rate - 1.0), 2)}]
+            latest = ONTARIO_MIN_WAGES[-1]
+            if rate < latest["general"]:
+                rates.append(dict(latest))
+            data = {"rates": rates}
+        return data
+
+    @field_validator("rates")
+    @classmethod
+    def _sorted_unique(cls, v: list[MinWageRate]) -> list[MinWageRate]:
+        if not v:
+            raise ValueError("at least one minimum wage rate is required")
+        v = sorted(v, key=lambda r: r.effective)
+        dates = [r.effective for r in v]
+        if len(set(dates)) != len(dates):
+            raise ValueError("two minimum wage rates have the same start date")
+        return v
+
+    def in_effect(self, on: date) -> MinWageRate:
+        """The rates in effect on ``on`` (the earliest entry for older dates)."""
+        current = self.rates[0]
+        for r in self.rates:
+            if r.effective <= on.isoformat():
+                current = r
+        return current
+
+    def rate_on(self, on: date, student: bool = False) -> float:
+        r = self.in_effect(on)
+        return r.student if student else r.general
 
 
 class AutoClockoutSettings(BaseModel):

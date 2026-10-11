@@ -46,6 +46,11 @@
         <input type="checkbox" name="active" checked class="rounded border-slate-300 text-indigo-600">
         <span class="text-sm text-slate-700">Active</span>
       </label>
+      <label class="flex items-center gap-2" title="Under 18, working 28 h/week or less during the school year (any hours on school breaks). Untick at 18.">
+        <input type="checkbox" name="student" class="rounded border-slate-300 text-indigo-600">
+        <span class="text-sm text-slate-700">Student (under 18)</span>
+      </label>
+      <span class="mt-1 block text-xs text-slate-400">Student minimum wage (${{ '%.2f'|format(min_wage_today.student) }}). Untick at 18.</span>
     </div>
 
     <div class="sm:col-span-5">
@@ -100,6 +105,7 @@
         <td class="px-4 py-3 font-medium text-slate-900 align-top" x-show="!editing">
           {{ e.name }}
           <span class="block text-xs font-normal text-slate-400">kiosk: {{ e.short_name }}</span>
+          {% if e.student %}<span class="mt-0.5 inline-block rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700">Student</span>{% endif %}
         </td>
         <td class="px-4 py-3" x-show="!editing">
           <ul class="space-y-0.5">
@@ -107,10 +113,10 @@
             <li>
               <span class="text-slate-700">{{ role.title }}</span>
               <span class="text-slate-400">— {{ role.department }}</span>
-              <span class="{% if 0 < role.hourly_rate < min_wage %}font-semibold text-red-600{% else %}text-slate-700{% endif %}">
+              <span class="{% if 0 < role.hourly_rate < min_wages[e.id] %}font-semibold text-red-600{% else %}text-slate-700{% endif %}">
                 ${{ '%.2f'|format(role.hourly_rate) }}
               </span>
-              {% if 0 < role.hourly_rate < min_wage %}<span class="text-xs text-red-500">(below min)</span>{% endif %}
+              {% if 0 < role.hourly_rate < min_wages[e.id] %}<span class="text-xs text-red-500">(below ${{ '%.2f'|format(min_wages[e.id]) }} min)</span>{% endif %}
             </li>
             {% else %}
             <li class="text-slate-400">No roles</li>
@@ -164,10 +170,16 @@
               <input type="number" name="vacation_pay_percent" value="{{ '%g'|format(e.vacation_pay_percent) }}" min="0" step="0.5"
                      class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
             </label>
-            <label class="flex items-center gap-2 pb-2">
-              <input type="checkbox" name="active" {% if e.active %}checked{% endif %} class="rounded border-slate-300 text-indigo-600">
-              <span class="text-sm text-slate-700">Active</span>
-            </label>
+            <div class="space-y-1 pb-2">
+              <label class="flex items-center gap-2">
+                <input type="checkbox" name="active" {% if e.active %}checked{% endif %} class="rounded border-slate-300 text-indigo-600">
+                <span class="text-sm text-slate-700">Active</span>
+              </label>
+              <label class="flex items-center gap-2" title="Under 18, working 28 h/week or less during the school year (any hours on school breaks). Untick at 18.">
+                <input type="checkbox" name="student" {% if e.student %}checked{% endif %} class="rounded border-slate-300 text-indigo-600">
+                <span class="text-sm text-slate-700">Student (under 18)</span>
+              </label>
+            </div>
 
             <div class="sm:col-span-5">
               <span class="text-xs font-medium text-slate-500">Roles</span>

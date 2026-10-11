@@ -53,6 +53,27 @@ from .timeutil import (
 # rule has eligibility conditions only the operator can judge).
 SHORT_SHIFT_HOURS = 3.0
 
+# Ontario ESA hours-of-rest and eating-period rules, flagged for review (the
+# ESA allows written agreements and exceptions only the operator can judge):
+#  * 11 consecutive hours off each day — a "day" here is the 24 hours from the
+#    pay-week start time (e.g. 6:00 AM to 6:00 AM);
+#  * 8 hours off between shifts, unless the two shifts total 13 hours or less;
+#  * 24 consecutive hours off each pay week, or 48 in two consecutive weeks;
+#  * an eating period of 30 minutes after at most 5 hours of work. Breaks
+#    aren't clocked, so a shift over 5 h with no unpaid break deducted is
+#    flagged (with a few minutes' grace for clock-in/out slack).
+DAILY_REST_HOURS = 11.0
+BETWEEN_SHIFTS_REST_HOURS = 8.0
+BETWEEN_SHIFTS_EXEMPT_TOTAL_HOURS = 13.0
+WEEKLY_REST_HOURS = 24.0
+BIWEEKLY_REST_HOURS = 48.0
+EATING_PERIOD_HOURS = 5.0
+EATING_PERIOD_GRACE_MINUTES = 10
+
+# Ontario's student minimum wage only applies to students under 18 working
+# 28 h/week or less during the school year (any hours on school breaks).
+STUDENT_WEEKLY_HOURS = 28.0
+
 _CENT = Decimal("0.01")
 
 
@@ -165,7 +186,14 @@ class PayrollRow:
     open_shift_count: int = 0          # open shifts in range, excluded from totals
     auto_clocked_out_count: int = 0    # auto-closed shifts in range — times need verifying
     short_shift_count: int = 0         # closed shifts under 3h — ESA 3-hour rule may apply
-    below_min_wage: bool = False       # a role's rate is set (> $0) but below minimum wage
+    below_min_wage: bool = False       # a shift was paid (> $0) below the minimum wage on its date
+    below_min_wage_count: int = 0      # ...how many
+    rest_period_count: int = 0         # shifts breaking an ESA hours-of-rest rule
+    eating_period_count: int = 0       # shifts over 5 h with no unpaid break deducted
+    student: bool = False              # paid at the student minimum wage (see Employee.student)
+    # Pay weeks (labels, e.g. "Sep 27") a student paid at the student rate
+    # worked over 28 h — the general minimum wage applies in the school year.
+    student_over_hours_weeks: list[str] = field(default_factory=list)
     # Total worked hours per work-week, sorted by week_start ascending.
     weekly_hours: list[WeeklyHours] = field(default_factory=list)
     # Hours/pay broken out by role, sorted by (department, role_title).
@@ -179,6 +207,9 @@ class PayrollRow:
     _week_shifts: dict[datetime, list[tuple]] = field(default_factory=dict)
     # pay-week-start -> all paid hours (incl. holiday hours), for weekly_hours
     _week_hours: dict[datetime, float] = field(default_factory=dict)
+    # pay-week starts with a shift paid below the GENERAL minimum wage (a
+    # student at the student rate), for the 28 h/week check
+    _student_rate_weeks: set[datetime] = field(default_factory=set)
     # [(holiday paid hours, rate, role_title, department), ...]
     _premium_items: list[tuple] = field(default_factory=list)
 
@@ -258,6 +289,107 @@ def holidays_in_period(start: date, end: date, settings: Settings) -> list[tuple
 _MAX_HOLIDAY_DEPTH = 3
 
 
+def _longest_off(busy: list[tuple[datetime, datetime]], w0: datetime, w1: datetime) -> float:
+    """Longest stretch, in hours, inside [w0, w1) not covered by ``busy``
+    (sorted by start)."""
+    longest = timedelta(0)
+    cursor = w0
+    for s, e in busy:
+        if e <= w0 or s >= w1:
+            continue
+        longest = max(longest, max(s, w0) - cursor)
+        cursor = max(cursor, min(e, w1))
+    longest = max(longest, w1 - cursor)
+    return longest.total_seconds() / 3600.0
+
+
+def _off_gaps(busy: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
+    """Stretches off work between ``busy`` (sorted by start), unbounded before
+    the first shift and after the last."""
+    gaps = []
+    cursor = datetime.min
+    for s, e in busy:
+        if s > cursor:
+            gaps.append((cursor, s))
+        cursor = max(cursor, e)
+    gaps.append((cursor, datetime.max))
+    return gaps
+
+
+def _rest_period_reasons(start: datetime, end: datetime, settings: Settings) -> dict[str, list[str]]:
+    """
+    shift id -> ESA hours-of-rest flags (see DAILY_REST_HOURS etc.) for
+    shifts clocking in within [start, end). Shifts up to two weeks either
+    side are loaded too, so a rest gap spanning the range edge still counts.
+    Each flag goes on the shift that broke the rule (for a day or week, the
+    last shift in it).
+    """
+    pw_day, pw_time = settings.pay_week.weekday, parse_hhmm(settings.pay_week.start_time)
+    now = now_local()
+    margin = timedelta(days=14)
+    by_emp: dict[str, list[tuple[datetime, datetime, str]]] = {}
+    for week_start in _week_keys_for_range(start - margin, end + margin,
+                                           settings.overtime.week_start_weekday):
+        for s in repo.load_week_shifts(week_start):
+            if s.voided or s.clock_out is None:
+                continue
+            ci, co = parse_iso(s.clock_in), parse_iso(s.clock_out)
+            if co > ci:
+                by_emp.setdefault(s.employee_id, []).append((ci, co, s.id))
+
+    reasons: dict[str, list[str]] = {}
+
+    def flag(shift_id: str, text: str) -> None:
+        reasons.setdefault(shift_id, []).append(text)
+
+    def label(d: datetime) -> str:
+        return f"{d:%a %b} {d.day}"
+
+    for shifts in by_emp.values():
+        shifts.sort()
+        busy = [(ci, co) for ci, co, _ in shifts]
+
+        # 8 hours off between shifts, unless the two total 13 hours or less.
+        for (pci, pco, _), (nci, nco, nid) in zip(shifts, shifts[1:]):
+            gap = (nci - pco).total_seconds() / 3600.0
+            total = ((pco - pci) + (nco - nci)).total_seconds() / 3600.0
+            if 0 <= gap < BETWEEN_SHIFTS_REST_HOURS and total > BETWEEN_SHIFTS_EXEMPT_TOTAL_HOURS:
+                flag(nid, f"Only {gap:.1f}h off since the previous shift (8h required)")
+
+        def last_shift_in(w0: datetime, w1: datetime) -> str | None:
+            ids = [sid for ci, co, sid in shifts if ci < w1 and co > w0]
+            return ids[-1] if ids else None
+
+        # 11 consecutive hours off in each day (24 h from the pay-week start
+        # time). The rest can run on past either end of the day — a 9-to-5
+        # day is fine with the evening and night off — so a day passes when
+        # any whole off-work stretch of 11 h or more touches it.
+        long_rests = [(s, e) for s, e in _off_gaps(busy)
+                      if e - s >= timedelta(hours=DAILY_REST_HOURS)]
+        day = datetime.combine(start.date() - timedelta(days=1), pw_time)
+        while day < end:
+            nxt = day + timedelta(days=1)
+            sid = last_shift_in(day, nxt)
+            if sid and not any(s < nxt and e > day for s, e in long_rests):
+                flag(sid, f"No 11h off in a row on {label(day)}")
+            day = nxt
+
+        # 24 consecutive hours off each pay week, or 48 over two consecutive
+        # weeks (paired with the week before or after). The week after only
+        # counts once it's over — its unworked future isn't rest yet.
+        week = pay_week_start_for(start, pw_day, pw_time)
+        one, two = timedelta(days=7), timedelta(days=14)
+        while week < end:
+            sid = last_shift_in(week, week + one)
+            if (sid and _longest_off(busy, week, week + one) < WEEKLY_REST_HOURS
+                    and _longest_off(busy, week - one, week + one) < BIWEEKLY_REST_HOURS
+                    and (week + two > now
+                         or _longest_off(busy, week, week + two) < BIWEEKLY_REST_HOURS)):
+                flag(sid, f"No 24h off in the week of {label(week)} (nor 48h over two weeks)")
+            week += one
+    return reasons
+
+
 def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]:
     """
     Compute payroll rows for all employees over a range (see period_bounds:
@@ -281,11 +413,14 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
             employee_id=e.id,
             name=e.name,
             vacation_pay_percent=e.vacation_pay_percent,
-            # A $0 rate means "not entered yet", not underpaid — don't flag it.
-            below_min_wage=any(0 < r.hourly_rate < settings.min_wage.rate for r in e.roles),
+            student=e.student,
         )
         for e in employees.values()
     }
+    # Hours-of-rest checks look across neighbouring shifts; skip them in the
+    # nested holiday-pay windows, which only need the money.
+    rest_reasons = _rest_period_reasons(start, end, settings) if _depth == 0 else {}
+    eating_limit = EATING_PERIOD_HOURS + EATING_PERIOD_GRACE_MINUTES / 60.0
 
     wsw = settings.overtime.week_start_weekday
     for week_start in _week_keys_for_range(start, end, wsw):
@@ -329,10 +464,19 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
 
             duration = hours_between(shift.clock_in, shift.clock_out)
 
+            deduct = _break_minutes_for_shift(
+                duration, shift.id, overrides, settings
+            )
+            adjusted = max(0.0, duration - deduct / 60.0)
+
+            rate = shift.hourly_rate if shift.hourly_rate is not None else 0.0
+            ws = pay_week_start_for(ci, pw_day, pw_time)
+
             # Flags that need the operator's eye — counted here so the payroll
             # preview and CSV warn even when the Shifts page wasn't visited:
-            # an uncorrected auto-clockout (bogus ~24h end time) or a shift the
-            # ESA three-hour rule may top up.
+            # an uncorrected auto-clockout (bogus ~24h end time), a shift the
+            # ESA three-hour rule may top up, pay below the minimum wage in
+            # effect that day, and the ESA rest / eating-period rules.
             reasons: list[str] = []
             if shift.auto_clocked_out:
                 row.auto_clocked_out_count += 1
@@ -340,6 +484,21 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
             if duration < SHORT_SHIFT_HOURS:
                 row.short_shift_count += 1
                 reasons.append("Under 3h")
+            # A $0 rate means "not entered yet", not underpaid — don't flag it.
+            if rate > 0:
+                minimum = settings.min_wage.rate_on(ci.date(), student=row.student)
+                if rate < minimum:
+                    row.below_min_wage = True
+                    row.below_min_wage_count += 1
+                    reasons.append(f"Below min wage (${minimum:.2f})")
+                if row.student and rate < settings.min_wage.rate_on(ci.date()):
+                    row._student_rate_weeks.add(ws)
+            if duration > eating_limit and deduct == 0:
+                row.eating_period_count += 1
+                reasons.append("Over 5h, no eating period recorded")
+            if shift.id in rest_reasons:
+                row.rest_period_count += 1
+                reasons.extend(rest_reasons[shift.id])
             if reasons:
                 row.flagged_shifts.append(FlaggedShift(
                     reasons=reasons,
@@ -347,13 +506,6 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
                     clock_in=shift.clock_in, clock_out=shift.clock_out,
                     hours=round(duration, 2), week_start=shift_week,
                 ))
-
-            deduct = _break_minutes_for_shift(
-                duration, shift.id, overrides, settings
-            )
-            adjusted = max(0.0, duration - deduct / 60.0)
-
-            rate = shift.hourly_rate if shift.hourly_rate is not None else 0.0
 
             # Paid hours on a public holiday (the unpaid break is shared out
             # in proportion) go to premium pay, outside the overtime count.
@@ -373,7 +525,6 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
                 holiday_hours=round(holiday_paid, 2),
             ))
 
-            ws = pay_week_start_for(ci, pw_day, pw_time)
             row._week_hours[ws] = row._week_hours.get(ws, 0.0) + adjusted
             row._week_shifts.setdefault(ws, []).append(
                 (ci, regular_paid, rate, role_title, department)
@@ -404,6 +555,11 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
         )
         # Weeks iterate as an unordered set; sort the timesheet chronologically.
         row.shift_details.sort(key=lambda d: (d.date, d.clock_in))
+        row.flagged_shifts.sort(key=lambda fs: fs.clock_in)
+        row.student_over_hours_weeks = [
+            f"{ws:%b} {ws.day}" for ws in sorted(row._student_rate_weeks)
+            if row._week_hours.get(ws, 0.0) > STUDENT_WEEKLY_HOURS
+        ]
 
         # Money accumulates in Decimal; only the final row fields are floats.
         reg_pay = Decimal(0)
@@ -626,9 +782,16 @@ def row_to_dict(r: PayrollRow) -> dict:
         "auto_clocked_out_count": r.auto_clocked_out_count,
         "short_shift_count": r.short_shift_count,
         "below_min_wage": r.below_min_wage,
+        "below_min_wage_count": r.below_min_wage_count,
+        "rest_period_count": r.rest_period_count,
+        "eating_period_count": r.eating_period_count,
+        "student": r.student,
+        "student_over_hours_weeks": r.student_over_hours_weeks,
         # Total issues, for sorting the Flags column.
         "flag_count": (r.open_shift_count + r.auto_clocked_out_count
-                       + r.short_shift_count + (1 if r.below_min_wage else 0)),
+                       + r.short_shift_count + r.below_min_wage_count
+                       + r.rest_period_count + r.eating_period_count
+                       + len(r.student_over_hours_weeks)),
         "flagged_shifts": [
             {
                 "reasons": fs.reasons,
@@ -655,8 +818,15 @@ def _row_flags(r: PayrollRow) -> str:
         flags.append(
             f"{r.short_shift_count} SHIFT(S) UNDER {SHORT_SHIFT_HOURS:g}H - 3-HOUR RULE MAY APPLY"
         )
-    if r.below_min_wage:
-        flags.append("A ROLE IS RATED BELOW MIN WAGE")
+    if r.below_min_wage_count:
+        flags.append(f"{r.below_min_wage_count} SHIFT(S) PAID BELOW MIN WAGE")
+    if r.rest_period_count:
+        flags.append(f"{r.rest_period_count} SHIFT(S) SHORT ON ESA REST TIME")
+    if r.eating_period_count:
+        flags.append(f"{r.eating_period_count} SHIFT(S) OVER 5H WITH NO EATING PERIOD")
+    for wk in r.student_over_hours_weeks:
+        flags.append(f"STUDENT OVER {STUDENT_WEEKLY_HOURS:g}H IN WEEK OF {wk.upper()} - "
+                     "GENERAL MIN WAGE APPLIES IN THE SCHOOL YEAR")
     for name, _, amount in r.holiday_details:
         flags.append(f"INCLUDES {name.upper()} HOLIDAY PAY ${amount:.2f}")
     return "; ".join(flags)
@@ -672,10 +842,12 @@ def pay_week_text(settings: Settings) -> str:
     return f"{_WEEKDAY_NAMES[pw.weekday]} {format_ampm(parse_hhmm(pw.start_time))}"
 
 
-def _rules_text(settings: Settings) -> str:
-    """One-line statement of the pay rules in effect, for report headers."""
+def _rules_text(settings: Settings, on: date) -> str:
+    """One-line statement of the pay rules in effect, for report headers.
+    ``on``: the date whose minimum wage to quote (the range's last day)."""
     ot = settings.overtime
     br = settings.break_rules
+    mw = settings.min_wage.in_effect(on)
     return (
         f"pay week starts {pay_week_text(settings)}; overtime "
         + (f"{ot.multiplier:g}x after {ot.weekly_threshold:g} h/week"
@@ -683,11 +855,16 @@ def _rules_text(settings: Settings) -> str:
         + "; unpaid break "
         + (f"{br.duration_minutes:g} min over {br.trigger_hours:g} h"
            if br.enabled else "off")
-        + f"; minimum wage ${settings.min_wage.rate:.2f}"
+        + f"; minimum wage ${mw.general:.2f} (student ${mw.student:.2f})"
         + (f"; public holidays: holiday pay to eligible staff + "
            f"{settings.holiday_pay.premium_multiplier:g}x for hours worked on the day"
            if settings.holiday_pay.enabled else "; public holiday policy off")
     )
+
+
+def _last_day(start: date, end: date) -> date:
+    """The last calendar day a range covers (its end is exclusive)."""
+    return (period_bounds(start, end)[1] - timedelta(microseconds=1)).date()
 
 
 def range_alignment_note(start: date, end: date, settings: Settings) -> str | None:
@@ -827,10 +1004,19 @@ def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSumm
         ("Auto-closed shift(s) — verify times", names(lambda r: r.auto_clocked_out_count)),
         (f"Shift(s) under {SHORT_SHIFT_HOURS:g}h — 3-hour rule may apply",
          names(lambda r: r.short_shift_count)),
-        ("A role rated below minimum wage", names(lambda r: r.below_min_wage)),
+        ("Shift(s) paid below the minimum wage", names(lambda r: r.below_min_wage)),
+        ("Short on ESA rest time (11h a day / 8h between shifts / 24h a week)",
+         names(lambda r: r.rest_period_count)),
+        ("Over 5h with no eating period recorded", names(lambda r: r.eating_period_count)),
     ):
         if who:
             attention.append(f"{label}: {', '.join(who)}")
+    for r in active:
+        if r.student_over_hours_weeks:
+            attention.append(
+                f"{r.name} (student) worked over {STUDENT_WEEKLY_HOURS:g}h in the week of "
+                f"{', '.join(r.student_over_hours_weeks)} — the general minimum wage applies "
+                "during the school year")
 
     pw_day, pw_time = settings.pay_week.weekday, parse_hhmm(settings.pay_week.start_time)
     grid = [
@@ -852,7 +1038,7 @@ def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSumm
         day_count=round((period_bounds(start, end)[1] - period_bounds(start, end)[0])
                         / timedelta(days=1)),
         generated=now_local().strftime("%Y-%m-%d %H:%M"),
-        rules=_rules_text(settings),
+        rules=_rules_text(settings, _last_day(start, end)),
         alignment_note=range_alignment_note(start, end, settings),
         rows=active,
         grid=grid,
@@ -888,7 +1074,7 @@ def to_csv(rows: list[PayrollRow], start: date, end: date) -> str:
     # --- Report header: what/when/assumptions, for the record ----------------
     writer.writerow([f"Payroll export {format_period(start, end)}"])
     writer.writerow([f"Generated {now_local().strftime('%Y-%m-%d %H:%M')}"])
-    writer.writerow(["Rules: " + _rules_text(settings)])
+    writer.writerow(["Rules: " + _rules_text(settings, _last_day(start, end))])
     note = range_alignment_note(start, end, settings)
     if note:
         writer.writerow([f"WARNING: {note}"])

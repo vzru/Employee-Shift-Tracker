@@ -242,7 +242,7 @@ class TestFlaggedShifts:
         assert "Auto clock-out" in fs[0].reasons
 
     def test_clean_shift_not_flagged(self, make_employee, make_shift, settings_writer):
-        settings_writer()
+        settings_writer(break_enabled=True)   # break deducted => eating period recorded
         make_employee()
         make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")  # 8h, clean
         assert _row(payroll.compute_payroll(*RANGE)).flagged_shifts == []
@@ -261,9 +261,9 @@ class TestFlaggedShifts:
         settings_writer()
         make_employee(rate=5.0)  # below min wage
         make_shift("2026-06-29T09:00:00", None)                    # open
-        make_shift("2026-06-30T09:00:00", "2026-06-30T11:00:00")   # short
+        make_shift("2026-06-30T09:00:00", "2026-06-30T11:00:00", rate=5.0)   # short, underpaid
         d = payroll.row_to_dict(_row(payroll.compute_payroll(*RANGE)))
-        # 1 open + 1 short + below_min_wage(1) = 3
+        # 1 open + 1 short + 1 shift paid below min wage = 3
         assert d["flag_count"] == 3
 
 
@@ -310,7 +310,8 @@ class TestSummary:
         assert [(d.department, d.hours, d.pay) for d in s.departments] == [
             ("Lanes", 4.0, 72.0), ("Restaurant", 8.0, 160.0)]
         assert s.department_pay_total == s.total_wages
-        assert s.attention == []
+        # Breaks are off in these settings, so the 8h shift has no eating period.
+        assert s.attention == ["Over 5h with no eating period recorded: Jane Doe"]
         assert s.alignment_note is None          # RANGE is one whole Sunday-start week
 
     def test_only_employees_with_shifts_listed(self, make_employee, make_shift, settings_writer):
@@ -320,7 +321,7 @@ class TestSummary:
         make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
         s = payroll.build_summary(payroll.compute_payroll(*RANGE), *RANGE)
         assert [r.name for r in s.rows] == ["Jane Doe"]
-        assert s.attention == []                 # Sam's rate isn't flagged: not in this payroll
+        assert not any("Sam" in a for a in s.attention)  # Sam isn't in this payroll
 
     def test_attention_names_employees(self, make_employee, make_shift, settings_writer):
         settings_writer()

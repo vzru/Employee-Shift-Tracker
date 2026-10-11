@@ -39,15 +39,28 @@ payroll export.
   is opened, and flagged on the Shifts page so the real end time can be
   corrected.
 - **Ontario payroll settings (all editable):** unpaid break deduction, weekly
-  overtime (>44h at 1.5×), and a minimum-wage reference with warnings.
+  overtime (>44h at 1.5×), and minimum wage.
+- **Minimum wage history** (Settings): general and student rates, each with the
+  date it takes effect. Every shift is checked against the rate in effect on
+  the day it was worked, so a new rate never re-flags older shifts. Ontario's
+  Oct 1, 2025 and Oct 1, 2026 rates are built in; add new ones as announced.
+- **Student minimum wage:** tick "Student (under 18)" on an employee to check
+  their shifts against the student rate. A student paid at the student rate
+  who works over 28 hours in a pay week is flagged (the general rate applies
+  during the school year).
 - **Vacation pay accrual:** per-employee percent (ESA minimum 4%, 6% after
   5 years — set per employee), shown as its own column in payroll.
 - **Public holiday pay calculator:** the ESA formula (regular wages in the 4
   work weeks before the week with the holiday, + vacation pay, ÷ 20) for any
   chosen holiday date. Eligibility is left to the operator.
 - **Compliance flags in payroll:** auto-closed shifts ("verify times"), shifts
-  under 3 hours (ESA three-hour rule may apply), open shifts excluded, and
-  below-minimum-wage roles — flagged in both the preview and the CSV.
+  under 3 hours (ESA three-hour rule may apply), open shifts excluded, shifts
+  paid below the minimum wage on their date, and ESA rest rules: under 8 hours
+  off between shifts (when the two total over 13 hours), no 11 hours off in a
+  row in a day (days run from the pay-week start time), no 24 hours off in a
+  pay week (nor 48 over two weeks), and shifts over 5 hours with no unpaid
+  break deducted (no eating period; 10 minutes' grace). Flagged in the
+  preview, the CSV and the printable summary; nothing is changed automatically.
 - **CSV payroll export** for any period, down to the minute (e.g. Saturday
   6:00 AM to Saturday 6:00 AM), with quick picks for this / last pay week.
 - **Pay week** (Settings): the weekday and time each pay week starts. Payroll

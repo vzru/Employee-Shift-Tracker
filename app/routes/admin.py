@@ -19,7 +19,7 @@ from pydantic import ValidationError
 
 from ..models import (
     AutoClockoutSettings, BreakSettings, ClockSafetySettings, Employee,
-    OpenHoursDay, OpenHoursSettings,
+    MinWageRate, OpenHoursDay, OpenHoursSettings,
     HolidayPaySettings, MinWageSettings, OvertimeSettings, PayWeekSettings, Role, Settings,
 )
 from ..timeutil import (
@@ -110,9 +110,11 @@ def admin_home(request: Request, _: bool = Depends(require_admin)):
     _closed, open_map = repo.sweep_and_open_shifts(settings)
     employees = repo.load_employees()
     names = {e.id: e.name for e in employees}
+    today = now_local().date()
     below = [
         e for e in employees
-        if e.active and any(0 < r.hourly_rate < settings.min_wage.rate for r in e.roles)
+        if e.active and any(0 < r.hourly_rate < _min_wage_today(settings, e, today)
+                            for r in e.roles)
     ]
 
     # Safety-net alert: shifts open 12h+ (a likely forgotten clock-out),
@@ -133,7 +135,7 @@ def admin_home(request: Request, _: bool = Depends(require_admin)):
             "employee_count": len([e for e in employees if e.active]),
             "clocked_in_count": len(open_map),
             "below_min_wage": below,
-            "min_wage": settings.min_wage.rate,
+            "min_wage": settings.min_wage.rate_on(today),
             # Week folders stored under a different week-start scheme than the
             # current setting — invisible to Shifts/payroll until migrated.
             "misaligned_weeks": repo.find_misaligned_week_folders(),
@@ -145,18 +147,27 @@ def admin_home(request: Request, _: bool = Depends(require_admin)):
 
 # --- Employees ---------------------------------------------------------------
 
+def _min_wage_today(settings, employee: Employee, today: date) -> float:
+    """The minimum wage that applies to ``employee`` today."""
+    return settings.min_wage.rate_on(today, student=employee.student)
+
+
 @router.get("/employees")
 def employees_page(
     request: Request, ok: str | None = None, err: str | None = None,
     _: bool = Depends(require_admin),
 ):
     settings = repo.load_settings()
+    employees = repo.load_employees()
+    today = now_local().date()
     return templates.TemplateResponse(
         request,
         "admin_employees.html",
         {
-            "employees": repo.load_employees(),
-            "min_wage": settings.min_wage.rate,
+            "employees": employees,
+            # Each employee's minimum wage today (student rate if flagged).
+            "min_wages": {e.id: _min_wage_today(settings, e, today) for e in employees},
+            "min_wage_today": settings.min_wage.in_effect(today),
             "role_catalog": settings.role_catalog,
             "ok": ok,
             "err": err,
@@ -200,6 +211,7 @@ def employee_add(
     roles_json: str = Form("[]"),
     active: str | None = Form(None),
     vacation_pay_percent: float = Form(4.0),
+    student: str | None = Form(None),
     _: bool = Depends(require_admin),
 ):
     first_name = first_name.strip()
@@ -219,6 +231,7 @@ def employee_add(
         active=active is not None,
         roles=roles,
         vacation_pay_percent=max(0.0, vacation_pay_percent),
+        student=student is not None,
     )
     employees.append(new_employee)
     repo.save_employees(employees)
@@ -228,6 +241,7 @@ def employee_add(
         preferred_name=new_employee.preferred_name,
         active=new_employee.active, roles=[r.model_dump() for r in roles],
         vacation_pay_percent=new_employee.vacation_pay_percent,
+        student=new_employee.student,
     )
     return redirect("/admin/employees?ok=Employee+added")
 
@@ -242,6 +256,7 @@ def employee_edit(
     roles_json: str = Form("[]"),
     active: str | None = Form(None),
     vacation_pay_percent: float = Form(4.0),
+    student: str | None = Form(None),
     _: bool = Depends(require_admin),
 ):
     roles = _parse_roles(roles_json)
@@ -257,6 +272,7 @@ def employee_edit(
             new_preferred = preferred_name.strip()
             new_active = active is not None
             new_vacation = max(0.0, vacation_pay_percent)
+            new_student = student is not None
             if e.first_name != new_first:
                 changes["first_name"] = [e.first_name, new_first]
             if e.last_name != new_last:
@@ -267,6 +283,8 @@ def employee_edit(
                 changes["active"] = [e.active, new_active]
             if e.vacation_pay_percent != new_vacation:
                 changes["vacation_pay_percent"] = [e.vacation_pay_percent, new_vacation]
+            if e.student != new_student:
+                changes["student"] = [e.student, new_student]
             old_roles = [r.model_dump() for r in e.roles]
             new_roles = [r.model_dump() for r in roles]
             if old_roles != new_roles:
@@ -276,6 +294,7 @@ def employee_edit(
             e.preferred_name = new_preferred
             e.active = new_active
             e.vacation_pay_percent = new_vacation
+            e.student = new_student
             e.roles = roles
     repo.save_employees(employees)
     if changes:
@@ -699,7 +718,8 @@ def settings_page(
     return templates.TemplateResponse(
         request,
         "admin_settings.html",
-        {"s": repo.load_settings(), "ok": ok, "err": err},
+        {"s": repo.load_settings(), "today": now_local().date().isoformat(),
+         "ok": ok, "err": err},
     )
 
 
@@ -745,8 +765,10 @@ def settings_save(
     # pay week (payroll periods, overtime week, kiosk "this week")
     pay_week_weekday: int = Form(6),
     pay_week_start_time: str = Form("00:00"),
-    # min wage
-    min_wage_rate: float = Form(17.60),
+    # minimum wage history: parallel lists, one entry per row
+    min_wage_effective: list[str] = Form([]),
+    min_wage_general: list[str] = Form([]),
+    min_wage_student: list[str] = Form([]),
     # roles & departments catalog
     role_catalog_json: str = Form("{}"),
     # automatic clock-out
@@ -774,12 +796,22 @@ def settings_save(
         return redirect("/admin/settings?err=Open+hours:+give+each+open+day+both+an+open+and+a+"
                         "close+time+(different+times),+or+leave+both+blank+if+closed")
     try:
+        rows = [(d, g, s) for d, g, s in zip(min_wage_effective, min_wage_general, min_wage_student)
+                if d.strip() or g.strip() or s.strip()]   # skip a blank added row
+        # No rows posted at all (a stale or partial form): keep the saved history.
+        min_wage = (MinWageSettings(rates=[
+            MinWageRate(effective=d, general=float(g), student=float(s)) for d, g, s in rows
+        ]) if rows else repo.load_settings().min_wage)
+    except (ValidationError, ValueError):
+        return redirect("/admin/settings?err=Minimum+wage:+each+row+needs+a+start+date+and+both+"
+                        "rates,+with+no+two+rows+on+the+same+date")
+    try:
         settings = _settings_from_form(
             break_enabled=break_enabled, break_duration_minutes=break_duration_minutes,
             break_trigger_hours=break_trigger_hours, ot_enabled=ot_enabled,
             ot_multiplier=ot_multiplier, ot_weekly_threshold=ot_weekly_threshold,
             ot_week_start_weekday=ot_week_start_weekday, pay_week_weekday=pay_week_weekday,
-            pay_week_start_time=pay_week_start_time, min_wage_rate=min_wage_rate,
+            pay_week_start_time=pay_week_start_time, min_wage=min_wage,
             role_catalog_json=role_catalog_json, auto_clockout_enabled=auto_clockout_enabled,
             auto_clockout_threshold_hours=auto_clockout_threshold_hours,
             auto_schedule_enabled=auto_schedule_enabled, auto_schedule=auto_schedule,
@@ -796,7 +828,7 @@ def settings_save(
 def _settings_from_form(
     *, break_enabled, break_duration_minutes, break_trigger_hours,
     ot_enabled, ot_multiplier, ot_weekly_threshold, ot_week_start_weekday,
-    pay_week_weekday, pay_week_start_time, min_wage_rate, role_catalog_json,
+    pay_week_weekday, pay_week_start_time, min_wage, role_catalog_json,
     auto_clockout_enabled, auto_clockout_threshold_hours,
     auto_schedule_enabled, auto_schedule, open_hours,
     clock_safety_enabled, clock_buffer_minutes,
@@ -820,7 +852,7 @@ def _settings_from_form(
             weekday=max(0, min(6, pay_week_weekday)),
             start_time=pay_week_start_time.strip()[:5] or "00:00",
         ),
-        min_wage=MinWageSettings(rate=min_wage_rate),
+        min_wage=min_wage,
         role_catalog=_parse_role_catalog(role_catalog_json),
         auto_clockout=AutoClockoutSettings(
             enabled=auto_clockout_enabled is not None,
