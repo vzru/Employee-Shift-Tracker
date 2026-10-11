@@ -19,6 +19,7 @@ from pydantic import ValidationError
 
 from ..models import (
     AutoClockoutSettings, BreakSettings, ClockSafetySettings, Employee,
+    OpenHoursDay, OpenHoursSettings,
     HolidayPaySettings, MinWageSettings, OvertimeSettings, PayWeekSettings, Role, Settings,
 )
 from ..timeutil import (
@@ -753,6 +754,9 @@ def settings_save(
     auto_clockout_threshold_hours: float = Form(24.0),
     auto_schedule_enabled: str | None = Form(None),
     auto_schedule: list[str] = Form([]),   # 7 "HH:MM" or "", Monday..Sunday
+    # business open hours (record only), 7 of each, Monday..Sunday
+    open_hours_open: list[str] = Form([]),
+    open_hours_close: list[str] = Form([]),
     # public holiday policy
     holiday_enabled: str | None = Form(None),
     holiday_premium_multiplier: float = Form(1.5),
@@ -761,6 +765,14 @@ def settings_save(
     clock_buffer_minutes: int = Form(15),
     _: bool = Depends(require_admin),
 ):
+    try:
+        open_hours = OpenHoursSettings(days=[
+            OpenHoursDay(open=o.strip()[:5], close=c.strip()[:5])
+            for o, c in zip(open_hours_open, open_hours_close)
+        ])
+    except ValidationError:
+        return redirect("/admin/settings?err=Open+hours:+give+each+open+day+both+an+open+and+a+"
+                        "close+time+(different+times),+or+leave+both+blank+if+closed")
     try:
         settings = _settings_from_form(
             break_enabled=break_enabled, break_duration_minutes=break_duration_minutes,
@@ -771,6 +783,7 @@ def settings_save(
             role_catalog_json=role_catalog_json, auto_clockout_enabled=auto_clockout_enabled,
             auto_clockout_threshold_hours=auto_clockout_threshold_hours,
             auto_schedule_enabled=auto_schedule_enabled, auto_schedule=auto_schedule,
+            open_hours=open_hours,
             clock_safety_enabled=clock_safety_enabled, clock_buffer_minutes=clock_buffer_minutes,
             holiday_enabled=holiday_enabled, holiday_premium_multiplier=holiday_premium_multiplier,
         )
@@ -785,7 +798,7 @@ def _settings_from_form(
     ot_enabled, ot_multiplier, ot_weekly_threshold, ot_week_start_weekday,
     pay_week_weekday, pay_week_start_time, min_wage_rate, role_catalog_json,
     auto_clockout_enabled, auto_clockout_threshold_hours,
-    auto_schedule_enabled, auto_schedule,
+    auto_schedule_enabled, auto_schedule, open_hours,
     clock_safety_enabled, clock_buffer_minutes,
     holiday_enabled, holiday_premium_multiplier,
 ) -> Settings:
@@ -815,6 +828,7 @@ def _settings_from_form(
             schedule_enabled=auto_schedule_enabled is not None,
             schedule=[t.strip()[:5] for t in auto_schedule],
         ),
+        open_hours=open_hours,
         clock_safety=ClockSafetySettings(
             enabled=clock_safety_enabled is not None,
             # Hard-capped at 60: any shift shorter than the buffer is removed on

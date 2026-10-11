@@ -56,6 +56,9 @@ payroll export.
 - **Scheduled automatic clock-out** (Settings): a closing time per day (times
   before noon mean after midnight). Shifts still open are closed at exactly
   that time and flagged for review; the hours-based safety net remains.
+- **Open hours** (Settings): the business's open and close time per day, kept
+  separate from the clock-out time. Record only for now (groundwork for shift
+  scheduling); it doesn't affect clocking or payroll.
 - **Public holiday policy** (Settings, on by default): Ontario's 9 holidays are
   built in. Payroll gives every eligible employee (full- or part-time) public
   holiday pay — (4 weeks' regular wages + vacation pay) / 20 — in the period

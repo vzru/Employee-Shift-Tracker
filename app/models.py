@@ -198,6 +198,50 @@ class AutoClockoutSettings(BaseModel):
         return v
 
 
+class OpenHoursDay(BaseModel):
+    """One weekday's business hours as "HH:MM" (24h). Both blank = closed. A
+    close at or before the open time means after midnight (open "11:00",
+    close "01:00" closes at 1 AM the next morning)."""
+    open: str = ""
+    close: str = ""
+
+    @field_validator("open", "close")
+    @classmethod
+    def _check_time(cls, v: str) -> str:
+        v = v.strip()
+        if v and not _HHMM.match(v):
+            raise ValueError("open hours must be HH:MM (24h) or blank")
+        return v
+
+    @model_validator(mode="after")
+    def _check_pair(self) -> "OpenHoursDay":
+        if bool(self.open) != bool(self.close):
+            raise ValueError("give both an open and a close time, or neither (closed)")
+        if self.open and self.open == self.close:
+            raise ValueError("open and close times can't be the same")
+        return self
+
+    @property
+    def is_open(self) -> bool:
+        return bool(self.open)
+
+
+class OpenHoursSettings(BaseModel):
+    """
+    The business's open hours per weekday (Monday=0 .. Sunday=6). Record only
+    for now — nothing reads them yet; they're the base for future shift
+    scheduling. Deliberately separate from AutoClockoutSettings.schedule (when
+    still-open shifts are closed), which runs later than closing so closing
+    and cleaning staff aren't cut off.
+    """
+    days: list[OpenHoursDay] = Field(default_factory=lambda: [OpenHoursDay() for _ in range(7)])
+
+    @field_validator("days")
+    @classmethod
+    def _seven_days(cls, v: list[OpenHoursDay]) -> list[OpenHoursDay]:
+        return (list(v) + [OpenHoursDay() for _ in range(7)])[:7]
+
+
 class ClockSafetySettings(BaseModel):
     """Grace window for correcting kiosk mis-taps. Within ``buffer_minutes`` of
     the relevant event:
@@ -216,6 +260,7 @@ class Settings(BaseModel):
     overtime: OvertimeSettings = Field(default_factory=OvertimeSettings)
     min_wage: MinWageSettings = Field(default_factory=MinWageSettings)
     auto_clockout: AutoClockoutSettings = Field(default_factory=AutoClockoutSettings)
+    open_hours: OpenHoursSettings = Field(default_factory=OpenHoursSettings)
     clock_safety: ClockSafetySettings = Field(default_factory=ClockSafetySettings)
     pay_week: PayWeekSettings = Field(default_factory=PayWeekSettings)
     holiday_pay: HolidayPaySettings = Field(default_factory=HolidayPaySettings)

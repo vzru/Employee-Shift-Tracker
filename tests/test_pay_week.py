@@ -168,6 +168,34 @@ class TestScheduledClockout:
         assert s.auto_clockout.schedule_enabled
         assert s.auto_clockout.schedule[4:] == ["01:00", "01:00", ""]
 
+    def test_settings_form_saves_open_hours_separately(self, admin_client):
+        r = admin_client.post("/admin/settings", data={
+            "auto_schedule_enabled": "on",
+            "auto_schedule": ["23:30"] * 7,
+            "open_hours_open": ["", "11:00", "11:00", "11:00", "11:00", "10:00", "10:00"],
+            "open_hours_close": ["", "22:00", "22:00", "22:00", "23:00", "01:00", "21:00"],
+        })
+        assert "Settings+saved" in r.headers["location"]
+        s = repo.load_settings()
+        days = s.open_hours.days
+        assert not days[0].is_open                                  # Monday closed
+        assert (days[5].open, days[5].close) == ("10:00", "01:00")  # Saturday past midnight
+        assert s.auto_clockout.schedule == ["23:30"] * 7            # clock-out untouched
+        page = admin_client.get("/admin/settings").text
+        assert "Open hours" in page and '"close": "01:00"' in page
+
+    def test_settings_form_rejects_half_open_day(self, admin_client):
+        r = admin_client.post("/admin/settings", data={
+            "open_hours_open": ["11:00"] + [""] * 6,
+            "open_hours_close": [""] * 7,
+        })
+        assert "err=Open+hours" in r.headers["location"]
+        assert not repo.load_settings().open_hours.days[0].is_open  # nothing saved
+
+    def test_open_hours_default_closed(self):
+        from app.models import Settings
+        assert [d.is_open for d in Settings().open_hours.days] == [False] * 7
+
     def test_settings_form_rejects_bad_time(self, admin_client):
         r = admin_client.post("/admin/settings", data={"pay_week_start_time": "25:99"})
         assert "err=" in r.headers["location"]

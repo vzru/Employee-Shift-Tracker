@@ -43,8 +43,8 @@ first/last are still kept for records and payroll).
 
 ### admin.json
 The admin password hash (bcrypt - never plaintext) and the payroll settings
-(break deduction, overtime, minimum wage, automatic clock-out, and the clock
-in/out safety window that forgives kiosk mis-taps). Do not edit the hash by
+(break deduction, overtime, minimum wage, automatic clock-out, the business's
+open hours, and the clock in/out safety window that forgives kiosk mis-taps). Do not edit the hash by
 hand; reset the password with:  EmployeeShiftTracker.exe --reset-admin
 
 ### secret.json
