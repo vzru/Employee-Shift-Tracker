@@ -94,8 +94,8 @@ class TestDuplicates:
         plan = shift_import.plan_import(HEADER
             + "Jane Doe,2026-06-29,09:00,17:00,Restaurant,Cook,,0,,20.00,\n"
             + "Jane Doe,2026-06-29,12:00,18:00,Restaurant,Cook,,0,,20.00,\n")
-        assert _statuses(plan) == ["new", "duplicate"]
-        assert "line 3" in plan.rows[1].reason
+        assert _statuses(plan) == ["new", "conflict"]
+        assert "line 3" in plan.rows[1].reason and "09:00–17:00" in plan.rows[1].reason
 
     def test_other_employee_same_time_is_not_duplicate(self, make_employee, make_shift, settings_writer):
         settings_writer()
@@ -156,13 +156,55 @@ class TestRows:
         a, b = (r.shift for r in plan.rows)
         assert (a.role_id, a.hourly_rate) == ("r1", 20.0)
         assert (b.role_id, b.role_title, b.department, b.hourly_rate) == (None, "Bartender", "Bar", 18.5)
-        assert "no longer on employee" in plan.rows[1].reason
+        assert "not on employee's profile" in plan.rows[1].reason
 
     def test_missing_section_raises(self, settings_writer):
         settings_writer()
         import pytest
         with pytest.raises(ValueError, match="No itemized shifts"):
             shift_import.plan_import("Payroll export\nEmployee,Regular Hours\n")
+
+
+class TestAddMissing:
+    def test_missing_employee_collected_with_latest_rates(self, make_employee, settings_writer):
+        settings_writer()
+        make_employee()
+        plan = shift_import.plan_import(HEADER
+            + "Nora M Bolduc,2026-06-29,09:00,17:00,Bowling,Cashier,,0,,17.60,\n"
+            + "Nora M Bolduc,2026-06-30,09:00,17:00,Bowling,Cashier,,0,,18.00,\n"
+            + "Nora M Bolduc,2026-07-01,09:00,17:00,Bar,Bartender,,0,,19.00,\n")
+        m = plan.missing_employees["nora m bolduc"]
+        assert (m.first_name, m.last_name, m.rows) == ("Nora M", "Bolduc", 3)
+        assert m.roles == {("Cashier", "Bowling"): 18.0, ("Bartender", "Bar"): 19.0}
+
+    def test_add_missing_then_rows_import(self, make_employee, settings_writer):
+        settings_writer()
+        make_employee(roles=[{"id": "g", "title": "General", "department": "General", "hourly_rate": 0}])
+        text = (HEADER
+            + "Nora M Bolduc,2026-06-29,09:00,17:00,Bowling,Cashier,,0,,17.60,\n"
+            + "Jane Doe,2026-06-30,22:00,01:05 (+1 day),Maintenance,Janitor,,0,,18.00,\n")
+        plan = shift_import.plan_import(text)
+        assert _statuses(plan) == ["error", "new"]
+        [mr] = plan.missing_roles.values()
+        assert (mr.employee_id, mr.title, mr.department, mr.rate) == ("e1", "Janitor", "Maintenance", 18.0)
+
+        created, added = shift_import.add_missing(
+            plan, [("nora m bolduc", "Nora M", "Bolduc")], [mr.key])
+        assert [e.name for e in created] == ["Nora M Bolduc"]
+        assert [(r.title, r.department, r.hourly_rate) for r in created[0].roles] == [
+            ("Cashier", "Bowling", 17.6)]
+        assert [r.title for e, r in added] == ["Janitor"]
+
+        plan = shift_import.plan_import(text)
+        assert _statuses(plan) == ["new", "new"]
+        assert not plan.missing_employees and not plan.missing_roles
+        assert plan.rows[1].shift.role_id == added[0][1].id    # now linked to the new role
+
+    def test_blank_name_part_is_not_created(self, settings_writer):
+        settings_writer()
+        plan = shift_import.plan_import(HEADER + "Cher,2026-06-29,09:00,17:00,Bowling,Cashier,,0,,17.60,\n")
+        created, _ = shift_import.add_missing(plan, [("cher", "Cher", "")], [])
+        assert created == [] and repo.load_employees() == []
 
 
 class TestRoutes:
@@ -192,6 +234,20 @@ class TestRoutes:
                               data={"token": token, "week_start": "2026-06-28"})
         assert "expired" in r.headers["location"]
         assert len(repo.load_week_shifts(date(2026, 6, 28))) == 1
+
+    def test_add_missing_route_refreshes_preview(self, admin_client):
+        r = self._upload(admin_client, HEADER + "Nora M Bolduc,2026-06-29,09:00,17:00,Bowling,Cashier,,0,,17.60,\n")
+        assert "Not in your employee list" in r.text
+        token = r.text.split('name="token" value="')[1].split('"')[0]
+        r = admin_client.post("/admin/shifts/import/add-missing", data={
+            "token": token, "week_start": "2026-06-28",
+            "emp_key": ["nora m bolduc"], "emp_first": ["Nora M"], "emp_last": ["Bolduc"],
+            "emp_add": ["nora m bolduc"],
+        })
+        assert r.status_code == 200
+        assert "Added 1 employee(s)" in r.text
+        assert "Import 1 new shift" in r.text
+        assert [e.name for e in repo.load_employees()] == ["Nora M Bolduc"]
 
     def test_upload_without_section_is_friendly(self, admin_client):
         r = self._upload(admin_client, "just,some,columns\n1,2,3\n")

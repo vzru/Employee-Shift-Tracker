@@ -577,7 +577,12 @@ def shift_import_preview(
         plan = shift_import.plan_import(text)
     except ValueError as exc:
         return redirect(f"{back}&err={quote_plus(str(exc))}")
-    filename = file.filename or "upload.csv"
+    return _import_preview(request, plan, file.filename or "upload.csv", text, week_start)
+
+
+def _import_preview(request, plan, filename, text, week_start, ok=None):
+    """Render the import preview, stashing the file text under a fresh token
+    for the confirm / add-missing steps."""
     return templates.TemplateResponse(
         request,
         "admin_shifts_import.html",
@@ -586,8 +591,63 @@ def shift_import_preview(
             "filename": filename,
             "token": shift_import.stash_upload(filename, text),
             "week_start": week_start,
+            "ok": ok,
         },
     )
+
+
+@router.post("/shifts/import/add-missing")
+def shift_import_add_missing(
+    request: Request,
+    token: str = Form(...),
+    week_start: str = Form(""),
+    emp_key: list[str] = Form([]),     # every offered name, in form order...
+    emp_first: list[str] = Form([]),   # ...with its (editable) first name...
+    emp_last: list[str] = Form([]),    # ...and last name
+    emp_add: list[str] = Form([]),     # keys of the names ticked for adding
+    role_add: list[str] = Form([]),    # missing-role keys ticked for adding
+    _: bool = Depends(require_admin),
+):
+    """From the import preview: create the ticked employees (with the roles
+    and rates the file shows for them) and add ticked roles to existing
+    employees, then re-plan the same file so their rows become importable."""
+    back = f"/admin/shifts?week_start={week_start}"
+    pending = shift_import.take_upload(token)
+    if pending is None:
+        return redirect(f"{back}&err=Import+expired+—+please+upload+the+file+again")
+    filename, text = pending
+    try:
+        plan = shift_import.plan_import(text)
+    except ValueError as exc:
+        return redirect(f"{back}&err={quote_plus(str(exc))}")
+
+    chosen = set(emp_add)
+    names = [(k, f, l) for k, f, l in zip(emp_key, emp_first, emp_last) if k in chosen]
+    created, added = shift_import.add_missing(plan, names, role_add)
+    for e in created:
+        audit.log(
+            "employee_added", "admin", employee_id=e.id, first_name=e.first_name,
+            last_name=e.last_name, active=e.active,
+            roles=[r.model_dump() for r in e.roles],
+            vacation_pay_percent=e.vacation_pay_percent, source="csv_import",
+        )
+    for e, role in added:
+        audit.log(
+            "employee_role_added", "admin", employee_id=e.id,
+            role=role.model_dump(), source="csv_import",
+        )
+
+    parts = []
+    if created:
+        parts.append(f"Added {len(created)} employee(s)")
+    if added:
+        parts.append(f"added {len(added)} role(s)")
+    skipped = len(names) - len(created)
+    msg = (", ".join(parts) or "Nothing added") + " — preview updated."
+    if skipped:
+        msg += f" {skipped} name(s) skipped: first and last name are both required."
+    return _import_preview(request, shift_import.plan_import(text), filename, text,
+                           week_start, ok=msg[0].upper() + msg[1:])
 
 
 @router.post("/shifts/import/confirm")

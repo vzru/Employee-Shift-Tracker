@@ -10,11 +10,18 @@ Each row becomes one candidate shift, then is classified:
 * new       - will be added on confirm
 * duplicate - the same employee already has a shift overlapping that time
               (including voided ones, so a shift the admin deliberately
-              removed is not resurrected), or it overlaps an earlier row of
-              the same file. Re-uploading a file therefore adds nothing.
+              removed is not resurrected). Re-uploading a file therefore adds
+              nothing.
+* conflict  - the row overlaps an earlier row of the same file for the same
+              person. One person can't work both, so the source data has a
+              mistake; only the first is imported.
 * skipped   - nothing to import (open shift with no clock-out)
 * error     - unreadable row, or the employee name matches no one / more than
               one person in employees.json
+
+Names and roles the file has but employees.json lacks are collected on the
+plan (missing_employees / missing_roles) so the preview can offer to add them
+(add_missing) and then re-plan.
 
 Planning never writes. The admin previews the plan, and on confirm the plan is
 rebuilt from the same file text (so anything added in between is caught as a
@@ -39,7 +46,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from . import payroll, repo
-from .models import Employee, Shift
+from .models import Employee, Role, Shift
 from .timeutil import hours_between, now_local, parse_iso, to_iso, week_start_for
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
@@ -59,15 +66,41 @@ class ImportRow:
     clock_in: str
     clock_out: str
     role: str                      # "Title — Department" as written, for display
-    status: str = "new"            # new | duplicate | skipped | error
+    status: str = "new"            # new | duplicate | conflict | skipped | error
     reason: str = ""
     shift: Shift | None = None
     break_override: int | None = None
 
 
 @dataclass
+class MissingEmployee:
+    """A name in the file that matches no employee — offered for creation."""
+    key: str                       # normalized name (stable form-field value)
+    name: str                      # as first written in the file
+    first_name: str                # suggested split: all but the last word
+    last_name: str                 # suggested split: the last word
+    # (title, department) -> rate on that role's most recent row in the file
+    roles: dict[tuple[str, str], float] = field(default_factory=dict)
+    rows: int = 0
+
+
+@dataclass
+class MissingRole:
+    """A role an existing employee worked per the file but doesn't have now."""
+    key: str                       # stable form-field value
+    employee_id: str
+    employee_name: str
+    title: str
+    department: str
+    rate: float
+    rows: int = 0
+
+
+@dataclass
 class ImportPlan:
     rows: list[ImportRow] = field(default_factory=list)
+    missing_employees: dict[str, MissingEmployee] = field(default_factory=dict)
+    missing_roles: dict[str, MissingRole] = field(default_factory=dict)
 
     def count(self, status: str) -> int:
         return sum(1 for r in self.rows if r.status == status)
@@ -225,16 +258,52 @@ def plan_import(text: str) -> ImportPlan:
             role=" — ".join(p for p in (title, dept) if p),
         )
         plan.rows.append(row)
+        has_role = bool(title) and title != _NO_ROLE
+        try:
+            row_rate = _parse_money(cells.get("rate", "")) or 0.0
+        except ValueError:
+            row_rate = 0.0
 
         # Employee
-        ids = names.get(_norm(row.employee), set())
+        key = _norm(row.employee)
+        ids = names.get(key, set())
         if not ids:
-            row.status, row.reason = "error", "No employee with this name — add them, then re-upload"
+            row.status, row.reason = "error", "No employee with this name"
+            if key:
+                missing = plan.missing_employees.get(key)
+                if missing is None:
+                    words = row.employee.split()
+                    missing = plan.missing_employees[key] = MissingEmployee(
+                        key=key, name=row.employee,
+                        first_name=" ".join(words[:-1]) or row.employee,
+                        last_name=words[-1] if len(words) > 1 else "",
+                    )
+                missing.rows += 1
+                if has_role:
+                    # The export lists each person's shifts oldest first, so
+                    # the last rate seen is the most recent.
+                    missing.roles[(title, dept)] = row_rate
             continue
         if len(ids) > 1:
             row.status, row.reason = "error", "More than one employee has this name"
             continue
         emp = employees[next(iter(ids))]
+
+        # Role: linked to the employee's current role of the same name when
+        # there is one; otherwise offered for adding to their profile.
+        role = next((r for r in emp.roles
+                     if _norm(r.title) == _norm(title)
+                     and _norm(r.department) == _norm(dept)), None)
+        if has_role and role is None:
+            mkey = "|".join((emp.id, _norm(title), _norm(dept)))
+            mr = plan.missing_roles.get(mkey)
+            if mr is None:
+                mr = plan.missing_roles[mkey] = MissingRole(
+                    key=mkey, employee_id=emp.id, employee_name=emp.name,
+                    title=title, department=dept, rate=row_rate,
+                )
+            mr.rate = row_rate
+            mr.rows += 1
 
         # Times
         if row.clock_out in _OPEN_MARKERS:
@@ -270,24 +339,23 @@ def plan_import(text: str) -> ImportPlan:
             row.reason = ("Matches a voided shift" if clash.voided
                           else "Already recorded (overlaps an existing shift)")
             continue
-        earlier = next((ln for a_in, a_out, ln in accepted.get(emp.id, [])
+        earlier = next(((ln, a_in, a_out) for a_in, a_out, ln in accepted.get(emp.id, [])
                         if _overlaps(ci, co, a_in, a_out)), None)
         if earlier is not None:
-            row.status, row.reason = "duplicate", f"Overlaps line {earlier} of this file"
+            ln, a_in, a_out = earlier
+            row.status = "conflict"
+            row.reason = (f"Overlaps line {ln} ({a_in:%b %d %H:%M}–{a_out:%H:%M}); "
+                          f"one person can't work both, so only line {ln} is "
+                          "imported. Check the source.")
             continue
         accepted.setdefault(emp.id, []).append((ci, co, line))
 
-        # Role snapshot: as recorded in the CSV; linked to the employee's
-        # current role of the same name when there is one.
-        has_role = bool(title) and title != _NO_ROLE
-        role = next((r for r in emp.roles
-                     if _norm(r.title) == _norm(title)
-                     and _norm(r.department) == _norm(dept)), None)
+        # Role snapshot: as recorded in the CSV (title, department, rate).
         if rate is None:
             rate = role.hourly_rate if role else None
         notes = []
         if has_role and role is None:
-            notes.append("role no longer on employee — kept as recorded")
+            notes.append("role not on employee's profile — pay kept as recorded")
 
         ci_iso, co_iso = to_iso(ci), to_iso(co)
         duration = hours_between(ci_iso, co_iso)
@@ -310,6 +378,51 @@ def plan_import(text: str) -> ImportPlan:
                 notes.append(f"break kept at {brk} min")
         row.reason = "; ".join(notes)
     return plan
+
+
+def add_missing(
+    plan: ImportPlan,
+    new_employees: list[tuple[str, str, str]],
+    new_roles: list[str],
+) -> tuple[list[Employee], list[tuple[Employee, Role]]]:
+    """
+    Create employees and add roles the plan found missing.
+
+    new_employees: (missing_employees key, first name, last name) to create,
+    each with the roles (and latest rates) the file shows for them.
+    new_roles: missing_roles keys to add to their existing employee.
+    Returns (created employees, [(employee, added role)]) for the audit log.
+    """
+    employees = repo.load_employees()
+    by_id = {e.id: e for e in employees}
+    created: list[Employee] = []
+    added: list[tuple[Employee, Role]] = []
+
+    for key, first, last in new_employees:
+        missing = plan.missing_employees.get(key)
+        if missing is None or not first.strip() or not last.strip():
+            continue
+        emp = Employee(
+            id=repo.new_id(), first_name=first.strip(), last_name=last.strip(),
+            roles=[Role(id=repo.new_id(), title=t, department=d, hourly_rate=rate)
+                   for (t, d), rate in missing.roles.items()],
+        )
+        employees.append(emp)
+        created.append(emp)
+
+    for mkey in new_roles:
+        mr = plan.missing_roles.get(mkey)
+        emp = by_id.get(mr.employee_id) if mr else None
+        if emp is None:
+            continue
+        role = Role(id=repo.new_id(), title=mr.title, department=mr.department,
+                    hourly_rate=mr.rate)
+        emp.roles.append(role)
+        added.append((emp, role))
+
+    if created or added:
+        repo.save_employees(employees)
+    return created, added
 
 
 def apply_import(plan: ImportPlan) -> list[Shift]:
