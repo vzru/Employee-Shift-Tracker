@@ -192,6 +192,26 @@ class TestVacationAndFlags:
         assert r.shift_details[0].clock_out == "12:00"
 
 
+    def test_overnight_clock_out_marked_next_day(self, make_employee, make_shift, settings_writer):
+        settings_writer()
+        make_employee()
+        make_shift("2026-06-29T18:00:00", "2026-06-30T02:30:00")
+        make_shift("2026-07-01T09:00:00", "2026-07-03T09:00:00")
+        r = _row(payroll.compute_payroll(*RANGE))
+        assert [d.clock_out for d in r.shift_details] == ["02:30 (+1 day)", "09:00 (+2 days)"]
+        assert "02:30 (+1 day)" in payroll.to_csv([r], *RANGE)
+
+    def test_csv_omits_employees_without_shifts(self, make_employee, make_shift, settings_writer):
+        settings_writer()
+        make_employee()
+        make_employee(emp_id="e2", first="Sam", last="Lee")
+        make_employee(emp_id="e3", first="Kim", last="Park")
+        make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
+        make_shift("2026-06-30T09:00:00", None, emp_id="e3")      # open only: still listed
+        csv_text = payroll.to_csv(payroll.compute_payroll(*RANGE), *RANGE)
+        assert "Jane Doe" in csv_text and "Kim Park" in csv_text
+        assert "Sam Lee" not in csv_text
+
 class TestFlaggedShifts:
     def test_open_shift_flagged(self, make_employee, make_shift, settings_writer):
         settings_writer()

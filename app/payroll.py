@@ -90,7 +90,7 @@ class ShiftDetail:
     export — lets the operator verify the totals shift by shift."""
     date: str                    # YYYY-MM-DD of the clock-in
     clock_in: str                # HH:MM
-    clock_out: str               # HH:MM, or "" if still open
+    clock_out: str               # HH:MM (+ " (+1 day)" etc. past midnight), or "" if open
     role_title: str
     department: str
     raw_hours: float | None      # duration before the break deduction (None if open)
@@ -144,6 +144,16 @@ def _break_minutes_for_shift(
     if b.enabled and duration_hours > b.trigger_hours:
         return int(b.duration_minutes)
     return 0
+
+
+def _clock_out_label(ci: datetime, co: datetime) -> str:
+    """HH:MM of the clock-out, marked with the day offset when the shift ran
+    past midnight — otherwise an overnight out-time looks earlier than its
+    in-time on the itemized timesheet."""
+    days = (co.date() - ci.date()).days
+    if days <= 0:
+        return co.strftime("%H:%M")
+    return f"{co:%H:%M} (+{days} day{'s' if days > 1 else ''})"
 
 
 def _week_keys_for_range(start: date, end: date, week_start_weekday: int) -> set[date]:
@@ -244,7 +254,7 @@ def compute_payroll(start: date, end: date) -> list[PayrollRow]:
 
             row.shift_details.append(ShiftDetail(
                 date=ci.date().isoformat(), clock_in=ci.strftime("%H:%M"),
-                clock_out=parse_iso(shift.clock_out).strftime("%H:%M"),
+                clock_out=_clock_out_label(ci, parse_iso(shift.clock_out)),
                 role_title=role_title, department=department,
                 raw_hours=round(duration, 2), break_minutes=deduct,
                 paid_hours=round(adjusted, 2), rate=rate,
@@ -560,6 +570,11 @@ def to_csv(rows: list[PayrollRow], start: date, end: date) -> str:
     if note:
         writer.writerow([f"WARNING: {note}"])
     writer.writerow([])
+
+    # Only employees who worked (or have an open shift) in the range — an
+    # all-zero row per inactive employee is just noise. Matches the printable
+    # summary.
+    rows = [r for r in rows if r.shift_details]
 
     # --- Main per-employee summary -------------------------------------------
     writer.writerow([
