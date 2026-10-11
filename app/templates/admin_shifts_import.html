@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Import shifts — preview{% endblock %}
+{% block content %}
+{% set n_new = plan.count('new') %}
+{% set n_dup = plan.count('duplicate') %}
+{% set n_skip = plan.count('skipped') %}
+{% set n_err = plan.count('error') %}
+<div x-data="{ show: '{{ 'all' if n_new else 'issues' }}' }">
+<div class="flex items-center justify-between">
+  <h1 class="text-2xl font-bold text-slate-900">Import shifts — preview</h1>
+  <a href="/admin/shifts?week_start={{ week_start }}" class="text-sm text-indigo-600 hover:underline">&larr; Back to shifts</a>
+</div>
+<p class="mt-1 text-sm text-slate-500">
+  <strong class="text-slate-700">{{ filename }}</strong> — {{ plan.rows|length }} itemized shift row(s). Nothing has been saved yet.
+</p>
+
+<div class="mt-4 flex flex-wrap gap-3 text-sm">
+  <span class="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-emerald-800"><strong>{{ n_new }}</strong> new — will be added</span>
+  <span class="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-slate-700"><strong>{{ n_dup }}</strong> duplicate — already recorded</span>
+  {% if n_skip %}<span class="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-slate-700"><strong>{{ n_skip }}</strong> skipped — open shift</span>{% endif %}
+  {% if n_err %}<span class="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-red-800"><strong>{{ n_err }}</strong> can't import</span>{% endif %}
+</div>
+
+<form method="post" action="/admin/shifts/import/confirm" class="mt-4 flex flex-wrap items-center gap-3">
+  <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="week_start" value="{{ week_start }}">
+  {% if n_new %}
+  <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white hover:bg-emerald-500">
+    Import {{ n_new }} new shift{{ '' if n_new == 1 else 's' }}
+  </button>
+  {% else %}
+  <span class="text-sm text-slate-500">Nothing new to import.</span>
+  {% endif %}
+  <a href="/admin/shifts?week_start={{ week_start }}" class="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100">Cancel</a>
+  {% if n_err %}
+  <span class="text-sm text-red-700">Rows that can't be imported are left out; fix them (e.g. add the missing employee) and upload again — rows already imported will then show as duplicates.</span>
+  {% endif %}
+</form>
+
+<div class="mt-4 flex gap-2 text-sm">
+  <button type="button" @click="show = 'all'" :class="show === 'all' ? 'bg-slate-800 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'"
+          class="rounded-lg border border-slate-300 px-3 py-1.5">All rows</button>
+  <button type="button" @click="show = 'issues'" :class="show === 'issues' ? 'bg-slate-800 text-white' : 'bg-white text-slate-700 hover:bg-slate-50'"
+          class="rounded-lg border border-slate-300 px-3 py-1.5">Not imported only</button>
+</div>
+
+<div class="mt-2 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+  <table class="min-w-full divide-y divide-slate-200 text-sm">
+    <thead class="bg-slate-50 text-left text-slate-500">
+      <tr>
+        <th class="px-4 py-3 font-medium">Line</th>
+        <th class="px-4 py-3 font-medium">Status</th>
+        <th class="px-4 py-3 font-medium">Employee</th>
+        <th class="px-4 py-3 font-medium">Date</th>
+        <th class="px-4 py-3 font-medium">In</th>
+        <th class="px-4 py-3 font-medium">Out</th>
+        <th class="px-4 py-3 font-medium">Role</th>
+        <th class="px-4 py-3 font-medium">Details</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-slate-100">
+      {% for r in plan.rows %}
+      <tr {% if r.status == 'new' %}x-show="show === 'all'"{% endif %}>
+        <td class="px-4 py-2 text-slate-400">{{ r.line }}</td>
+        <td class="px-4 py-2">
+          {% if r.status == 'new' %}
+          <span class="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">New</span>
+          {% elif r.status == 'duplicate' %}
+          <span class="inline-flex rounded-full bg-slate-200 px-2 py-0.5 text-xs font-semibold text-slate-700">Duplicate</span>
+          {% elif r.status == 'skipped' %}
+          <span class="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Skipped</span>
+          {% else %}
+          <span class="inline-flex rounded-full bg-red-100 px-2 py-0.5 text-xs font-semibold text-red-800">Error</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-2 font-medium text-slate-900">{{ r.employee }}</td>
+        <td class="px-4 py-2 whitespace-nowrap">{{ r.date }}</td>
+        <td class="px-4 py-2">{{ r.clock_in }}</td>
+        <td class="px-4 py-2 whitespace-nowrap">{{ r.clock_out or '—' }}</td>
+        <td class="px-4 py-2 text-slate-600">{{ r.role }}</td>
+        <td class="px-4 py-2 text-xs {{ 'text-red-700' if r.status == 'error' else 'text-slate-500' }}">{{ r.reason }}</td>
+      </tr>
+      {% endfor %}
+      {% if not plan.rows %}
+      <tr><td colspan="8" class="px-4 py-6 text-center text-slate-400">The itemized shifts section is empty.</td></tr>
+      {% endif %}
+    </tbody>
+  </table>
+</div>
+</div>
+{% endblock %}

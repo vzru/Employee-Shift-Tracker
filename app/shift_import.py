@@ -1,0 +1,357 @@
+"""
+Shift import from this app's own payroll CSV (Payroll -> Download CSV).
+
+Only the "Itemized shifts" section is read — it is the one place the export
+records every individual shift. Columns are found by header name, so a file
+trimmed down to just that section (or re-saved from Excel) still works.
+
+Each row becomes one candidate shift, then is classified:
+
+* new       - will be added on confirm
+* duplicate - the same employee already has a shift overlapping that time
+              (including voided ones, so a shift the admin deliberately
+              removed is not resurrected), or it overlaps an earlier row of
+              the same file. Re-uploading a file therefore adds nothing.
+* skipped   - nothing to import (open shift with no clock-out)
+* error     - unreadable row, or the employee name matches no one / more than
+              one person in employees.json
+
+Planning never writes. The admin previews the plan, and on confirm the plan is
+rebuilt from the same file text (so anything added in between is caught as a
+duplicate) and only the "new" rows are saved.
+
+Fidelity: the role title/department and hourly rate are taken from the CSV
+(they are the shift's pay snapshot), so imported shifts price exactly as they
+did when exported. When the CSV's break deduction differs from what the current
+break rule would deduct, a per-shift break override preserves it. The
+"Auto clock-out" flag carries over too.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+import threading
+import unicodedata
+import uuid
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+
+from . import payroll, repo
+from .models import Employee, Shift
+from .timeutil import hours_between, now_local, parse_iso, to_iso, week_start_for
+
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
+# Placeholders the payroll export writes for shifts with no role snapshot.
+_NO_ROLE = "(no role)"
+_NO_DEPARTMENT = "(no department)"
+_OPEN_MARKERS = {"", "—", "-", "–"}
+_DAY_OFFSET = re.compile(r"^(.*?)\s*\(\+(\d+)\s*days?\)\s*$", re.IGNORECASE)
+
+
+@dataclass
+class ImportRow:
+    line: int                      # 1-based line in the CSV file, for the report
+    employee: str                  # name as written in the CSV
+    date: str
+    clock_in: str
+    clock_out: str
+    role: str                      # "Title — Department" as written, for display
+    status: str = "new"            # new | duplicate | skipped | error
+    reason: str = ""
+    shift: Shift | None = None
+    break_override: int | None = None
+
+
+@dataclass
+class ImportPlan:
+    rows: list[ImportRow] = field(default_factory=list)
+
+    def count(self, status: str) -> int:
+        return sum(1 for r in self.rows if r.status == status)
+
+    @property
+    def new_rows(self) -> list[ImportRow]:
+        return [r for r in self.rows if r.status == "new"]
+
+
+# --- Reading the file ----------------------------------------------------------
+
+def decode_upload(data: bytes) -> str:
+    """CSV bytes -> text. The export is UTF-8 with a BOM; a copy re-saved by
+    Excel may be in the Windows code page instead."""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252")
+
+
+def _norm(text: str) -> str:
+    """Case-, accent- and spacing-insensitive form for matching names/headers."""
+    decomposed = unicodedata.normalize("NFKD", text)
+    stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return " ".join(stripped.casefold().split())
+
+
+def _itemized_rows(text: str) -> list[tuple[int, dict[str, str]]]:
+    """(line number, {normalized header: cell}) for each row of the Itemized
+    shifts table. Raises ValueError if the file has no such table."""
+    lines = list(csv.reader(io.StringIO(text)))
+    required = {"employee", "date", "clock in", "clock out"}
+    for i, row in enumerate(lines):
+        header = [_norm(c) for c in row]
+        if required <= set(header):
+            break
+    else:
+        raise ValueError(
+            "No itemized shifts found. Upload a payroll CSV from this app "
+            "(Payroll → Download CSV); it needs Employee, Date, Clock in and "
+            "Clock out columns."
+        )
+
+    out = []
+    for j in range(i + 1, len(lines)):
+        row = lines[j]
+        if not any(c.strip() for c in row):
+            break                                   # blank line ends the section
+        out.append((j + 1, {h: (row[k].strip() if k < len(row) else "")
+                            for k, h in enumerate(header)}))
+    return out
+
+
+def _parse_date(value: str) -> date:
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(value, fmt).date()
+        except ValueError:
+            continue
+    raise ValueError(f"Unreadable date “{value}” (expected YYYY-MM-DD)")
+
+
+def _parse_time(value: str) -> tuple[int, int, int]:
+    for fmt in ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M:%S %p"):
+        try:
+            t = datetime.strptime(value.upper(), fmt)
+            return t.hour, t.minute, t.second
+        except ValueError:
+            continue
+    raise ValueError(f"Unreadable time “{value}” (expected HH:MM)")
+
+
+def _parse_money(value: str) -> float | None:
+    cleaned = value.replace("$", "").replace(",", "").strip()
+    return float(cleaned) if cleaned else None
+
+
+# --- Employee matching ---------------------------------------------------------
+
+def _name_index(employees: list[Employee]) -> dict[str, set[str]]:
+    """Normalized name -> employee ids. Each employee is reachable by their
+    full legal name and, if set, by preferred name + last name. Inactive
+    employees are included: imported history may predate their leaving."""
+    index: dict[str, set[str]] = {}
+    for e in employees:
+        keys = {_norm(e.name)}
+        if e.preferred_name.strip():
+            keys.add(_norm(f"{e.preferred_name} {e.last_name}"))
+        for k in keys:
+            index.setdefault(k, set()).add(e.id)
+    return index
+
+
+# --- Overlap (duplicate) detection ---------------------------------------------
+
+def _overlaps(a_in: datetime, a_out: datetime, b_in: datetime, b_out: datetime) -> bool:
+    """Interval overlap; shifts that merely touch (one ends as the other
+    starts) do not overlap. An open shift is passed as a zero-length interval
+    at its clock-in, so it only blocks rows that span or share that moment."""
+    return a_in == b_in or (a_in < b_out and b_in < a_out)
+
+
+class _ExistingShifts:
+    """Lazily loads stored week files and answers 'does this employee already
+    have a shift overlapping [ci, co)?'."""
+
+    def __init__(self, wsw: int):
+        self.wsw = wsw
+        self._weeks: dict[date, list[Shift]] = {}
+
+    def _week(self, ws: date) -> list[Shift]:
+        if ws not in self._weeks:
+            self._weeks[ws] = repo.load_week_shifts(ws)
+        return self._weeks[ws]
+
+    def find_overlap(self, employee_id: str, ci: datetime, co: datetime) -> Shift | None:
+        # A shift filed in the previous week can run past midnight into this
+        # one, and a long shift can reach into the next week's file.
+        first = week_start_for(ci, self.wsw) - timedelta(days=7)
+        last = week_start_for(co, self.wsw)
+        ws = first
+        while ws <= last:
+            for s in self._week(ws):
+                if s.employee_id != employee_id:
+                    continue
+                s_in = parse_iso(s.clock_in)
+                s_out = parse_iso(s.clock_out) if s.clock_out else s_in
+                if _overlaps(ci, co, s_in, s_out):
+                    return s
+            ws += timedelta(days=7)
+        return None
+
+
+# --- Planning ------------------------------------------------------------------
+
+def plan_import(text: str) -> ImportPlan:
+    """Classify every itemized row of a payroll CSV. Reads only; never writes."""
+    settings = repo.load_settings()
+    wsw = settings.overtime.week_start_weekday
+    employees = {e.id: e for e in repo.load_employees()}
+    names = _name_index(list(employees.values()))
+    existing = _ExistingShifts(wsw)
+    accepted: dict[str, list[tuple[datetime, datetime, int]]] = {}  # emp -> (ci, co, line)
+
+    plan = ImportPlan()
+    for line, cells in _itemized_rows(text):
+        title = cells.get("role", "")
+        dept = cells.get("department", "")
+        row = ImportRow(
+            line=line,
+            employee=cells.get("employee", ""),
+            date=cells.get("date", ""),
+            clock_in=cells.get("clock in", ""),
+            clock_out=cells.get("clock out", ""),
+            role=" — ".join(p for p in (title, dept) if p),
+        )
+        plan.rows.append(row)
+
+        # Employee
+        ids = names.get(_norm(row.employee), set())
+        if not ids:
+            row.status, row.reason = "error", "No employee with this name — add them, then re-upload"
+            continue
+        if len(ids) > 1:
+            row.status, row.reason = "error", "More than one employee has this name"
+            continue
+        emp = employees[next(iter(ids))]
+
+        # Times
+        if row.clock_out in _OPEN_MARKERS:
+            row.status, row.reason = "skipped", "Open shift (no clock-out) — not imported"
+            continue
+        try:
+            day = _parse_date(row.date)
+            ci = datetime(day.year, day.month, day.day, *_parse_time(row.clock_in))
+            out_text, offset = row.clock_out, 0
+            m = _DAY_OFFSET.match(out_text)
+            if m:
+                out_text, offset = m.group(1), int(m.group(2))
+            co = datetime(day.year, day.month, day.day, *_parse_time(out_text))
+            co += timedelta(days=offset)
+            if not m and co < ci:
+                # Exports made before the "(+1 day)" marker existed showed an
+                # overnight clock-out as a bare, earlier-looking time.
+                co += timedelta(days=1)
+            rate = _parse_money(cells.get("rate", ""))
+            brk_text = cells.get("break (min)", "")
+            brk = int(float(brk_text)) if brk_text else None
+        except ValueError as exc:
+            row.status, row.reason = "error", str(exc)
+            continue
+        if ci > now_local():
+            row.status, row.reason = "error", "Clock-in is in the future"
+            continue
+
+        # Duplicates: against stored shifts, then against this file's rows.
+        clash = existing.find_overlap(emp.id, ci, co)
+        if clash is not None:
+            row.status = "duplicate"
+            row.reason = ("Matches a voided shift" if clash.voided
+                          else "Already recorded (overlaps an existing shift)")
+            continue
+        earlier = next((ln for a_in, a_out, ln in accepted.get(emp.id, [])
+                        if _overlaps(ci, co, a_in, a_out)), None)
+        if earlier is not None:
+            row.status, row.reason = "duplicate", f"Overlaps line {earlier} of this file"
+            continue
+        accepted.setdefault(emp.id, []).append((ci, co, line))
+
+        # Role snapshot: as recorded in the CSV; linked to the employee's
+        # current role of the same name when there is one.
+        has_role = bool(title) and title != _NO_ROLE
+        role = next((r for r in emp.roles
+                     if _norm(r.title) == _norm(title)
+                     and _norm(r.department) == _norm(dept)), None)
+        if rate is None:
+            rate = role.hourly_rate if role else None
+        notes = []
+        if has_role and role is None:
+            notes.append("role no longer on employee — kept as recorded")
+
+        ci_iso, co_iso = to_iso(ci), to_iso(co)
+        duration = hours_between(ci_iso, co_iso)
+        row.shift = Shift(
+            id=repo.new_id(),
+            employee_id=emp.id,
+            clock_in=ci_iso,
+            clock_out=co_iso,
+            role_id=role.id if role else None,
+            role_title=title if has_role else None,
+            department=dept if dept and dept != _NO_DEPARTMENT else None,
+            hourly_rate=rate if (has_role or rate) else None,
+            hours=round(duration, 2),
+            auto_clocked_out="auto clock-out" in _norm(cells.get("flags", "")),
+        )
+        if brk is not None:
+            auto_brk = payroll._break_minutes_for_shift(duration, row.shift.id, {}, settings)
+            if brk != auto_brk:
+                row.break_override = brk
+                notes.append(f"break kept at {brk} min")
+        row.reason = "; ".join(notes)
+    return plan
+
+
+def apply_import(plan: ImportPlan) -> list[Shift]:
+    """Save the plan's new shifts (and any break overrides). Returns them."""
+    wsw = repo.load_settings().overtime.week_start_weekday
+    rows = plan.new_rows
+    repo.add_imported_shifts(
+        [r.shift for r in rows],
+        {r.shift.id: r.break_override for r in rows if r.break_override is not None},
+        wsw,
+    )
+    return [r.shift for r in rows]
+
+
+# --- Pending uploads between preview and confirm --------------------------------
+# The app is a single local process, so the uploaded text is simply held in
+# memory under a random token until the admin confirms (or it expires). The
+# confirm step re-plans from this text rather than trusting the preview.
+
+_PENDING_TTL = timedelta(hours=1)
+_PENDING_MAX = 5
+_pending: dict[str, tuple[datetime, str, str]] = {}   # token -> (created, filename, text)
+_pending_lock = threading.Lock()
+
+
+def stash_upload(filename: str, text: str) -> str:
+    token = uuid.uuid4().hex
+    with _pending_lock:
+        cutoff = now_local() - _PENDING_TTL
+        for t in [t for t, (created, _, _) in _pending.items() if created < cutoff]:
+            del _pending[t]
+        while len(_pending) >= _PENDING_MAX:
+            del _pending[min(_pending, key=lambda t: _pending[t][0])]
+        _pending[token] = (now_local(), filename, text)
+    return token
+
+
+def take_upload(token: str) -> tuple[str, str] | None:
+    """(filename, text) for a pending upload, removing it; None if unknown or
+    expired."""
+    with _pending_lock:
+        item = _pending.pop(token, None)
+    if item is None or item[0] < now_local() - _PENDING_TTL:
+        return None
+    return item[1], item[2]

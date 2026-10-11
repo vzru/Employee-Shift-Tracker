@@ -440,6 +440,39 @@ def add_shift(
     return shift
 
 
+def add_imported_shifts(
+    shifts: list[Shift], break_overrides: dict[str, int], wsw: int | None = None,
+) -> None:
+    """
+    Bulk-save completed shifts from a CSV import (see shift_import.py), each
+    filed in the work week of its clock-in, with any per-shift break overrides.
+    One atomic read-modify-write per affected week file rather than per shift.
+    """
+    if wsw is None:
+        wsw = _week_start_weekday()
+    by_week: dict[date, list[Shift]] = {}
+    for s in shifts:
+        by_week.setdefault(week_start_for(parse_iso(s.clock_in), wsw), []).append(s)
+
+    for week_start, week_shifts in by_week.items():
+        def add(current: list[dict], new=week_shifts) -> list[dict]:
+            current.extend(s.model_dump() for s in new)
+            return current
+
+        storage.update_json(paths.shifts_file(week_start), default=[], mutator=add)
+
+        week_overrides = {s.id: break_overrides[s.id]
+                          for s in week_shifts if s.id in break_overrides}
+        if week_overrides:
+            def set_breaks(current: dict, new=week_overrides) -> dict:
+                current.update({sid: {"minutes": int(m)} for sid, m in new.items()})
+                return current
+
+            storage.update_json(
+                _adjustments_file(week_start), default={}, mutator=set_breaks
+            )
+
+
 def clock_out(
     employee_id: str, timestamp_iso: str,
     wsw: int | None = None,

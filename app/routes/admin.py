@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 from datetime import date, timedelta
+from urllib.parse import quote_plus
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
-from .. import audit, payroll, repo, security
+from .. import audit, payroll, repo, security, shift_import
 from ..deps import redirect, require_admin, templates
 from ..models import (
     AutoClockoutSettings, BreakSettings, ClockSafetySettings, Employee,
@@ -554,6 +555,75 @@ def shift_void(
         )
     verb = "voided" if want_voided else "restored"
     return redirect(f"/admin/shifts?week_start={week_start}&ok=Shift+{verb}")
+
+
+@router.post("/shifts/import")
+def shift_import_preview(
+    request: Request,
+    week_start: str = Form(""),    # the week being viewed (to return to)
+    file: UploadFile = File(...),
+    _: bool = Depends(require_admin),
+):
+    """Step 1 of a CSV import: read the uploaded payroll CSV and show what
+    would be added / skipped. Nothing is saved here."""
+    back = f"/admin/shifts?week_start={week_start}"
+    data = file.file.read(shift_import.MAX_UPLOAD_BYTES + 1)
+    if not data:
+        return redirect(f"{back}&err=Choose+a+CSV+file+to+import")
+    if len(data) > shift_import.MAX_UPLOAD_BYTES:
+        return redirect(f"{back}&err=That+file+is+too+large+(5+MB+max)")
+    text = shift_import.decode_upload(data)
+    try:
+        plan = shift_import.plan_import(text)
+    except ValueError as exc:
+        return redirect(f"{back}&err={quote_plus(str(exc))}")
+    filename = file.filename or "upload.csv"
+    return templates.TemplateResponse(
+        request,
+        "admin_shifts_import.html",
+        {
+            "plan": plan,
+            "filename": filename,
+            "token": shift_import.stash_upload(filename, text),
+            "week_start": week_start,
+        },
+    )
+
+
+@router.post("/shifts/import/confirm")
+def shift_import_confirm(
+    request: Request,
+    token: str = Form(...),
+    week_start: str = Form(""),
+    _: bool = Depends(require_admin),
+):
+    """Step 2: re-plan the stashed upload against the data as it is NOW (so
+    anything recorded since the preview is still caught as a duplicate) and
+    save only the new shifts."""
+    back = f"/admin/shifts?week_start={week_start}"
+    pending = shift_import.take_upload(token)
+    if pending is None:
+        return redirect(f"{back}&err=Import+expired+—+please+upload+the+file+again")
+    filename, text = pending
+    try:
+        plan = shift_import.plan_import(text)
+    except ValueError as exc:
+        return redirect(f"{back}&err={quote_plus(str(exc))}")
+
+    added = shift_import.apply_import(plan)
+    skipped = len(plan.rows) - len(added)
+    if added:
+        audit.log(
+            "shifts_imported", "admin", filename=filename, count=len(added),
+            skipped=skipped, shift_ids=[s.id for s in added],
+            first_clock_in=min(s.clock_in for s in added),
+            last_clock_in=max(s.clock_in for s in added),
+        )
+        wsw = repo.load_settings().overtime.week_start_weekday
+        first = min(parse_iso(s.clock_in) for s in added)
+        back = f"/admin/shifts?week_start={week_start_for(first, wsw).isoformat()}"
+    msg = f"Imported {len(added)} shift(s)" + (f", skipped {skipped}" if skipped else "")
+    return redirect(f"{back}&ok={quote_plus(msg)}")
 
 
 # --- Settings ----------------------------------------------------------------

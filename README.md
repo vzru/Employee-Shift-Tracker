@@ -49,6 +49,11 @@ payroll export.
   under 3 hours (ESA three-hour rule may apply), open shifts excluded, and
   below-minimum-wage roles — flagged in both the preview and the CSV.
 - **CSV payroll export** for any date range.
+- **CSV shift import** (Shifts → Import CSV): re-load shifts from a payroll
+  CSV this app exported. Employees are matched by name; any shift overlapping
+  one already recorded (or voided) is skipped as a duplicate, so re-uploading
+  is safe. Shows a preview; nothing is saved until you confirm. Pay rate,
+  role, break deduction, and auto-clock-out flag are carried over as exported.
 - **Printable one-page payroll summary** (Payroll → Print summary) for the
   records: totals, per-employee and per-department pay, items to review, and
   sign-off lines. Scales itself to fit a single Letter page.
