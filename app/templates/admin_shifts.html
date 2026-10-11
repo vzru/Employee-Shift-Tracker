@@ -214,7 +214,7 @@
                   <span x-show="!s.voided && !s.open" class="text-slate-700" x-text="s.clock_out ? s.clock_out.replace('T', ' ') : ''"></span>
                   <span x-show="!s.voided && !s.open && s.auto_clocked_out"
                         class="ml-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800"
-                        title="Closed automatically after being left open too long — verify the real end time">Auto clock-out</span>
+                        title="Closed automatically (at a scheduled closing time, or after being left open too long) — verify the real end time">Auto clock-out</span>
                 </td>
               </template>
               <template x-if="editingShiftId !== s.id">

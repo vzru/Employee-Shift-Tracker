@@ -36,10 +36,36 @@
     </div>
   </section>
 
+  <!-- Pay week -->
+  {% set days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'] %}
+  <section class="rounded-xl border border-slate-200 bg-white p-5">
+    <h2 class="font-semibold text-slate-900">Pay week</h2>
+    <p class="text-sm text-slate-500">
+      When each pay week begins, e.g. Saturday 6:00 AM. Payroll periods, the weekly overtime threshold,
+      holiday-pay windows and the kiosk's "this week" list all run from this moment to the same time a week later.
+      A shift counts in the week of its clock-in, so a Friday-night shift that ends after midnight stays in Friday's week.
+    </p>
+    <div class="mt-4 grid gap-4 sm:grid-cols-4">
+      <label class="block">
+        <span class="text-sm font-medium text-slate-700">Starts on</span>
+        <select name="pay_week_weekday" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
+          {% for d in range(7) %}
+          <option value="{{ d }}" {% if s.pay_week.weekday == d %}selected{% endif %}>{{ days[d] }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="block">
+        <span class="text-sm font-medium text-slate-700">At</span>
+        <input type="time" name="pay_week_start_time" value="{{ s.pay_week.start_time }}" required
+               class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
+      </label>
+    </div>
+  </section>
+
   <!-- Overtime -->
   <section class="rounded-xl border border-slate-200 bg-white p-5">
     <h2 class="font-semibold text-slate-900">Overtime (Ontario ESA)</h2>
-    <p class="text-sm text-slate-500">1.5&times; the regular rate for hours over the weekly threshold, calculated on a WORK WEEK basis (not daily). Note: genuine managers/supervisors may be exempt from overtime.</p>
+    <p class="text-sm text-slate-500">1.5&times; the regular rate for hours over the weekly threshold, calculated per PAY WEEK (above), not daily. Note: genuine managers/supervisors may be exempt from overtime.</p>
     <div class="mt-4 grid gap-4 sm:grid-cols-4">
       <label class="flex items-center gap-2">
         <input type="checkbox" name="ot_enabled" {% if s.overtime.enabled %}checked{% endif %} class="rounded border-slate-300 text-indigo-600">
@@ -56,14 +82,13 @@
                class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
       </label>
       <label class="block sm:col-span-2">
-        <span class="text-sm font-medium text-slate-700">Week starts on</span>
+        <span class="text-sm font-medium text-slate-700">Shifts page week starts on</span>
         <select name="ot_week_start_weekday" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
-          {% set days = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'] %}
           {% for d in range(7) %}
           <option value="{{ d }}" {% if s.overtime.week_start_weekday == d %}selected{% endif %}>{{ days[d] }}</option>
           {% endfor %}
         </select>
-        <span class="mt-1 block text-xs text-slate-400">Also defines the work week used for overtime, how shifts are grouped in the Shifts page, and how they're stored on disk.</span>
+        <span class="mt-1 block text-xs text-slate-400">How shifts are grouped on the Shifts page and stored on disk. Payroll and overtime use the Pay week setting instead.</span>
         <span class="mt-1 block text-xs font-medium text-red-600">Warning: changing this after shifts exist hides those shifts from the Shifts page and payroll until the data files are re-bucketed (tools/migrate_weeks.py). The admin home page will warn if this happens.</span>
       </label>
     </div>
@@ -94,13 +119,36 @@
     <div class="mt-4 grid gap-4 sm:grid-cols-3">
       <label class="flex items-center gap-2">
         <input type="checkbox" name="auto_clockout_enabled" {% if s.auto_clockout.enabled %}checked{% endif %} class="rounded border-slate-300 text-indigo-600">
-        <span class="text-sm text-slate-700">Enable automatic clock-out</span>
+        <span class="text-sm text-slate-700">Close shifts left open too long</span>
       </label>
       <label class="block">
         <span class="text-sm font-medium text-slate-700">Close shifts open longer than (hours)</span>
         <input type="number" name="auto_clockout_threshold_hours" min="1" step="0.5" value="{{ s.auto_clockout.threshold_hours }}"
                class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
       </label>
+    </div>
+
+    <div class="mt-6 border-t border-slate-200 pt-4" x-data='{ times: {{ s.auto_clockout.schedule | tojson }} }'>
+      <label class="flex items-center gap-2">
+        <input type="checkbox" name="auto_schedule_enabled" {% if s.auto_clockout.schedule_enabled %}checked{% endif %} class="rounded border-slate-300 text-indigo-600">
+        <span class="text-sm font-medium text-slate-700">Clock everyone out at closing time</span>
+      </label>
+      <p class="mt-1 text-sm text-slate-500">
+        Works on its own, whether or not the option above is on. Any shift still open at that night's time is closed, recorded at exactly that time (not when the app next opens)
+        and flagged "auto clock-out" for review. Times before noon count as after midnight, so Friday 1:00 AM means early Saturday.
+        Leave a day blank for no scheduled clock-out. Pick a time after everyone, including closing and cleaning staff, should be gone.
+      </p>
+      <div class="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2">
+        {% for d in range(7) %}
+        <label class="flex items-center gap-3 text-sm">
+          <span class="w-24 font-medium text-slate-700">{{ days[d] }}</span>
+          <input type="time" name="auto_schedule" x-model="times[{{ d }}]"
+                 class="rounded-lg border border-slate-300 px-3 py-1.5">
+          <span class="text-xs text-slate-400"
+                x-text="times[{{ d }}] && times[{{ d }}] < '12:00' ? '({{ days[(d + 1) % 7] }} morning)' : ''"></span>
+        </label>
+        {% endfor %}
+      </div>
     </div>
   </section>
 

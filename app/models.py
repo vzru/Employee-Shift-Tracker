@@ -16,8 +16,11 @@ Storage schemas are deliberately minimal and human-readable:
 
 from __future__ import annotations
 
+import re
 from typing import Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+_HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
 # --- Core records ------------------------------------------------------------
@@ -94,6 +97,12 @@ class Shift(BaseModel):
     # the Shifts-page summary, ignored by clock-state/auto-clockout logic. An
     # admin can un-void it. Preferred over hard deletion so nothing is lost.
     voided: bool = False
+    # When this shift last BECAME open: created by a kiosk clock-in, re-opened
+    # by the clock-safety undo, or set back to "still open" by an admin. The
+    # scheduled auto clock-out only applies closing times after this moment,
+    # so a backdated clock-in or a re-open never gets closed at a closing time
+    # that had already passed. None (older shifts) means the clock-in time.
+    opened_at: Optional[str] = None
 
 
 # --- Payroll settings (Ontario) ----------------------------------------------
@@ -119,6 +128,30 @@ class OvertimeSettings(BaseModel):
     week_start_weekday: int = 6
 
 
+class PayWeekSettings(BaseModel):
+    """
+    The pay week: payroll periods, the weekly overtime threshold, holiday-pay
+    windows and the kiosk's "this week" all run from this weekday + time to the
+    same moment seven days later (e.g. Saturday 06:00 -> next Saturday 06:00,
+    so a Friday-night shift that runs past midnight stays in Friday's week).
+    A shift belongs to the pay week of its clock-in.
+
+    Deliberately separate from OvertimeSettings.week_start_weekday, which also
+    decides how shift files are bucketed on disk (and so can't change without
+    migrating data). Defaults to that weekday at midnight, i.e. identical to the
+    behaviour before this setting existed.
+    """
+    weekday: int = 6               # Monday=0 .. Sunday=6
+    start_time: str = "00:00"      # "HH:MM", 24h
+
+    @field_validator("start_time")
+    @classmethod
+    def _check_time(cls, v: str) -> str:
+        if not _HHMM.match(v):
+            raise ValueError("start_time must be HH:MM (24h)")
+        return v
+
+
 class MinWageSettings(BaseModel):
     # Ontario general minimum wage. 17.60 as of 2026-07-04; rises to 17.95 on
     # 2026-10-01. Editable so the operator keeps it current.
@@ -133,6 +166,23 @@ class AutoClockoutSettings(BaseModel):
     # loaded (see repo.auto_close_stale_shifts), so the recorded clock-out is
     # whenever the app happened to notice, not exactly the threshold.
     threshold_hours: float = 24.0
+    # Scheduled clock-out: per weekday (Monday=0 .. Sunday=6) the time any
+    # still-open shift is closed, as "HH:MM" (24h) or "" for none. A time
+    # before noon means that night, i.e. the next calendar morning (Friday
+    # "01:00" closes at 1 AM Saturday). The recorded clock-out is the
+    # scheduled time itself, not when the app noticed. Works alongside the
+    # threshold above, which stays as a backstop.
+    schedule_enabled: bool = False
+    schedule: list[str] = Field(default_factory=lambda: [""] * 7)
+
+    @field_validator("schedule")
+    @classmethod
+    def _check_schedule(cls, v: list[str]) -> list[str]:
+        v = (list(v) + [""] * 7)[:7]
+        for t in v:
+            if t and not _HHMM.match(t):
+                raise ValueError("schedule times must be HH:MM (24h) or blank")
+        return v
 
 
 class ClockSafetySettings(BaseModel):
@@ -154,6 +204,7 @@ class Settings(BaseModel):
     min_wage: MinWageSettings = Field(default_factory=MinWageSettings)
     auto_clockout: AutoClockoutSettings = Field(default_factory=AutoClockoutSettings)
     clock_safety: ClockSafetySettings = Field(default_factory=ClockSafetySettings)
+    pay_week: PayWeekSettings = Field(default_factory=PayWeekSettings)
     # Master list of departments -> valid role titles within them, maintained
     # in Admin > Settings. Populates the department/title dropdowns when
     # assigning roles to an employee (app/templates/admin_employees.html), so
@@ -162,6 +213,18 @@ class Settings(BaseModel):
     role_catalog: dict[str, list[str]] = Field(
         default_factory=lambda: {"General": ["General"]}
     )
+
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_pay_week(cls, data):
+        # Settings saved before pay_week existed: start the pay week on the
+        # (storage) work-week weekday at midnight, exactly as payroll did then.
+        if isinstance(data, dict) and "pay_week" not in data:
+            ot = data.get("overtime") or {}
+            wsw = ot.get("week_start_weekday", 6) if isinstance(ot, dict) else ot.week_start_weekday
+            data = {**data, "pay_week": {"weekday": wsw, "start_time": "00:00"}}
+        return data
 
 
 class AdminData(BaseModel):

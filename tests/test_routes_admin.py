@@ -317,7 +317,8 @@ class TestPayroll:
         make_employee(rate=20.0)
         make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
         r = admin_client.get("/admin/payroll?start=2026-06-28&end=2026-07-04")
-        assert "/admin/payroll/summary?start=2026-06-28&amp;end=2026-07-04" in r.text             or "/admin/payroll/summary?start=2026-06-28&end=2026-07-04" in r.text
+        # Date-only params are whole days (end inclusive), normalized to [start, end).
+        assert "/admin/payroll/summary?start=2026-06-28T00:00&amp;end=2026-07-05T00:00" in r.text             or "/admin/payroll/summary?start=2026-06-28T00:00&end=2026-07-05T00:00" in r.text
 
     def test_holiday_page(self, admin_client, make_employee, make_shift):
         make_employee(rate=20.0)

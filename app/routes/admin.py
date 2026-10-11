@@ -7,7 +7,7 @@ printable one-page payroll summary.
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
@@ -15,9 +15,11 @@ from fastapi.responses import RedirectResponse, Response
 
 from .. import audit, payroll, repo, security, shift_import
 from ..deps import redirect, require_admin, templates
+from pydantic import ValidationError
+
 from ..models import (
     AutoClockoutSettings, BreakSettings, ClockSafetySettings, Employee,
-    MinWageSettings, OvertimeSettings, Role, Settings,
+    MinWageSettings, OvertimeSettings, PayWeekSettings, Role, Settings,
 )
 from ..timeutil import (
     hours_between, now_local, parse_iso, to_iso, week_end_for, week_start_for,
@@ -739,6 +741,9 @@ def settings_save(
     ot_multiplier: float = Form(1.5),
     ot_weekly_threshold: float = Form(44.0),
     ot_week_start_weekday: int = Form(6),
+    # pay week (payroll periods, overtime week, kiosk "this week")
+    pay_week_weekday: int = Form(6),
+    pay_week_start_time: str = Form("00:00"),
     # min wage
     min_wage_rate: float = Form(17.60),
     # roles & departments catalog
@@ -746,12 +751,42 @@ def settings_save(
     # automatic clock-out
     auto_clockout_enabled: str | None = Form(None),
     auto_clockout_threshold_hours: float = Form(24.0),
+    auto_schedule_enabled: str | None = Form(None),
+    auto_schedule: list[str] = Form([]),   # 7 "HH:MM" or "", Monday..Sunday
     # clock safety buffer (undo mis-taps)
     clock_safety_enabled: str | None = Form(None),
     clock_buffer_minutes: int = Form(15),
     _: bool = Depends(require_admin),
 ):
-    settings = Settings(
+    try:
+        settings = _settings_from_form(
+            break_enabled=break_enabled, break_duration_minutes=break_duration_minutes,
+            break_trigger_hours=break_trigger_hours, ot_enabled=ot_enabled,
+            ot_multiplier=ot_multiplier, ot_weekly_threshold=ot_weekly_threshold,
+            ot_week_start_weekday=ot_week_start_weekday, pay_week_weekday=pay_week_weekday,
+            pay_week_start_time=pay_week_start_time, min_wage_rate=min_wage_rate,
+            role_catalog_json=role_catalog_json, auto_clockout_enabled=auto_clockout_enabled,
+            auto_clockout_threshold_hours=auto_clockout_threshold_hours,
+            auto_schedule_enabled=auto_schedule_enabled, auto_schedule=auto_schedule,
+            clock_safety_enabled=clock_safety_enabled, clock_buffer_minutes=clock_buffer_minutes,
+        )
+    except ValidationError:
+        return redirect("/admin/settings?err=Enter+times+as+hours+and+minutes+(e.g.+6:00+AM)")
+    repo.save_settings(settings)
+    return redirect("/admin/settings?ok=Settings+saved")
+
+
+def _settings_from_form(
+    *, break_enabled, break_duration_minutes, break_trigger_hours,
+    ot_enabled, ot_multiplier, ot_weekly_threshold, ot_week_start_weekday,
+    pay_week_weekday, pay_week_start_time, min_wage_rate, role_catalog_json,
+    auto_clockout_enabled, auto_clockout_threshold_hours,
+    auto_schedule_enabled, auto_schedule,
+    clock_safety_enabled, clock_buffer_minutes,
+) -> Settings:
+    """Build Settings from the settings form (raises ValidationError on a
+    malformed time)."""
+    return Settings(
         break_rules=BreakSettings(
             enabled=break_enabled is not None,
             duration_minutes=break_duration_minutes,
@@ -763,11 +798,17 @@ def settings_save(
             weekly_threshold=ot_weekly_threshold,
             week_start_weekday=ot_week_start_weekday,
         ),
+        pay_week=PayWeekSettings(
+            weekday=max(0, min(6, pay_week_weekday)),
+            start_time=pay_week_start_time.strip()[:5] or "00:00",
+        ),
         min_wage=MinWageSettings(rate=min_wage_rate),
         role_catalog=_parse_role_catalog(role_catalog_json),
         auto_clockout=AutoClockoutSettings(
             enabled=auto_clockout_enabled is not None,
             threshold_hours=auto_clockout_threshold_hours,
+            schedule_enabled=auto_schedule_enabled is not None,
+            schedule=[t.strip()[:5] for t in auto_schedule],
         ),
         clock_safety=ClockSafetySettings(
             enabled=clock_safety_enabled is not None,
@@ -777,11 +818,35 @@ def settings_save(
             buffer_minutes=max(0, min(60, clock_buffer_minutes)),
         ),
     )
-    repo.save_settings(settings)
-    return redirect("/admin/settings?ok=Settings+saved")
 
 
 # --- Payroll -----------------------------------------------------------------
+
+def _parse_period(start: str, end: str) -> tuple[datetime, datetime]:
+    """
+    Payroll range from query params -> [start, end) datetimes. Accepts
+    "YYYY-MM-DDTHH:MM" (exact moments, end exclusive — what the payroll page
+    sends) or plain "YYYY-MM-DD" (whole days, end inclusive — older links).
+    Raises ValueError with a user-facing message.
+    """
+    def one(value: str):
+        value = (value or "").strip()
+        if "T" in value:
+            return parse_iso(value)
+        return date.fromisoformat(value)
+
+    try:
+        s, e = payroll.period_bounds(one(start), one(end))
+    except (ValueError, TypeError):
+        raise ValueError("Choose a valid start and end.")
+    if e <= s:
+        raise ValueError("The end must be after the start.")
+    return s, e
+
+
+def _period_param(dt: datetime) -> str:
+    return dt.strftime(TS_FORMAT_MINUTE)
+
 
 @router.get("/payroll")
 def payroll_page(
@@ -790,18 +855,28 @@ def payroll_page(
     end: str | None = None,
     _: bool = Depends(require_admin),
 ):
+    settings = repo.load_settings()
     rows = None
-    parsed_start = parsed_end = None
+    period = None
     err = None
     if start and end:
         try:
-            parsed_start = date.fromisoformat(start)
-            parsed_end = date.fromisoformat(end)
-            if parsed_end < parsed_start:
-                raise ValueError("End date is before start date.")
-            rows = payroll.compute_payroll(parsed_start, parsed_end)
+            period = _parse_period(start, end)
+            rows = payroll.compute_payroll(*period)
         except ValueError as exc:
             err = str(exc)
+
+    # Quick picks, aligned to the pay week so overtime is never split.
+    presets = []
+    for label, back, count in (("This pay week", 0, 1), ("Last pay week", 1, 1),
+                               ("Last 2 pay weeks", 1, 2)):
+        ps, pe = payroll.pay_week_preset(settings, back, count)
+        presets.append({"label": label, "start": _period_param(ps), "end": _period_param(pe)})
+    # Form fields: the chosen period, else last pay week as a starting point.
+    form_start, form_end = (
+        (_period_param(period[0]), _period_param(period[1])) if period
+        else (presets[1]["start"], presets[1]["end"])
+    )
 
     # JSON views of all three preview tables for client-side column sorting
     # (+ the flagged-shift detail popup on the main table).
@@ -809,7 +884,7 @@ def payroll_page(
     payroll_data = {
         "main": [payroll.row_to_dict(r) for r in rlist],
         "weekly": [
-            {"name": r.name, "week_start": wh.week_start.isoformat(), "hours": wh.hours}
+            {"name": r.name, "week_start": wh.label, "hours": wh.hours}
             for r in rlist for wh in r.weekly_hours
         ],
         "role": [
@@ -825,8 +900,15 @@ def payroll_page(
         {
             "rows": rows,
             "payroll_data": payroll_data,
-            "start": start or "",
-            "end": end or "",
+            # Normalized params for the export / summary links.
+            "start": _period_param(period[0]) if period else "",
+            "end": _period_param(period[1]) if period else "",
+            "form_start": form_start,
+            "form_end": form_end,
+            "presets": presets,
+            "period_label": payroll.format_period(*period) if period else "",
+            "alignment_note": payroll.range_alignment_note(*period, settings) if period else None,
+            "pay_week_text": payroll.pay_week_text(settings),
             "totals": _totals(rows) if rows else None,
             "err": err,
         },
@@ -870,8 +952,8 @@ def holiday_page(
         {
             "holiday": holiday or "",
             "rows": rows,
-            "window_start": window_start,
-            "window_end": window_end,
+            "window_label": (payroll.format_period(window_start, window_end)
+                             if window_start else ""),
             "err": err,
         },
     )
@@ -885,15 +967,16 @@ def payroll_export(
     _: bool = Depends(require_admin),
 ):
     try:
-        parsed_start = date.fromisoformat(start)
-        parsed_end = date.fromisoformat(end)
-        if parsed_end < parsed_start:
-            raise ValueError
+        ps, pe = _parse_period(start, end)
     except ValueError:
         return redirect("/admin/payroll?err=Choose+a+valid+date+range+first")
-    rows = payroll.compute_payroll(parsed_start, parsed_end)
-    csv_text = payroll.to_csv(rows, parsed_start, parsed_end)
-    filename = f"payroll_{start}_to_{end}.csv"
+    rows = payroll.compute_payroll(ps, pe)
+    csv_text = payroll.to_csv(rows, ps, pe)
+    if ps.time() == pe.time() == datetime.min.time():
+        # Whole days: name it by the first and last (inclusive) dates.
+        filename = f"payroll_{ps:%Y-%m-%d}_to_{pe - timedelta(days=1):%Y-%m-%d}.csv"
+    else:
+        filename = f"payroll_{ps:%Y-%m-%d_%H%M}_to_{pe:%Y-%m-%d_%H%M}.csv"
     # Encode with a UTF-8 BOM (utf-8-sig) so Excel — including French-locale
     # Windows — reads accented employee names correctly instead of as mojibake.
     return Response(
@@ -913,16 +996,13 @@ def payroll_summary(
     """One-page printable payroll summary for the records (same numbers as the
     CSV export, condensed; printed from the browser)."""
     try:
-        parsed_start = date.fromisoformat(start)
-        parsed_end = date.fromisoformat(end)
-        if parsed_end < parsed_start:
-            raise ValueError
+        ps, pe = _parse_period(start, end)
     except ValueError:
         return redirect("/admin/payroll?err=Choose+a+valid+date+range+first")
-    rows = payroll.compute_payroll(parsed_start, parsed_end)
+    rows = payroll.compute_payroll(ps, pe)
     return templates.TemplateResponse(
         request,
         "admin_payroll_summary.html",
-        {"s": payroll.build_summary(rows, parsed_start, parsed_end),
-         "start": start, "end": end},
+        {"s": payroll.build_summary(rows, ps, pe),
+         "start": _period_param(ps), "end": _period_param(pe)},
     )

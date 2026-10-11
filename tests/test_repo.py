@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -11,6 +11,14 @@ from app import repo, timeutil
 
 
 # --- Employees ---------------------------------------------------------------
+
+
+@pytest.fixture
+def pinned_now(monkeypatch):
+    """Pin "now" to just after the fixed 2026-06-29 dates these tests use. The
+    open-shift lookup only scans the last few weeks (repo._OPEN_SCAN_WEEKS),
+    so against the real clock those dates eventually fall out of range."""
+    monkeypatch.setattr(repo, "now_local", lambda: datetime(2026, 7, 2, 12, 0))
 
 class TestEmployees:
     def test_load_empty(self, data_dir):
@@ -58,6 +66,7 @@ class TestEmployees:
 
 # --- Clock in / out ----------------------------------------------------------
 
+@pytest.mark.usefixtures("pinned_now")
 class TestClockIn:
     def test_creates_snapshotted_shift_in_right_week(self, make_employee, settings_writer):
         settings_writer()
@@ -91,6 +100,7 @@ class TestClockIn:
             repo.clock_in("e1", "2026-06-29T09:00:00", "bad-role")
 
 
+@pytest.mark.usefixtures("pinned_now")
 class TestClockOut:
     def test_closes_and_computes_hours(self, make_employee, settings_writer):
         settings_writer()
@@ -228,6 +238,7 @@ def _find_shift(shift_id):
     return None
 
 
+@pytest.mark.usefixtures("pinned_now")
 class TestFindOpenShift:
     def test_finds_and_none(self, make_employee, settings_writer):
         settings_writer()

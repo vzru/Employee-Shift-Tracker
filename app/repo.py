@@ -7,12 +7,14 @@ are atomic and serialized.
 from __future__ import annotations
 
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from . import audit, paths, storage
 from .models import AdminData, Employee, Settings, Shift
-from .timeutil import hours_between, now_local, parse_iso, to_iso, week_start_for
+from .timeutil import (
+    hours_between, now_local, parse_iso, scheduled_clockout_after, to_iso, week_start_for,
+)
 
 # How many work weeks back the open-shift scan looks (clock actions, kiosk/admin
 # page sweeps, and the admin's 12h+ alert). Generous enough to cover any
@@ -173,12 +175,15 @@ def find_recent_closed_shift(
 def reopen_shift(week_start: date, shift_id: str) -> None:
     """Re-open a closed shift (undo a clock-out): clear clock_out/hours and the
     auto-clockout flag so the original shift simply continues."""
+    now_iso = to_iso(now_local())
+
     def mutator(current: list[dict]) -> list[dict]:
         for s in current:
             if s["id"] == shift_id:
                 s["clock_out"] = None
                 s["hours"] = None
                 s["auto_clocked_out"] = False
+                s["opened_at"] = now_iso
         return current
 
     storage.update_json(paths.shifts_file(week_start), default=[], mutator=mutator)
@@ -274,12 +279,28 @@ def find_misaligned_week_folders() -> list[str]:
     return sorted(misaligned)
 
 
+def scheduled_close(shift: Shift | dict, settings: Settings) -> Optional[datetime]:
+    """When the clock-out schedule closes this open shift: the first scheduled
+    closing time after it became open (the later of clock-in and opened_at —
+    see Shift.opened_at). None if the schedule is off or has no times."""
+    ac = settings.auto_clockout
+    if not ac.schedule_enabled:
+        return None
+    get = shift.get if isinstance(shift, dict) else lambda k: getattr(shift, k)
+    start = parse_iso(get("clock_in"))
+    if get("opened_at"):
+        start = max(start, parse_iso(get("opened_at")))
+    return scheduled_clockout_after(start, ac.schedule)
+
+
 def sweep_and_open_shifts(
     settings: Optional[Settings] = None,
 ) -> tuple[list[Shift], dict[str, Shift]]:
     """
     In ONE pass over the recent weeks: auto-close any shift left open past
-    Settings.auto_clockout.threshold_hours, and return
+    its scheduled clock-out time (Settings.auto_clockout.schedule — recorded
+    AT the scheduled time) or past Settings.auto_clockout.threshold_hours
+    (recorded at "now", when the app noticed), and return
     (closed_shifts, open_by_employee) for the remaining state — so a page can
     sweep and read the current open shifts without scanning the files twice.
 
@@ -301,21 +322,27 @@ def sweep_and_open_shifts(
     for week_start in _recent_week_keys(wsw=wsw):
         raw = _load_week_shifts_raw(week_start)  # single read per week
 
-        # Detect stale open shifts (only if auto-clockout is enabled).
-        stale_ids = {
-            s["id"] for s in raw
-            if ac.enabled and s.get("clock_out") is None and not s.get("voided")
-            and (now - parse_iso(s["clock_in"])).total_seconds() / 3600.0 > ac.threshold_hours
-        }
+        # Stale open shifts -> the clock-out time to record for each.
+        stale: dict[str, str] = {}
+        for s in raw:
+            if s.get("clock_out") is not None or s.get("voided"):
+                continue
+            ci = parse_iso(s["clock_in"])
+            scheduled = scheduled_close(s, settings)
+            if scheduled is not None and scheduled <= now:
+                stale[s["id"]] = to_iso(scheduled)
+            elif ac.enabled and (now - ci).total_seconds() / 3600.0 > ac.threshold_hours:
+                stale[s["id"]] = now_iso
+        stale_ids = set(stale)
 
         if stale_ids:
-            def mutator(current: list[dict], _ids=stale_ids) -> list[dict]:
+            def mutator(current: list[dict], _stale=stale) -> list[dict]:
                 for s in current:
                     # Re-check clock_out under the lock so a clock-out that
                     # landed between our read and this write isn't overwritten.
-                    if s["id"] in _ids and s.get("clock_out") is None:
-                        s["clock_out"] = now_iso
-                        s["hours"] = round(hours_between(s["clock_in"], now_iso), 2)
+                    if s["id"] in _stale and s.get("clock_out") is None:
+                        s["clock_out"] = _stale[s["id"]]
+                        s["hours"] = round(hours_between(s["clock_in"], s["clock_out"]), 2)
                         s["auto_clocked_out"] = True
                 return current
 
@@ -385,6 +412,7 @@ def clock_in(
         role_title=role.title,
         department=role.department,
         hourly_rate=role.hourly_rate,
+        opened_at=to_iso(now_local()),
     )
 
     def mutator(current: list[dict]) -> list[dict]:
@@ -519,6 +547,7 @@ def update_shift(
         raise ValueError("Clock-out time cannot be before clock-in time.")
 
     hours = round(hours_between(clock_in_iso, clock_out_iso), 2) if clock_out_iso else None
+    now_iso = to_iso(now_local())
 
     def mutator(current: list[dict]) -> list[dict]:
         for s in current:
@@ -526,6 +555,10 @@ def update_shift(
                 s["clock_in"] = clock_in_iso
                 s["clock_out"] = clock_out_iso if clock_out_iso else None
                 s["hours"] = hours
+                if not clock_out_iso:
+                    # Admin left/set it open: closing times already passed
+                    # must not re-close it (see Shift.opened_at).
+                    s["opened_at"] = now_iso
         return current
 
     storage.update_json(

@@ -5,18 +5,25 @@ multi-role employee, e.g. a cashier in Bowling who's also a bartender in
 Restaurant, gets one card per role, in each department's section). Clicking a
 card opens a confirm dialog (client-side, Alpine.js) pre-filled with the
 current time, which the employee may edit before confirming the clock in/out.
+The dialog also lists that employee's shifts so far in the current pay week
+(Settings.pay_week) — each shift only, no totals or pay, since the kiosk has no
+PIN and coworkers can see it.
 """
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
+from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
-from .. import audit, repo
+from .. import audit, payroll, repo
 from ..deps import templates
-from ..timeutil import now_local, parse_iso, to_iso, TS_FORMAT_MINUTE
+from ..timeutil import (
+    format_ampm, now_local, parse_hhmm, parse_iso, pay_week_start_for, to_iso,
+    TS_FORMAT_MINUTE,
+)
 
 router = APIRouter()
 
@@ -29,12 +36,46 @@ _MAX_FUTURE = timedelta(hours=24)
 _MAX_PAST = timedelta(days=7)
 
 
+def _week_shifts(settings, now: datetime) -> tuple[datetime, dict[str, list[dict]]]:
+    """(pay-week start, employee_id -> that employee's non-voided shifts
+    clocked in this pay week, oldest first, pre-formatted for the kiosk)."""
+    pw_time = parse_hhmm(settings.pay_week.start_time)
+    start = pay_week_start_for(now, settings.pay_week.weekday, pw_time)
+    end = start + timedelta(days=7)
+    wsw = settings.overtime.week_start_weekday
+    by_emp: dict[str, list[tuple[datetime, dict]]] = {}
+    # The pay week can straddle two storage weeks.
+    for ws in sorted(payroll._week_keys_for_range(start, end, wsw)):
+        for sh in repo.load_week_shifts(ws):
+            ci = parse_iso(sh.clock_in)
+            if sh.voided or not (start <= ci < end):
+                continue
+            co = parse_iso(sh.clock_out) if sh.clock_out else None
+            out = ""
+            if co is not None:
+                out = format_ampm(co) + (f" ({co:%a})" if co.date() != ci.date() else "")
+            by_emp.setdefault(sh.employee_id, []).append((ci, {
+                "day": f"{ci:%a %b} {ci.day}",
+                "in": format_ampm(ci),
+                "out": out,                       # "" while still clocked in
+                "hours": round((co - ci).total_seconds() / 3600, 2) if co else None,
+                "role": sh.role_title or "",
+            }))
+    return start, {e: [d for _, d in sorted(items, key=lambda t: t[0])]
+                   for e, items in by_emp.items()}
+
+
 @router.get("/")
 def dashboard(request: Request, ok: str | None = None, err: str | None = None):
+    settings = repo.load_settings()
     # One pass: auto-close stale shifts AND get the current open map (avoids
     # scanning the week files twice).
-    _closed, open_map = repo.sweep_and_open_shifts()
+    _closed, open_map = repo.sweep_and_open_shifts(settings)
     employees = [e for e in repo.load_employees() if e.active]
+    week_start, week_shifts = _week_shifts(settings, now_local())
+    # Only employees with a card on the kiosk (the page embeds this list).
+    active_ids = {e.id for e in employees}
+    week_shifts = {k: v for k, v in week_shifts.items() if k in active_ids}
 
     cards = []
     for e in employees:
@@ -86,6 +127,8 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
         "dashboard.html",
         {
             "sections": sections,
+            "week_shifts": week_shifts,
+            "week_label": f"{week_start:%a %b} {week_start.day}, {format_ampm(week_start)}",
             # Value for the datetime-local input default (minute precision).
             "now_value": now_local().strftime(TS_FORMAT_MINUTE),
             "ok": ok,
@@ -107,10 +150,12 @@ def clock(
     ``role_id`` is required to clock IN (which role is being worked); it's
     ignored when clocking out, since that just closes whatever shift is open.
     """
-    # NB: the auto-clockout sweep is intentionally NOT run here. It runs on the
-    # kiosk main page and admin pages; a successful clock in/out redirects to
-    # the main page, which sweeps there. Running it before the clock action
-    # could close a stale shift mid-request and change the in-vs-out decision.
+    # NB: the auto-clockout sweep is intentionally NOT run up front. It runs on
+    # the kiosk main page and admin pages; a successful clock in/out redirects
+    # to the main page, which sweeps there. Running it before the clock action
+    # could close a stale shift mid-request and flip the in-vs-out decision.
+    # The one exception is handled explicitly below: an open shift whose
+    # scheduled closing time has passed is closed at that time instead.
 
     # Cross-site POST guard: /clock is unauthenticated (kiosk), so a malicious
     # website open in a browser on this PC could otherwise POST here silently
@@ -156,6 +201,15 @@ def clock(
         found = repo.find_open_shift(employee_id, wsw)
         if found is not None:
             week_start, open_shift = found
+            # A closing time already passed (the kiosk page may have sat
+            # un-refreshed since): close the shift AT that time, as the
+            # schedule says, rather than at this tap's time.
+            due = repo.scheduled_close(open_shift, settings)
+            if due is not None and due <= now:
+                repo.sweep_and_open_shifts(settings)
+                note = (f"{employee.short_name} was automatically clocked out at closing "
+                        f"time, {due:%a} {format_ampm(due)}. Ask a manager if that's wrong.")
+                return RedirectResponse(f"/?err={quote_plus(note)}", status_code=303)
             # CRITICAL: measure how long the shift has ACTUALLY been open using
             # real wall-clock time (now - clock_in), NOT the employee-editable
             # submitted timestamp. A real long shift was clocked in hours ago, so

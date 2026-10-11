@@ -6,7 +6,7 @@ range/voided/open filters.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 
 from app import payroll
 
@@ -276,7 +276,7 @@ class TestHolidayPay:
         make_shift("2026-06-15T09:00:00", "2026-06-15T17:00:00")
         make_shift("2026-06-22T09:00:00", "2026-06-22T17:00:00")
         rows, start, end = payroll.compute_holiday_pay(date(2026, 7, 1))
-        assert (start, end) == (date(2026, 5, 31), date(2026, 6, 27))
+        assert (start, end) == (datetime(2026, 5, 31), datetime(2026, 6, 28))   # [start, end)
         r = rows[0]
         assert r.regular_wages == 320.0
         assert r.vacation_pay == 12.80
@@ -339,7 +339,7 @@ class TestSummary:
         make_employee()
         start, end = date(2026, 6, 29), date(2026, 7, 5)   # Mon..Sun: splits two weeks
         s = payroll.build_summary(payroll.compute_payroll(start, end), start, end)
-        assert "splits a work week" in s.alignment_note
-        assert "Sunday–Saturday" in s.alignment_note
+        assert "splits a pay week" in s.alignment_note
+        assert "Sunday 12:00 AM" in s.alignment_note
         assert "WARNING: Range splits" in payroll.to_csv([], start, end)
         assert "WARNING" not in payroll.to_csv([], *RANGE)

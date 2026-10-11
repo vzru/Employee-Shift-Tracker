@@ -8,24 +8,49 @@
 
 <div class="mt-3 rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 text-sm text-slate-600">
   <strong>Disclaimer:</strong> configurable estimates, not legal or payroll advice. Overtime is weekly —
-  for accurate overtime choose a range aligned to your configured work-week start. Open shifts (no clock-out) are flagged and excluded.
+  pay weeks start <strong>{{ pay_week_text }}</strong> (Settings), and the quick picks below line up with them.
+  A shift counts in the period containing its clock-in. Open shifts (no clock-out) are flagged and excluded.
 </div>
 
-<form method="get" action="/admin/payroll" class="mt-4 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-5">
-  <label class="block">
-    <span class="text-sm font-medium text-slate-700">Start date</span>
-    <input type="date" name="start" value="{{ start }}" required class="mt-1 rounded-lg border border-slate-300 px-3 py-2">
-  </label>
-  <label class="block">
-    <span class="text-sm font-medium text-slate-700">End date</span>
-    <input type="date" name="end" value="{{ end }}" required class="mt-1 rounded-lg border border-slate-300 px-3 py-2">
-  </label>
+<form method="get" action="/admin/payroll" class="mt-4 rounded-xl border border-slate-200 bg-white p-5"
+      x-data='periodForm({{ form_start | tojson }}, {{ form_end | tojson }})'>
+  <div class="flex flex-wrap items-center gap-2 text-sm">
+    <span class="text-slate-500">Quick pick:</span>
+    {% for p in presets %}
+    <button type="button" @click='pick({{ p.start | tojson }}, {{ p.end | tojson }})'
+            class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-slate-700 hover:bg-slate-50">{{ p.label }}</button>
+    {% endfor %}
+  </div>
+  <div class="mt-3 flex flex-wrap items-end gap-3">
+  <input type="hidden" name="start" :value="startDate + 'T' + startTime">
+  <input type="hidden" name="end" :value="endDate + 'T' + endTime">
+  <div>
+    <span class="text-sm font-medium text-slate-700">From</span>
+    <div class="mt-1 flex gap-2">
+      <input type="date" x-model="startDate" required aria-label="Start date" class="rounded-lg border border-slate-300 px-3 py-2">
+      <input type="time" x-model="startTime" required aria-label="Start time" class="rounded-lg border border-slate-300 px-3 py-2">
+    </div>
+  </div>
+  <div>
+    <span class="text-sm font-medium text-slate-700">Up to (not including)</span>
+    <div class="mt-1 flex gap-2">
+      <input type="date" x-model="endDate" required aria-label="End date" class="rounded-lg border border-slate-300 px-3 py-2">
+      <input type="time" x-model="endTime" required aria-label="End time" class="rounded-lg border border-slate-300 px-3 py-2">
+    </div>
+  </div>
   <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Preview</button>
   {% if rows %}
   <a href="/admin/payroll/export?start={{ start }}&end={{ end }}"
      class="rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white hover:bg-emerald-500">Download CSV</a>
   <a href="/admin/payroll/summary?start={{ start }}&end={{ end }}" target="_blank"
      class="rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium text-slate-700 hover:bg-slate-50">Print summary</a>
+  {% endif %}
+  </div>
+  {% if period_label %}
+  <p class="mt-3 text-sm text-slate-600">Period: <strong>{{ period_label }}</strong></p>
+  {% endif %}
+  {% if alignment_note %}
+  <p class="mt-1 text-sm text-amber-700">{{ alignment_note }}</p>
   {% endif %}
 </form>
 
@@ -106,7 +131,7 @@
       <thead class="bg-slate-50 text-left text-slate-500">
         <tr>
           <th @click="sortBy('weekly','name',true)" class="cursor-pointer select-none px-4 py-3 font-medium hover:text-slate-700">Employee<span x-text="ind('weekly','name')"></span></th>
-          <th @click="sortBy('weekly','week_start',true)" class="cursor-pointer select-none px-4 py-3 font-medium hover:text-slate-700">Week starting<span x-text="ind('weekly','week_start')"></span></th>
+          <th @click="sortBy('weekly','week_start',true)" class="cursor-pointer select-none px-4 py-3 font-medium hover:text-slate-700">Pay week starting<span x-text="ind('weekly','week_start')"></span></th>
           <th @click="sortBy('weekly','hours')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700">Hours<span x-text="ind('weekly','hours')"></span></th>
         </tr>
       </thead>
@@ -203,6 +228,19 @@
 {% endif %}
 
 <script>
+  // Payroll period picker: separate date + time fields, combined into the
+  // start/end "YYYY-MM-DDTHH:MM" params on submit.
+  function periodForm(start, end) {
+    return {
+      startDate: start.split('T')[0], startTime: start.split('T')[1],
+      endDate: end.split('T')[0], endTime: end.split('T')[1],
+      pick(s, e) {
+        [this.startDate, this.startTime] = s.split('T');
+        [this.endDate, this.endTime] = e.split('T');
+      },
+    };
+  }
+
   function payrollTables(data) {
     return {
       tables: data,        // { main: [...], weekly: [...], role: [...] }

@@ -29,8 +29,7 @@
 
 {% if rows is not none %}
 <p class="mt-4 text-sm text-slate-500">
-  Wage window used: <strong>{{ window_start.strftime('%b %d, %Y') }}</strong> to
-  <strong>{{ window_end.strftime('%b %d, %Y') }}</strong> (the four work weeks before the week with the holiday).
+  Wage window used: <strong>{{ window_label }}</strong> (the four pay weeks before the pay week with the holiday).
 </p>
 
 <div class="mt-3 overflow-x-auto rounded-xl border border-slate-200 bg-white">

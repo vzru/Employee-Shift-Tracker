@@ -164,7 +164,9 @@ class TestClockSafety:
         make_shift(timeutil.to_iso(now - timedelta(minutes=30)), None)
         r = self._clock(client, now)
         assert "clocked+out" in r.headers["location"]
-        ws = timeutil.week_start_for(now, 6)
+        # The shift files under its clock-in week (which differs from now's
+        # week just after the Saturday->Sunday boundary).
+        ws = timeutil.week_start_for(now - timedelta(minutes=30), 6)
         shifts = repo.load_week_shifts(ws)
         assert len(shifts) == 1 and shifts[0].clock_out is not None
 

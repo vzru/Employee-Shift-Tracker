@@ -48,7 +48,16 @@ payroll export.
 - **Compliance flags in payroll:** auto-closed shifts ("verify times"), shifts
   under 3 hours (ESA three-hour rule may apply), open shifts excluded, and
   below-minimum-wage roles — flagged in both the preview and the CSV.
-- **CSV payroll export** for any date range.
+- **CSV payroll export** for any period, down to the minute (e.g. Saturday
+  6:00 AM to Saturday 6:00 AM), with quick picks for this / last pay week.
+- **Pay week** (Settings): the weekday and time each pay week starts. Payroll
+  periods, the weekly overtime threshold, holiday-pay windows and the kiosk's
+  "this week" all use it; a shift counts in the week of its clock-in.
+- **Scheduled automatic clock-out** (Settings): a closing time per day (times
+  before noon mean after midnight). Shifts still open are closed at exactly
+  that time and flagged for review; the hours-based safety net remains.
+- **Kiosk shift list**: the clock in/out window shows that employee's shifts
+  so far this pay week (each shift only — no totals or pay).
 - **CSV shift import** (Shifts → Import CSV): re-load shifts from a payroll
   CSV this app exported. Employees are matched by name; any shift overlapping
   one already recorded (or voided) is skipped as a duplicate, so re-uploading

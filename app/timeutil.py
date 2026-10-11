@@ -15,7 +15,7 @@ keyed by their start date, so there's no ambiguous week-numbering scheme.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 # Format used for stored timestamps and for <input type="datetime-local"> values.
 # Seconds included; no timezone suffix (local time).
@@ -72,3 +72,55 @@ def hours_between(clock_in_iso: str, clock_out_iso: str) -> float:
     """Raw duration in hours between two stored timestamps (not break-adjusted)."""
     delta = parse_iso(clock_out_iso) - parse_iso(clock_in_iso)
     return delta.total_seconds() / 3600.0
+
+
+# --- Pay week and clock-out schedule (time-of-day boundaries) ------------------
+
+def parse_hhmm(value: str) -> time:
+    """"HH:MM" (24h) -> time."""
+    hh, mm = value.split(":")
+    return time(int(hh), int(mm))
+
+
+def format_ampm(dt: datetime | time) -> str:
+    """e.g. "6:00 AM" (portable: no %-I, which Windows strftime lacks)."""
+    h = dt.hour % 12 or 12
+    return f"{h}:{dt.minute:02d} {'AM' if dt.hour < 12 else 'PM'}"
+
+
+def pay_week_start_for(dt: datetime, weekday: int, start_time: time) -> datetime:
+    """
+    Start of the pay week containing ``dt``: the latest moment at or before
+    ``dt`` that falls on ``weekday`` (Monday=0 .. Sunday=6) at ``start_time``.
+    With Saturday 06:00, a shift clocking in Saturday 05:30 belongs to the
+    week that started the previous Saturday 06:00.
+    """
+    delta = (dt.weekday() - weekday) % 7
+    start = datetime.combine(dt.date() - timedelta(days=delta), start_time)
+    if start > dt:
+        start -= timedelta(days=7)
+    return start
+
+
+def scheduled_clockout_after(clock_in: datetime, schedule: list[str]) -> datetime | None:
+    """
+    The first scheduled clock-out moment strictly after ``clock_in``, or None
+    if the schedule is empty. ``schedule`` holds "HH:MM" or "" per weekday
+    (Monday=0 .. Sunday=6); a time before noon means that night, so it lands
+    on the next calendar morning (Friday "01:00" -> Saturday 1:00 AM).
+    """
+    best = None
+    # Start a day early: Friday's 1 AM close falls on Saturday morning, which
+    # is the next close for a shift clocked in early Saturday.
+    for offset in range(-1, 8):
+        day = clock_in.date() + timedelta(days=offset)
+        t = schedule[day.weekday()] if len(schedule) > day.weekday() else ""
+        if not t:
+            continue
+        at = parse_hhmm(t)
+        moment = datetime.combine(day, at)
+        if at < time(12, 0):
+            moment += timedelta(days=1)
+        if moment > clock_in and (best is None or moment < best):
+            best = moment
+    return best

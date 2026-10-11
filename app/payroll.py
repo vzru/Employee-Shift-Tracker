@@ -4,11 +4,17 @@ date range, applying the configurable Ontario rules (unpaid break deduction,
 weekly overtime, vacation pay accrual), then render a CSV or a condensed
 one-page printable summary.
 
+PERIODS: a range is [start, end) between two moments. Plain dates mean whole
+days (start 00:00 through the end of the end date); the payroll page sends
+exact date+times so a period can run e.g. Saturday 06:00 to Saturday 06:00. A
+shift belongs to the period containing its clock-in.
+
 IMPORTANT LIMITATION (documented in the UI and README): overtime is a WEEKLY
-calculation. When an export range does not align to whole work weeks, the 44-hour
-threshold is applied only to the hours that fall inside the range for each work
-week — so a range that splits a work week can under-count overtime. For accurate
-overtime, choose a range aligned to your configured work-week start.
+calculation over the configured pay week (Settings.pay_week, weekday + time).
+When an export range does not align to whole pay weeks, the 44-hour threshold
+is applied only to the hours that fall inside the range for each pay week — so
+a range that splits a pay week can under-count overtime. For accurate overtime,
+choose a range aligned to the pay week start (the payroll page's presets do).
 
 RATES AND ROLES: each shift snapshots the role (title/department/hourly_rate)
 that was picked at clock-in, so a later rate change never rewrites the pay of
@@ -31,12 +37,15 @@ from __future__ import annotations
 import csv
 import io
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from . import repo
 from .models import Settings
-from .timeutil import hours_between, now_local, parse_iso, week_end_for, week_start_for
+from .timeutil import (
+    format_ampm, hours_between, now_local, parse_iso, parse_hhmm, pay_week_start_for,
+    week_start_for,
+)
 
 # Ontario ESA "three-hour rule": an employee who regularly works more than
 # three hours a day but is sent home early must still be paid at least three
@@ -59,8 +68,44 @@ def _dec(value: float) -> Decimal:
 
 @dataclass
 class WeeklyHours:
-    week_start: date
+    week_start: datetime           # start of the pay week (see Settings.pay_week)
     hours: float
+
+    @property
+    def label(self) -> str:
+        """"2026-09-26" for a midnight start, else "2026-09-26 06:00"."""
+        ws = self.week_start
+        return ws.date().isoformat() if ws.time() == time(0) else ws.strftime("%Y-%m-%d %H:%M")
+
+
+def period_bounds(start: date, end: date) -> tuple[datetime, datetime]:
+    """
+    Normalize a payroll range to [start, end) datetimes. A plain date start
+    means its midnight; a plain date end is INCLUSIVE (through the end of that
+    day). Datetimes are used as-is, with the end exclusive.
+    """
+    s = start if isinstance(start, datetime) else datetime.combine(start, time(0))
+    e = end if isinstance(end, datetime) else datetime.combine(end + timedelta(days=1), time(0))
+    return s, e
+
+
+def format_period(start: date, end: date) -> str:
+    """Human label for a range: "Sep 1, 2026 – Sep 14, 2026" for whole days,
+    "Sat Sep 26, 2026 6:00 AM – Sat Oct 3, 2026 6:00 AM" otherwise."""
+    s, e = period_bounds(start, end)
+    if s.time() == time(0) and e.time() == time(0):
+        return f"{_fmt_long_date(s.date())} – {_fmt_long_date((e - timedelta(days=1)).date())}"
+    return (f"{s:%a} {_fmt_long_date(s.date())} {format_ampm(s)} – "
+            f"{e:%a} {_fmt_long_date(e.date())} {format_ampm(e)}")
+
+
+def pay_week_preset(settings: Settings, weeks_back: int = 0, count: int = 1) -> tuple[datetime, datetime]:
+    """[start, end) of ``count`` whole pay weeks, ending ``weeks_back`` weeks
+    before the end of the current pay week (0 = this week)."""
+    pw = settings.pay_week
+    this_start = pay_week_start_for(now_local(), pw.weekday, parse_hhmm(pw.start_time))
+    end = this_start + timedelta(days=7 * (1 - weeks_back))
+    return end - timedelta(days=7 * count), end
 
 
 @dataclass
@@ -124,8 +169,8 @@ class PayrollRow:
     flagged_shifts: list[FlaggedShift] = field(default_factory=list)
     # Every worked/open shift in range, for the itemized CSV timesheet section.
     shift_details: list[ShiftDetail] = field(default_factory=list)
-    # work-week-start -> [(clock_in, adjusted_hours, rate, role_title, department), ...]
-    _week_shifts: dict[date, list[tuple]] = field(default_factory=dict)
+    # pay-week-start -> [(clock_in, adjusted_hours, rate, role_title, department), ...]
+    _week_shifts: dict[datetime, list[tuple]] = field(default_factory=dict)
 
 
 def _break_minutes_for_shift(
@@ -156,11 +201,12 @@ def _clock_out_label(ci: datetime, co: datetime) -> str:
     return f"{co:%H:%M} (+{days} day{'s' if days > 1 else ''})"
 
 
-def _week_keys_for_range(start: date, end: date, week_start_weekday: int) -> set[date]:
-    """Every work-week start date whose file might hold a shift clocked in the range."""
+def _week_keys_for_range(start: datetime, end: datetime, week_start_weekday: int) -> set[date]:
+    """Every storage-week start date whose file might hold a shift clocked in
+    [start, end)."""
     keys: set[date] = set()
-    day = start
-    while day <= end:
+    day = start.date()
+    while day <= (end - timedelta(microseconds=1)).date():
         # Use noon to avoid any midnight edge ambiguity.
         keys.add(week_start_for(datetime(day.year, day.month, day.day, 12), week_start_weekday))
         day += timedelta(days=1)
@@ -169,10 +215,13 @@ def _week_keys_for_range(start: date, end: date, week_start_weekday: int) -> set
 
 def compute_payroll(start: date, end: date) -> list[PayrollRow]:
     """
-    Compute payroll rows for all employees over [start, end] inclusive (by the
-    date of each shift's clock-in).
+    Compute payroll rows for all employees over a range (see period_bounds:
+    dates are whole days, end inclusive; datetimes are [start, end)), by each
+    shift's clock-in. Overtime is bucketed by pay week (Settings.pay_week).
     """
+    start, end = period_bounds(start, end)
     settings = repo.load_settings()
+    pw_day, pw_time = settings.pay_week.weekday, parse_hhmm(settings.pay_week.start_time)
     employees = {e.id: e for e in repo.load_employees()}
     rows: dict[str, PayrollRow] = {
         e.id: PayrollRow(
@@ -191,8 +240,8 @@ def compute_payroll(start: date, end: date) -> list[PayrollRow]:
             if shift.voided:
                 continue  # soft-deleted: kept on disk, excluded from payroll
             ci = parse_iso(shift.clock_in)
-            if not (start <= ci.date() <= end):
-                continue  # shift's clock-in day is outside the export range
+            if not (start <= ci < end):
+                continue  # shift's clock-in is outside the export range
             row = rows.get(shift.employee_id)
             if row is None:
                 # Shift references an employee no longer in employees.json.
@@ -261,7 +310,7 @@ def compute_payroll(start: date, end: date) -> list[PayrollRow]:
                 flags="; ".join(reasons),
             ))
 
-            ws = week_start_for(ci, wsw)
+            ws = pay_week_start_for(ci, pw_day, pw_time)
             row._week_shifts.setdefault(ws, []).append(
                 (ci, adjusted, rate, role_title, department)
             )
@@ -338,26 +387,30 @@ def compute_payroll(start: date, end: date) -> list[PayrollRow]:
 @dataclass
 class HolidayPayRow:
     name: str
-    regular_wages: float       # regular (non-OT) wages in the 4 prior work weeks
+    regular_wages: float       # regular (non-OT) wages in the 4 prior pay weeks
     vacation_pay: float        # vacation pay accrued on those wages
     holiday_pay: float         # (regular_wages + vacation_pay) / 20
     open_shift_count: int      # open shifts in the window — wages under-counted
 
 
-def compute_holiday_pay(holiday: date) -> tuple[list[HolidayPayRow], date, date]:
+def compute_holiday_pay(holiday: date) -> tuple[list[HolidayPayRow], datetime, datetime]:
     """
     Ontario ESA public-holiday pay estimate: (regular wages earned in the four
-    work weeks before the work week containing the holiday, plus the vacation
+    pay weeks before the pay week containing the holiday, plus the vacation
     pay payable on those wages) divided by 20. Overtime pay is excluded from
     "regular wages" per the ESA definition. Eligibility (the "last and first"
     rule etc.) is NOT checked — the operator decides who qualifies.
 
-    Returns (rows, window_start, window_end) so the UI can show the window.
+    Returns (rows, window_start, window_end) — a [start, end) range — so the
+    UI can show the window.
     """
-    wsw = repo.load_settings().overtime.week_start_weekday
-    holiday_week_start = week_start_for(holiday, wsw)
+    pw = repo.load_settings().pay_week
+    pw_time = parse_hhmm(pw.start_time)
+    # The holiday's business day starts at the pay-week time on that date.
+    holiday_week_start = pay_week_start_for(
+        datetime.combine(holiday, pw_time), pw.weekday, pw_time)
     start = holiday_week_start - timedelta(days=28)
-    end = holiday_week_start - timedelta(days=1)
+    end = holiday_week_start
 
     rows = []
     for r in compute_payroll(start, end):
@@ -430,12 +483,18 @@ _WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
                   "Saturday", "Sunday"]
 
 
+def pay_week_text(settings: Settings) -> str:
+    """e.g. "Saturday 6:00 AM"."""
+    pw = settings.pay_week
+    return f"{_WEEKDAY_NAMES[pw.weekday]} {format_ampm(parse_hhmm(pw.start_time))}"
+
+
 def _rules_text(settings: Settings) -> str:
     """One-line statement of the pay rules in effect, for report headers."""
     ot = settings.overtime
     br = settings.break_rules
     return (
-        "overtime "
+        f"pay week starts {pay_week_text(settings)}; overtime "
         + (f"{ot.multiplier:g}x after {ot.weekly_threshold:g} h/week"
            if ot.enabled else "off")
         + "; unpaid break "
@@ -445,17 +504,16 @@ def _rules_text(settings: Settings) -> str:
     )
 
 
-def range_alignment_note(start: date, end: date, week_start_weekday: int) -> str | None:
-    """Warning when [start, end] splits a work week — overtime is weekly, so a
+def range_alignment_note(start: date, end: date, settings: Settings) -> str | None:
+    """Warning when the range splits a pay week — overtime is weekly, so a
     partial week can under-count it (see the module docstring). None if the
-    range covers whole work weeks only."""
-    starts_on_week = week_start_for(start, week_start_weekday) == start
-    ends_on_week = week_end_for(week_start_for(end, week_start_weekday)) == end
-    if starts_on_week and ends_on_week:
+    range covers whole pay weeks only."""
+    s, e = period_bounds(start, end)
+    pw = settings.pay_week
+    t = parse_hhmm(pw.start_time)
+    if pay_week_start_for(s, pw.weekday, t) == s and pay_week_start_for(e, pw.weekday, t) == e:
         return None
-    first_day = _WEEKDAY_NAMES[week_start_weekday]
-    last_day = _WEEKDAY_NAMES[(week_start_weekday + 6) % 7]
-    return (f"Range splits a work week (weeks run {first_day}–{last_day}) — "
+    return (f"Range splits a pay week (weeks start {pay_week_text(settings)}) — "
             "overtime may be under-counted.")
 
 
@@ -476,8 +534,8 @@ class PayrollSummary:
     """Everything the one-page printable summary shows, pre-totalled so the
     template only formats. Money totals are summed in Decimal from the
     per-employee cent amounts, so they match the CSV's TOTAL row exactly."""
-    period_label: str                 # "Sep 1, 2026 – Sep 14, 2026"
-    day_count: int
+    period_label: str                 # see format_period
+    day_count: int                    # length of the range in days (rounded)
     generated: str                    # "YYYY-MM-DD HH:MM"
     rules: str
     alignment_note: str | None
@@ -533,12 +591,12 @@ def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSumm
             attention.append(f"{label}: {', '.join(who)}")
 
     return PayrollSummary(
-        period_label=f"{_fmt_long_date(start)} – {_fmt_long_date(end)}",
-        day_count=(end - start).days + 1,
+        period_label=format_period(start, end),
+        day_count=round((period_bounds(start, end)[1] - period_bounds(start, end)[0])
+                        / timedelta(days=1)),
         generated=now_local().strftime("%Y-%m-%d %H:%M"),
         rules=_rules_text(settings),
-        alignment_note=range_alignment_note(
-            start, end, settings.overtime.week_start_weekday),
+        alignment_note=range_alignment_note(start, end, settings),
         rows=active,
         shift_count=sum(1 for r in active for d in r.shift_details
                         if d.paid_hours is not None),
@@ -563,10 +621,10 @@ def to_csv(rows: list[PayrollRow], start: date, end: date) -> str:
     writer = csv.writer(buf)
 
     # --- Report header: what/when/assumptions, for the record ----------------
-    writer.writerow([f"Payroll export {start.isoformat()} to {end.isoformat()}"])
+    writer.writerow([f"Payroll export {format_period(start, end)}"])
     writer.writerow([f"Generated {now_local().strftime('%Y-%m-%d %H:%M')}"])
     writer.writerow(["Rules: " + _rules_text(settings)])
-    note = range_alignment_note(start, end, settings.overtime.week_start_weekday)
+    note = range_alignment_note(start, end, settings)
     if note:
         writer.writerow([f"WARNING: {note}"])
     writer.writerow([])
@@ -618,10 +676,10 @@ def to_csv(rows: list[PayrollRow], start: date, end: date) -> str:
 
     writer.writerow([])
     writer.writerow(["Weekly hours by employee"])
-    writer.writerow(["Employee", "Week starting", "Hours"])
+    writer.writerow(["Employee", "Pay week starting", "Hours"])
     for r in rows:
         for wh in r.weekly_hours:
-            writer.writerow([r.name, wh.week_start.isoformat(), f"{wh.hours:.2f}"])
+            writer.writerow([r.name, wh.label, f"{wh.hours:.2f}"])
 
     writer.writerow([])
     writer.writerow(["Pay by role"])
