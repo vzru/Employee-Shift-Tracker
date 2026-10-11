@@ -78,7 +78,8 @@ def _settings_dict(break_enabled=False, break_minutes=30, break_trigger=5.0,
                    ot_enabled=False, ot_threshold=44.0, ot_multiplier=1.5,
                    week_start_weekday=6, min_wage=17.60,
                    auto_enabled=False, auto_threshold=24.0,
-                   clock_safety_enabled=False, clock_buffer_minutes=15):
+                   clock_safety_enabled=False, clock_buffer_minutes=15,
+                   holiday_enabled=False):
     return {
         "break_rules": {"enabled": break_enabled, "duration_minutes": break_minutes,
                         "trigger_hours": break_trigger},
@@ -90,6 +91,7 @@ def _settings_dict(break_enabled=False, break_minutes=30, break_trigger=5.0,
         "clock_safety": {"enabled": clock_safety_enabled,
                          "buffer_minutes": clock_buffer_minutes},
         "role_catalog": {"Restaurant": ["Cook"]},
+        "holiday_pay": {"enabled": holiday_enabled},
     }
 
 

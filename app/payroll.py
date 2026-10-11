@@ -143,6 +143,7 @@ class ShiftDetail:
     paid_hours: float | None     # hours after the break deduction (None if open)
     rate: float                  # snapshotted hourly rate
     flags: str                   # "; ".join of any per-shift flags
+    holiday_hours: float = 0.0   # paid hours falling on a public holiday (premium pay)
 
 
 @dataclass
@@ -153,13 +154,18 @@ class PayrollRow:
     overtime_hours: float = 0.0
     regular_pay: float = 0.0
     overtime_pay: float = 0.0
-    total_pay: float = 0.0             # regular + overtime wages (excl. vacation)
+    premium_hours: float = 0.0         # paid hours worked on a public holiday
+    premium_pay: float = 0.0           # those hours at premium pay (e.g. 1.5x)
+    holiday_pay: float = 0.0           # public holiday pay for holidays in the range
+    # (holiday name, date, amount) behind holiday_pay
+    holiday_details: list[tuple[str, date, float]] = field(default_factory=list)
+    total_pay: float = 0.0             # all wages: regular + OT + premium + holiday pay (excl. vacation)
     vacation_pay_percent: float = 0.0  # employee's accrual rate (ESA min 4%)
     vacation_pay: float = 0.0          # percent of total wages, accrued this range
     open_shift_count: int = 0          # open shifts in range, excluded from totals
     auto_clocked_out_count: int = 0    # auto-closed shifts in range — times need verifying
     short_shift_count: int = 0         # closed shifts under 3h — ESA 3-hour rule may apply
-    below_min_wage: bool = False       # any current role paid below minimum wage
+    below_min_wage: bool = False       # a role's rate is set (> $0) but below minimum wage
     # Total worked hours per work-week, sorted by week_start ascending.
     weekly_hours: list[WeeklyHours] = field(default_factory=list)
     # Hours/pay broken out by role, sorted by (department, role_title).
@@ -169,8 +175,17 @@ class PayrollRow:
     flagged_shifts: list[FlaggedShift] = field(default_factory=list)
     # Every worked/open shift in range, for the itemized CSV timesheet section.
     shift_details: list[ShiftDetail] = field(default_factory=list)
-    # pay-week-start -> [(clock_in, adjusted_hours, rate, role_title, department), ...]
+    # pay-week-start -> [(clock_in, non-holiday paid hours, rate, role_title, department), ...]
     _week_shifts: dict[datetime, list[tuple]] = field(default_factory=dict)
+    # pay-week-start -> all paid hours (incl. holiday hours), for weekly_hours
+    _week_hours: dict[datetime, float] = field(default_factory=dict)
+    # [(holiday paid hours, rate, role_title, department), ...]
+    _premium_items: list[tuple] = field(default_factory=list)
+
+    @property
+    def has_activity(self) -> bool:
+        """Worked (or has an open shift) in the range, or is owed holiday pay."""
+        return bool(self.shift_details or self.holiday_details)
 
 
 def _break_minutes_for_shift(
@@ -213,22 +228,61 @@ def _week_keys_for_range(start: datetime, end: datetime, week_start_weekday: int
     return keys
 
 
-def compute_payroll(start: date, end: date) -> list[PayrollRow]:
+def _holiday_overlap_hours(ci: datetime, co: datetime, holidays: set[date]) -> float:
+    """Hours of [ci, co) falling on any of ``holidays`` (whole calendar days)."""
+    total = 0.0
+    day = ci.date()
+    while day <= co.date():
+        if day in holidays:
+            day_start = datetime.combine(day, time(0))
+            overlap = min(co, day_start + timedelta(days=1)) - max(ci, day_start)
+            total += max(0.0, overlap.total_seconds() / 3600.0)
+        day += timedelta(days=1)
+    return total
+
+
+def holidays_in_period(start: date, end: date, settings: Settings) -> list[tuple[date, str]]:
+    """Public holidays whose pay (with the policy on) belongs to this range:
+    those whose day, at the pay-week start time, falls in [start, end)."""
+    s, e = period_bounds(start, end)
+    t = parse_hhmm(settings.pay_week.start_time)
+    return [(d, n) for y in range(s.year, e.year + 1) for d, n in ontario_public_holidays(y)
+            if s <= datetime.combine(d, t) < e]
+
+
+# Holiday pay for a holiday depends on wages in the 4 weeks before it, which
+# can include an earlier holiday's pay (e.g. Christmas inside New Year's
+# window). That recursion runs backwards in time and ends quickly; the cap is
+# a safety net (beyond it, the earlier holiday's pay is left out of vacation
+# pay — a few cents at most).
+_MAX_HOLIDAY_DEPTH = 3
+
+
+def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]:
     """
     Compute payroll rows for all employees over a range (see period_bounds:
     dates are whole days, end inclusive; datetimes are [start, end)), by each
     shift's clock-in. Overtime is bucketed by pay week (Settings.pay_week).
+
+    With the public holiday policy on (Settings.holiday_pay): hours worked on
+    a public holiday are paid at premium pay and kept out of the overtime
+    count, and every eligible employee gets public holiday pay for each
+    holiday whose pay week starts in the range.
     """
     start, end = period_bounds(start, end)
     settings = repo.load_settings()
     pw_day, pw_time = settings.pay_week.weekday, parse_hhmm(settings.pay_week.start_time)
+    hp = settings.holiday_pay
+    holiday_dates = ({d for y in range(start.year, end.year + 2)
+                      for d, _ in ontario_public_holidays(y)} if hp.enabled else set())
     employees = {e.id: e for e in repo.load_employees()}
     rows: dict[str, PayrollRow] = {
         e.id: PayrollRow(
             employee_id=e.id,
             name=e.name,
             vacation_pay_percent=e.vacation_pay_percent,
-            below_min_wage=any(r.hourly_rate < settings.min_wage.rate for r in e.roles),
+            # A $0 rate means "not entered yet", not underpaid — don't flag it.
+            below_min_wage=any(0 < r.hourly_rate < settings.min_wage.rate for r in e.roles),
         )
         for e in employees.values()
     }
@@ -301,28 +355,51 @@ def compute_payroll(start: date, end: date) -> list[PayrollRow]:
 
             rate = shift.hourly_rate if shift.hourly_rate is not None else 0.0
 
+            # Paid hours on a public holiday (the unpaid break is shared out
+            # in proportion) go to premium pay, outside the overtime count.
+            co = parse_iso(shift.clock_out)
+            holiday_paid = 0.0
+            if holiday_dates and duration > 0:
+                holiday_paid = adjusted * _holiday_overlap_hours(ci, co, holiday_dates) / duration
+            regular_paid = adjusted - holiday_paid
+
             row.shift_details.append(ShiftDetail(
                 date=ci.date().isoformat(), clock_in=ci.strftime("%H:%M"),
-                clock_out=_clock_out_label(ci, parse_iso(shift.clock_out)),
+                clock_out=_clock_out_label(ci, co),
                 role_title=role_title, department=department,
                 raw_hours=round(duration, 2), break_minutes=deduct,
                 paid_hours=round(adjusted, 2), rate=rate,
                 flags="; ".join(reasons),
+                holiday_hours=round(holiday_paid, 2),
             ))
 
             ws = pay_week_start_for(ci, pw_day, pw_time)
+            row._week_hours[ws] = row._week_hours.get(ws, 0.0) + adjusted
             row._week_shifts.setdefault(ws, []).append(
-                (ci, adjusted, rate, role_title, department)
+                (ci, regular_paid, rate, role_title, department)
             )
+            if holiday_paid > 0:
+                row._premium_items.append((holiday_paid, rate, role_title, department))
+
+    # Public holiday pay for each holiday whose pay week starts in the range
+    # (same anchor as compute_holiday_pay), for every eligible employee.
+    if hp.enabled and _depth < _MAX_HOLIDAY_DEPTH:
+        for hday, hname in holidays_in_period(start, end, settings):
+            ineligible = repo.load_holiday_ineligible(hday)
+            for h in compute_holiday_pay(hday, _depth + 1)[0]:
+                if h.employee_id in ineligible or h.holiday_pay <= 0:
+                    continue
+                row = rows.get(h.employee_id)
+                if row is None:
+                    row = rows[h.employee_id] = PayrollRow(
+                        employee_id=h.employee_id, name=h.name)
+                row.holiday_details.append((hname, hday, h.holiday_pay))
 
     ot = settings.overtime
     ot_multiplier = _dec(ot.multiplier)
     for row in rows.values():
         row.weekly_hours = sorted(
-            (
-                WeeklyHours(week_start=ws, hours=round(sum(item[1] for item in items), 2))
-                for ws, items in row._week_shifts.items()
-            ),
+            (WeeklyHours(week_start=ws, hours=round(h, 2)) for ws, h in row._week_hours.items()),
             key=lambda wh: wh.week_start,
         )
         # Weeks iterate as an unordered set; sort the timesheet chronologically.
@@ -359,6 +436,17 @@ def compute_payroll(start: date, end: date) -> list[PayrollRow]:
                 acc[0] += hrs
                 acc[1] += shift_reg_pay + shift_ot_pay
 
+        premium_mult = _dec(hp.premium_multiplier)
+        premium_pay = Decimal(0)
+        for hrs, rate, role_title, department in row._premium_items:
+            pay = _dec(hrs) * _dec(rate) * premium_mult
+            row.premium_hours += hrs
+            premium_pay += pay
+            acc = role_acc.setdefault((role_title, department), [0.0, Decimal(0)])
+            acc[0] += hrs
+            acc[1] += pay
+        holiday_pay = sum((_dec(a) for _, _, a in row.holiday_details), Decimal(0))
+
         row.role_pay = sorted(
             (
                 RolePay(role_title=k[0], department=k[1],
@@ -368,13 +456,17 @@ def compute_payroll(start: date, end: date) -> list[PayrollRow]:
             key=lambda rp: (rp.department.lower(), rp.role_title.lower()),
         )
 
-        total = reg_pay + ot_pay
+        # Vacation pay is owed on all wages: overtime, premium and holiday pay too.
+        total = reg_pay + ot_pay + premium_pay + holiday_pay
         vacation = total * _dec(row.vacation_pay_percent) / Decimal(100)
 
         row.regular_hours = round(row.regular_hours, 2)
         row.overtime_hours = round(row.overtime_hours, 2)
         row.regular_pay = _money(reg_pay)
         row.overtime_pay = _money(ot_pay)
+        row.premium_hours = round(row.premium_hours, 2)
+        row.premium_pay = _money(premium_pay)
+        row.holiday_pay = _money(holiday_pay)
         row.total_pay = _money(total)
         row.vacation_pay = _money(vacation)
 
@@ -427,6 +519,7 @@ def holiday_name(day: date) -> str | None:
 
 @dataclass
 class HolidayPayRow:
+    employee_id: str
     name: str
     regular_wages: float       # regular (non-OT) wages in the 4 prior pay weeks
     overtime_pay: float        # OT pay in the window — not "regular wages", but vacation is paid on it
@@ -441,7 +534,7 @@ class HolidayPayRow:
     worked_holidays: list[tuple[str, date, float, float]] = field(default_factory=list)
 
 
-def compute_holiday_pay(holiday: date) -> tuple[list[HolidayPayRow], datetime, datetime]:
+def compute_holiday_pay(holiday: date, _depth: int = 0) -> tuple[list[HolidayPayRow], datetime, datetime]:
     """
     Ontario ESA public-holiday pay estimate (O. Reg. / ESA s. 24):
 
@@ -455,9 +548,11 @@ def compute_holiday_pay(holiday: date) -> tuple[list[HolidayPayRow], datetime, d
     (the ministry guide: "at least four per cent of all of the employee's
     wages earned during the four work week period").
 
-    Not modelled, so flagged instead: hours worked on an earlier public holiday
-    inside the window (if paid at premium pay they don't count as regular
-    wages), and eligibility (the "last and first" rule) — the operator decides.
+    With the holiday policy on, hours worked on an earlier public holiday in
+    the window were paid at premium pay, so compute_payroll already keeps them
+    (and that holiday's pay) out of regular wages. With it off they're flagged
+    instead. Eligibility (the "last and first" rule) isn't computed — the
+    operator marks exceptions on the Holiday pay page.
 
     Returns (rows, window_start, window_end) — a [start, end) range — so the
     UI can show the window.
@@ -478,7 +573,7 @@ def compute_holiday_pay(holiday: date) -> tuple[list[HolidayPayRow], datetime, d
     }
 
     rows = []
-    for r in compute_payroll(start, end):
+    for r in compute_payroll(start, end, _depth):
         if not r.shift_details:
             continue  # didn't work in the window (listed even at $0, so a missing rate shows)
         reg = _dec(r.regular_pay)
@@ -493,6 +588,7 @@ def compute_holiday_pay(holiday: date) -> tuple[list[HolidayPayRow], datetime, d
                 acc[0] += d.paid_hours
                 acc[1] += d.paid_hours * d.rate
         rows.append(HolidayPayRow(
+            employee_id=r.employee_id,
             name=r.name,
             regular_wages=r.regular_pay,
             overtime_pay=r.overtime_pay,
@@ -518,6 +614,11 @@ def row_to_dict(r: PayrollRow) -> dict:
         "overtime_hours": r.overtime_hours,
         "regular_pay": r.regular_pay,
         "overtime_pay": r.overtime_pay,
+        "premium_hours": r.premium_hours,
+        "premium_pay": r.premium_pay,
+        "holiday_pay": r.holiday_pay,
+        "holiday_total": round(r.premium_pay + r.holiday_pay, 2),
+        "holiday_details": [f"{n} ${a:.2f}" for n, _, a in r.holiday_details],
         "total_pay": r.total_pay,
         "vacation_pay": r.vacation_pay,
         "vacation_pay_percent": r.vacation_pay_percent,
@@ -556,6 +657,8 @@ def _row_flags(r: PayrollRow) -> str:
         )
     if r.below_min_wage:
         flags.append("A ROLE IS RATED BELOW MIN WAGE")
+    for name, _, amount in r.holiday_details:
+        flags.append(f"INCLUDES {name.upper()} HOLIDAY PAY ${amount:.2f}")
     return "; ".join(flags)
 
 
@@ -581,6 +684,9 @@ def _rules_text(settings: Settings) -> str:
         + (f"{br.duration_minutes:g} min over {br.trigger_hours:g} h"
            if br.enabled else "off")
         + f"; minimum wage ${settings.min_wage.rate:.2f}"
+        + (f"; public holidays: holiday pay to eligible staff + "
+           f"{settings.holiday_pay.premium_multiplier:g}x for hours worked on the day"
+           if settings.holiday_pay.enabled else "; public holiday policy off")
     )
 
 
@@ -625,6 +731,10 @@ class PayrollSummary:
     overtime_hours: float
     regular_pay: float
     overtime_pay: float
+    premium_hours: float              # hours worked on public holidays
+    premium_pay: float                # ...paid at the premium rate
+    holiday_pay: float                # public holiday pay
+    holidays: list[str]               # e.g. ["Thanksgiving Mon Oct 12"]
     total_wages: float
     vacation_pay: float
     total_payable: float
@@ -636,7 +746,7 @@ class PayrollSummary:
 def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSummary:
     """Condense computed payroll rows into the one-page summary."""
     settings = repo.load_settings()
-    active = [r for r in rows if r.shift_details]
+    active = [r for r in rows if r.has_activity]
 
     def dsum(values) -> Decimal:
         return sum((_dec(v) for v in values), Decimal(0))
@@ -655,6 +765,11 @@ def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSumm
          for k, v in dept_acc.items()),
         key=lambda d: d.department.lower(),
     )
+    holiday_total = dsum(r.holiday_pay for r in active)
+    if holiday_total:
+        # Not tied to a role, so its own line keeps departments summing to wages.
+        departments.append(DepartmentTotal(
+            department="Public holiday pay", hours=0.0, pay=_money(holiday_total)))
 
     def names(pred) -> list[str]:
         return [r.name for r in active if pred(r)]
@@ -684,6 +799,11 @@ def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSumm
         overtime_hours=round(sum(r.overtime_hours for r in active), 2),
         regular_pay=_money(dsum(r.regular_pay for r in active)),
         overtime_pay=_money(dsum(r.overtime_pay for r in active)),
+        premium_hours=round(sum(r.premium_hours for r in active), 2),
+        premium_pay=_money(dsum(r.premium_pay for r in active)),
+        holiday_pay=_money(holiday_total),
+        holidays=[f"{n} {d:%a %b} {d.day}" for d, n in holidays_in_period(start, end, settings)]
+                 if settings.holiday_pay.enabled else [],
         total_wages=_money(wages),
         vacation_pay=_money(vacation),
         total_payable=_money(wages + vacation),
@@ -707,28 +827,37 @@ def to_csv(rows: list[PayrollRow], start: date, end: date) -> str:
     note = range_alignment_note(start, end, settings)
     if note:
         writer.writerow([f"WARNING: {note}"])
+    if settings.holiday_pay.enabled:
+        for hday, hname in holidays_in_period(start, end, settings):
+            writer.writerow([
+                f"Public holiday: {hname} {hday:%a %b} {hday.day} — holiday pay to eligible "
+                f"staff; hours worked that day at {settings.holiday_pay.premium_multiplier:g}x"])
     writer.writerow([])
 
-    # Only employees who worked (or have an open shift) in the range — an
-    # all-zero row per inactive employee is just noise. Matches the printable
-    # summary.
-    rows = [r for r in rows if r.shift_details]
+    # Only employees who worked (or have an open shift) in the range, or are
+    # owed holiday pay — an all-zero row per inactive employee is just noise.
+    # Matches the printable summary.
+    rows = [r for r in rows if r.has_activity]
 
     # --- Main per-employee summary -------------------------------------------
     writer.writerow([
-        "Employee", "Regular Hours", "Overtime Hours", "Total Hours",
-        "Regular Pay", "Overtime Pay", "Total Wages",
+        "Employee", "Regular Hours", "Overtime Hours", "Holiday Hours", "Total Hours",
+        "Regular Pay", "Overtime Pay", "Holiday Premium Pay", "Public Holiday Pay", "Total Wages",
         "Vacation Pay %", "Vacation Pay", "Total Payable", "Shifts", "Flags",
     ])
-    tot_reg_h = tot_ot_h = tot_reg_p = tot_ot_p = tot_wages = tot_vac = tot_shifts = 0.0
+    tot_reg_h = tot_ot_h = tot_hol_h = tot_reg_p = tot_ot_p = tot_prem = tot_hol = 0.0
+    tot_wages = tot_vac = tot_shifts = 0.0
     for r in rows:
-        total_hours = r.regular_hours + r.overtime_hours
+        total_hours = r.regular_hours + r.overtime_hours + r.premium_hours
         total_payable = r.total_pay + r.vacation_pay
         n_shifts = sum(1 for d in r.shift_details if d.paid_hours is not None)
         tot_reg_h += r.regular_hours
         tot_ot_h += r.overtime_hours
+        tot_hol_h += r.premium_hours
         tot_reg_p += r.regular_pay
         tot_ot_p += r.overtime_pay
+        tot_prem += r.premium_pay
+        tot_hol += r.holiday_pay
         tot_wages += r.total_pay
         tot_vac += r.vacation_pay
         tot_shifts += n_shifts
@@ -736,9 +865,12 @@ def to_csv(rows: list[PayrollRow], start: date, end: date) -> str:
             r.name,
             f"{r.regular_hours:.2f}",
             f"{r.overtime_hours:.2f}",
+            f"{r.premium_hours:.2f}",
             f"{total_hours:.2f}",
             f"{r.regular_pay:.2f}",
             f"{r.overtime_pay:.2f}",
+            f"{r.premium_pay:.2f}",
+            f"{r.holiday_pay:.2f}",
             f"{r.total_pay:.2f}",
             f"{r.vacation_pay_percent:g}",
             f"{r.vacation_pay:.2f}",
@@ -749,8 +881,10 @@ def to_csv(rows: list[PayrollRow], start: date, end: date) -> str:
     # Grand totals across everyone, for reconciliation.
     writer.writerow([
         "TOTAL",
-        f"{tot_reg_h:.2f}", f"{tot_ot_h:.2f}", f"{tot_reg_h + tot_ot_h:.2f}",
-        f"{tot_reg_p:.2f}", f"{tot_ot_p:.2f}", f"{tot_wages:.2f}",
+        f"{tot_reg_h:.2f}", f"{tot_ot_h:.2f}", f"{tot_hol_h:.2f}",
+        f"{tot_reg_h + tot_ot_h + tot_hol_h:.2f}",
+        f"{tot_reg_p:.2f}", f"{tot_ot_p:.2f}", f"{tot_prem:.2f}", f"{tot_hol:.2f}",
+        f"{tot_wages:.2f}",
         "", f"{tot_vac:.2f}", f"{tot_wages + tot_vac:.2f}", f"{tot_shifts:g}", "",
     ])
 
@@ -773,7 +907,7 @@ def to_csv(rows: list[PayrollRow], start: date, end: date) -> str:
     writer.writerow(["Itemized shifts"])
     writer.writerow([
         "Employee", "Date", "Clock in", "Clock out", "Department", "Role",
-        "Raw Hours", "Break (min)", "Paid Hours", "Rate", "Flags",
+        "Raw Hours", "Break (min)", "Paid Hours", "Holiday Hours", "Rate", "Flags",
     ])
     for r in rows:
         for d in r.shift_details:
@@ -783,6 +917,7 @@ def to_csv(rows: list[PayrollRow], start: date, end: date) -> str:
                 f"{d.raw_hours:.2f}" if d.raw_hours is not None else "—",
                 d.break_minutes,
                 f"{d.paid_hours:.2f}" if d.paid_hours is not None else "—",
+                f"{d.holiday_hours:.2f}",
                 f"{d.rate:.2f}",
                 d.flags,
             ])

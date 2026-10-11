@@ -152,6 +152,19 @@ class PayWeekSettings(BaseModel):
         return v
 
 
+class HolidayPaySettings(BaseModel):
+    """
+    Public holiday policy (Ontario ESA "option 2"): every eligible employee
+    gets public holiday pay for each holiday in a payroll period, and any hour
+    worked on the holiday (its calendar date) is paid at premium pay —
+    ``premium_multiplier`` x the shift's rate. Premium-paid hours don't count
+    toward the weekly overtime threshold. Eligibility exceptions ("last and
+    first" rule) are set per holiday on the Holiday pay page.
+    """
+    enabled: bool = True
+    premium_multiplier: float = 1.5
+
+
 class MinWageSettings(BaseModel):
     # Ontario general minimum wage. 17.60 as of 2026-07-04; rises to 17.95 on
     # 2026-10-01. Editable so the operator keeps it current.
@@ -205,6 +218,7 @@ class Settings(BaseModel):
     auto_clockout: AutoClockoutSettings = Field(default_factory=AutoClockoutSettings)
     clock_safety: ClockSafetySettings = Field(default_factory=ClockSafetySettings)
     pay_week: PayWeekSettings = Field(default_factory=PayWeekSettings)
+    holiday_pay: HolidayPaySettings = Field(default_factory=HolidayPaySettings)
     # Master list of departments -> valid role titles within them, maintained
     # in Admin > Settings. Populates the department/title dropdowns when
     # assigning roles to an employee (app/templates/admin_employees.html), so

@@ -585,6 +585,22 @@ def set_shift_voided(week_start: date, shift_id: str, voided: bool) -> None:
 
 # --- Per-shift break overrides (adjustments.json per week) -------------------
 
+def load_holiday_ineligible(holiday: date) -> set[str]:
+    """Employee ids marked NOT eligible for this public holiday's pay (they
+    failed the "last and first" rule). Everyone else is eligible."""
+    data = storage.read_json(paths.holidays_file(), default={})
+    return set(data.get(holiday.isoformat(), {}).get("ineligible", []))
+
+
+def set_holiday_ineligible(holiday: date, employee_ids: set[str]) -> None:
+    def mutator(current: dict) -> dict:
+        entry = current.setdefault(holiday.isoformat(), {})
+        entry["ineligible"] = sorted(employee_ids)
+        return current
+
+    storage.update_json(paths.holidays_file(), default={}, mutator=mutator)
+
+
 def _adjustments_file(week_start: date):
     return paths.week_dir(week_start) / "adjustments.json"
 

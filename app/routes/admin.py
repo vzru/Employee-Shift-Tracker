@@ -19,7 +19,7 @@ from pydantic import ValidationError
 
 from ..models import (
     AutoClockoutSettings, BreakSettings, ClockSafetySettings, Employee,
-    MinWageSettings, OvertimeSettings, PayWeekSettings, Role, Settings,
+    HolidayPaySettings, MinWageSettings, OvertimeSettings, PayWeekSettings, Role, Settings,
 )
 from ..timeutil import (
     hours_between, now_local, parse_iso, to_iso, week_end_for, week_start_for,
@@ -111,7 +111,7 @@ def admin_home(request: Request, _: bool = Depends(require_admin)):
     names = {e.id: e.name for e in employees}
     below = [
         e for e in employees
-        if e.active and any(r.hourly_rate < settings.min_wage.rate for r in e.roles)
+        if e.active and any(0 < r.hourly_rate < settings.min_wage.rate for r in e.roles)
     ]
 
     # Safety-net alert: shifts open 12h+ (a likely forgotten clock-out),
@@ -753,6 +753,9 @@ def settings_save(
     auto_clockout_threshold_hours: float = Form(24.0),
     auto_schedule_enabled: str | None = Form(None),
     auto_schedule: list[str] = Form([]),   # 7 "HH:MM" or "", Monday..Sunday
+    # public holiday policy
+    holiday_enabled: str | None = Form(None),
+    holiday_premium_multiplier: float = Form(1.5),
     # clock safety buffer (undo mis-taps)
     clock_safety_enabled: str | None = Form(None),
     clock_buffer_minutes: int = Form(15),
@@ -769,6 +772,7 @@ def settings_save(
             auto_clockout_threshold_hours=auto_clockout_threshold_hours,
             auto_schedule_enabled=auto_schedule_enabled, auto_schedule=auto_schedule,
             clock_safety_enabled=clock_safety_enabled, clock_buffer_minutes=clock_buffer_minutes,
+            holiday_enabled=holiday_enabled, holiday_premium_multiplier=holiday_premium_multiplier,
         )
     except ValidationError:
         return redirect("/admin/settings?err=Enter+times+as+hours+and+minutes+(e.g.+6:00+AM)")
@@ -783,6 +787,7 @@ def _settings_from_form(
     auto_clockout_enabled, auto_clockout_threshold_hours,
     auto_schedule_enabled, auto_schedule,
     clock_safety_enabled, clock_buffer_minutes,
+    holiday_enabled, holiday_premium_multiplier,
 ) -> Settings:
     """Build Settings from the settings form (raises ValidationError on a
     malformed time)."""
@@ -816,6 +821,10 @@ def _settings_from_form(
             # clock-out, so an oversized value would start deleting real short
             # shifts. Keep it to a few minutes (mis-tap correction only).
             buffer_minutes=max(0, min(60, clock_buffer_minutes)),
+        ),
+        holiday_pay=HolidayPaySettings(
+            enabled=holiday_enabled is not None,
+            premium_multiplier=max(1.0, holiday_premium_multiplier),
         ),
     )
 
@@ -908,6 +917,11 @@ def payroll_page(
             "presets": presets,
             "period_label": payroll.format_period(*period) if period else "",
             "alignment_note": payroll.range_alignment_note(*period, settings) if period else None,
+            "has_holiday": any(r.premium_pay or r.holiday_pay for r in rlist),
+            "holidays": [
+                {"date": d.isoformat(), "label": f"{n}, {d:%a %b} {d.day}"}
+                for d, n in payroll.holidays_in_period(*period, settings)
+            ] if period and settings.holiday_pay.enabled else [],
             "pay_week_text": payroll.pay_week_text(settings),
             "totals": _totals(rows) if rows else None,
             "err": err,
@@ -920,6 +934,7 @@ def _totals(rows):
         "regular_hours": round(sum(r.regular_hours for r in rows), 2),
         "overtime_hours": round(sum(r.overtime_hours for r in rows), 2),
         "total_pay": round(sum(r.total_pay for r in rows), 2),
+        "holiday_total": round(sum(r.premium_pay + r.holiday_pay for r in rows), 2),
         "vacation_pay": round(sum(r.vacation_pay for r in rows), 2),
         "open_shifts": sum(r.open_shift_count for r in rows),
         "auto_closed": sum(r.auto_clocked_out_count for r in rows),
@@ -931,13 +946,16 @@ def holiday_page(
     request: Request,
     holiday: str | None = None,
     holiday_other: str | None = None,   # free date, used instead of the list
+    ok: str | None = None,
     _: bool = Depends(require_admin),
 ):
     """
     Ontario ESA public-holiday pay estimate for a chosen holiday date:
     (regular wages in the 4 pay weeks before the week with the holiday, plus
     vacation pay on all wages in those weeks) / 20 — see
-    payroll.compute_holiday_pay. Eligibility is not checked.
+    payroll.compute_holiday_pay. Eligibility exceptions ("last and first"
+    rule) are ticked here and saved by holiday_eligibility; payroll pays
+    holiday pay to everyone else when the holiday policy is on.
     """
     rows = window_start = window_end = None
     err = None
@@ -949,6 +967,10 @@ def holiday_page(
             rows, window_start, window_end = payroll.compute_holiday_pay(parsed)
         except ValueError:
             err = "Enter a valid holiday date."
+
+    settings = repo.load_settings()
+    ineligible = repo.load_holiday_ineligible(parsed) if rows is not None else set()
+    eligible_rows = [r for r in rows or [] if r.employee_id not in ineligible]
 
     # Quick picks: last year's, this year's and next year's holidays.
     today = now_local().date()
@@ -966,10 +988,13 @@ def holiday_page(
             "holiday": holiday or "",
             "holiday_name": payroll.holiday_name(parsed) if parsed else None,
             "picks": picks,
+            "policy": settings.holiday_pay,
+            "ok": ok,
+            "ineligible": ineligible,
             "totals": {
-                "regular_wages": round(sum(r.regular_wages for r in rows), 2),
-                "vacation_pay": round(sum(r.vacation_pay for r in rows), 2),
-                "holiday_pay": round(sum(r.holiday_pay for r in rows), 2),
+                "regular_wages": round(sum(r.regular_wages for r in eligible_rows), 2),
+                "vacation_pay": round(sum(r.vacation_pay for r in eligible_rows), 2),
+                "holiday_pay": round(sum(r.holiday_pay for r in eligible_rows), 2),
             } if rows else None,
             "rows": rows,
             "window_label": (payroll.format_period(window_start, window_end)
@@ -977,6 +1002,31 @@ def holiday_page(
             "err": err,
         },
     )
+
+
+@router.post("/holiday/eligibility")
+def holiday_eligibility(
+    request: Request,
+    holiday: str = Form(...),
+    employee_ids: list[str] = Form([]),   # everyone listed on the page
+    eligible: list[str] = Form([]),       # the ones left ticked
+    _: bool = Depends(require_admin),
+):
+    """Save who is NOT eligible for this holiday's pay (failed the "last and
+    first" rule). Payroll pays holiday pay to everyone else."""
+    try:
+        day = date.fromisoformat(holiday)
+    except ValueError:
+        return redirect("/admin/holiday?err=Enter+a+valid+holiday+date.")
+    before = repo.load_holiday_ineligible(day)
+    listed = set(employee_ids)
+    # Keep exceptions for people not on this page (e.g. listed under other data).
+    ineligible = (before - listed) | (listed - set(eligible))
+    repo.set_holiday_ineligible(day, ineligible)
+    if ineligible != before:
+        audit.log("holiday_eligibility_set", "admin", holiday=day.isoformat(),
+                  ineligible=sorted(ineligible))
+    return redirect(f"/admin/holiday?holiday={day.isoformat()}&ok=Eligibility+saved")
 
 
 @router.get("/payroll/export")

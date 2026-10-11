@@ -94,6 +94,29 @@
     </div>
   </section>
 
+  <!-- Public holidays -->
+  <section class="rounded-xl border border-slate-200 bg-white p-5">
+    <h2 class="font-semibold text-slate-900">Public holidays</h2>
+    <p class="text-sm text-slate-500">
+      Ontario's 9 public holidays are built in. With this on, payroll automatically gives every eligible employee
+      (full- or part-time) public holiday pay in the period containing the holiday, and pays any hour worked on the
+      holiday at the premium rate below, on top. Premium hours don't count toward overtime. Untick anyone who isn't
+      eligible on the Holiday pay page. Staff outside the restaurant/bar must agree in writing to work a holiday.
+    </p>
+    <div class="mt-4 grid gap-4 sm:grid-cols-3">
+      <label class="flex items-center gap-2">
+        <input type="checkbox" name="holiday_enabled" {% if s.holiday_pay.enabled %}checked{% endif %} class="rounded border-slate-300 text-indigo-600">
+        <span class="text-sm text-slate-700">Pay holiday pay + premium automatically</span>
+      </label>
+      <label class="block">
+        <span class="text-sm font-medium text-slate-700">Premium for hours worked on the holiday</span>
+        <input type="number" name="holiday_premium_multiplier" min="1" step="0.1" value="{{ s.holiday_pay.premium_multiplier }}"
+               class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
+        <span class="mt-1 block text-xs text-slate-400">ESA minimum is 1.5&times; the regular rate.</span>
+      </label>
+    </div>
+  </section>
+
   <!-- Minimum wage -->
   <section class="rounded-xl border border-slate-200 bg-white p-5">
     <h2 class="font-semibold text-slate-900">Minimum wage reference</h2>

@@ -74,6 +74,11 @@ def employees_file() -> Path:
     return data_dir() / "employees.json"
 
 
+def holidays_file() -> Path:
+    """Per-holiday decisions, e.g. who is NOT eligible for holiday pay."""
+    return data_dir() / "holidays.json"
+
+
 def admin_file() -> Path:
     return data_dir() / "admin.json"
 

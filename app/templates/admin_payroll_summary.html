@@ -104,6 +104,11 @@
       </div>
     </header>
 
+    {% set show_hol = s.premium_pay or s.holiday_pay %}
+    {% if s.holidays %}
+    <div class="warn"><strong>Public holiday:</strong> {{ s.holidays | join(', ') }} — holiday pay for eligible staff;
+      hours worked that day at premium pay (not counted toward overtime).</div>
+    {% endif %}
     {% if s.alignment_note %}
     <div class="warn"><strong>Note:</strong> {{ s.alignment_note }}</div>
     {% endif %}
@@ -112,7 +117,7 @@
       <div class="stat"><div class="label">Employees</div><div class="value">{{ s.rows|length }}</div></div>
       <div class="stat"><div class="label">Shifts</div><div class="value">{{ s.shift_count }}</div></div>
       <div class="stat"><div class="label">Total hours</div>
-        <div class="value">{{ '{:,.2f}'.format(s.regular_hours + s.overtime_hours) }}</div>
+        <div class="value">{{ '{:,.2f}'.format(s.regular_hours + s.overtime_hours + s.premium_hours) }}</div>
         {% if s.overtime_hours %}<div class="sub">incl. {{ '{:,.2f}'.format(s.overtime_hours) }} OT</div>{% endif %}</div>
       <div class="stat"><div class="label">Total wages</div><div class="value">${{ '{:,.2f}'.format(s.total_wages) }}</div></div>
       <div class="stat"><div class="label">Vacation pay</div><div class="value">${{ '{:,.2f}'.format(s.vacation_pay) }}</div></div>
@@ -129,6 +134,7 @@
           <th class="num">OT hrs</th>
           <th class="num">Reg pay</th>
           <th class="num">OT pay</th>
+          {% if show_hol %}<th class="num">Holiday</th>{% endif %}
           <th class="num">Wages</th>
           <th class="num">Vacation</th>
           <th class="num">Payable</th>
@@ -144,6 +150,7 @@
           <td class="num">{{ '{:,.2f}'.format(r.overtime_hours) if r.overtime_hours else '–' }}</td>
           <td class="num">{{ '{:,.2f}'.format(r.regular_pay) }}</td>
           <td class="num">{{ '{:,.2f}'.format(r.overtime_pay) if r.overtime_pay else '–' }}</td>
+          {% if show_hol %}<td class="num">{{ '{:,.2f}'.format(r.premium_pay + r.holiday_pay) if (r.premium_pay or r.holiday_pay) else '–' }}</td>{% endif %}
           <td class="num">{{ '{:,.2f}'.format(r.total_pay) }}</td>
           <td class="num">{{ '{:,.2f}'.format(r.vacation_pay) }} <span class="muted">{{ '%g'|format(r.vacation_pay_percent) }}%</span></td>
           <td class="num"><strong>{{ '{:,.2f}'.format(r.total_pay + r.vacation_pay) }}</strong></td>
@@ -157,7 +164,7 @@
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="10" class="muted" style="text-align:center;padding:12px">No shifts in this range.</td></tr>
+        <tr><td colspan="{{ 11 if show_hol else 10 }}" class="muted" style="text-align:center;padding:12px">No shifts in this range.</td></tr>
         {% endfor %}
       </tbody>
       <tfoot>
@@ -168,6 +175,7 @@
           <td class="num">{{ '{:,.2f}'.format(s.overtime_hours) }}</td>
           <td class="num">{{ '{:,.2f}'.format(s.regular_pay) }}</td>
           <td class="num">{{ '{:,.2f}'.format(s.overtime_pay) }}</td>
+          {% if show_hol %}<td class="num">{{ '{:,.2f}'.format(s.premium_pay + s.holiday_pay) }}</td>{% endif %}
           <td class="num">{{ '{:,.2f}'.format(s.total_wages) }}</td>
           <td class="num">{{ '{:,.2f}'.format(s.vacation_pay) }}</td>
           <td class="num">${{ '{:,.2f}'.format(s.total_payable) }}</td>

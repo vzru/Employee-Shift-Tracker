@@ -107,10 +107,10 @@
             <li>
               <span class="text-slate-700">{{ role.title }}</span>
               <span class="text-slate-400">— {{ role.department }}</span>
-              <span class="{% if role.hourly_rate < min_wage %}font-semibold text-red-600{% else %}text-slate-700{% endif %}">
+              <span class="{% if 0 < role.hourly_rate < min_wage %}font-semibold text-red-600{% else %}text-slate-700{% endif %}">
                 ${{ '%.2f'|format(role.hourly_rate) }}
               </span>
-              {% if role.hourly_rate < min_wage %}<span class="text-xs text-red-500">(below min)</span>{% endif %}
+              {% if 0 < role.hourly_rate < min_wage %}<span class="text-xs text-red-500">(below min)</span>{% endif %}
             </li>
             {% else %}
             <li class="text-slate-400">No roles</li>
