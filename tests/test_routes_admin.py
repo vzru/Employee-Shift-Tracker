@@ -327,6 +327,14 @@ class TestPayroll:
         assert r.status_code == 200
         assert "Holiday pay" in r.text or "holiday pay" in r.text
 
+    def test_holiday_page_names_holiday_and_other_date(self, admin_client, make_employee, make_shift):
+        make_employee(rate=20.0)
+        make_shift("2026-06-15T09:00:00", "2026-06-15T17:00:00")
+        r = admin_client.get("/admin/holiday?holiday=2026-07-01")
+        assert "Canada Day" in r.text and "$160.00" in r.text and "Total" in r.text
+        r = admin_client.get("/admin/holiday?holiday=2026-07-01&holiday_other=2026-07-02")
+        assert "isn&#39;t one of Ontario" in r.text or "isn't one of Ontario" in r.text
+
     def test_holiday_bad_date_friendly(self, admin_client):
         r = admin_client.get("/admin/holiday?holiday=notadate")
         assert r.status_code == 200

@@ -384,22 +384,80 @@ def compute_payroll(start: date, end: date) -> list[PayrollRow]:
 
 # --- Public holiday pay (Ontario ESA) -----------------------------------------
 
+def _easter(year: int) -> date:
+    """Easter Sunday (Gregorian; anonymous/Meeus algorithm)."""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month = (h + l - 7 * m + 114) // 31
+    day = (h + l - 7 * m + 114) % 31 + 1
+    return date(year, month, day)
+
+
+def _nth_monday(year: int, month: int, n: int) -> date:
+    first = date(year, month, 1)
+    return first + timedelta(days=(7 - first.weekday()) % 7 + 7 * (n - 1))
+
+
+def ontario_public_holidays(year: int) -> list[tuple[date, str]]:
+    """Ontario's 9 ESA public holidays for ``year``, in date order (the actual
+    dates — no substitute days for ones falling on a weekend)."""
+    may24 = date(year, 5, 24)
+    return [
+        (date(year, 1, 1), "New Year's Day"),
+        (_nth_monday(year, 2, 3), "Family Day"),
+        (_easter(year) - timedelta(days=2), "Good Friday"),
+        (may24 - timedelta(days=may24.weekday()), "Victoria Day"),   # Monday on/before May 24
+        (date(year, 7, 1), "Canada Day"),
+        (_nth_monday(year, 9, 1), "Labour Day"),
+        (_nth_monday(year, 10, 2), "Thanksgiving"),
+        (date(year, 12, 25), "Christmas Day"),
+        (date(year, 12, 26), "Boxing Day"),
+    ]
+
+
+def holiday_name(day: date) -> str | None:
+    return next((n for d, n in ontario_public_holidays(day.year) if d == day), None)
+
+
 @dataclass
 class HolidayPayRow:
     name: str
     regular_wages: float       # regular (non-OT) wages in the 4 prior pay weeks
-    vacation_pay: float        # vacation pay accrued on those wages
+    overtime_pay: float        # OT pay in the window — not "regular wages", but vacation is paid on it
+    vacation_pay: float        # vacation pay payable on ALL wages in the window (incl. overtime)
     holiday_pay: float         # (regular_wages + vacation_pay) / 20
     open_shift_count: int      # open shifts in the window — wages under-counted
+    auto_closed_count: int = 0  # auto clock-outs in the window — verify those times
+    zero_rate_hours: float = 0.0  # hours recorded at $0/h (missing pay rate) — wages under-counted
+    # Earlier public holidays in the window this person worked:
+    # (holiday name, date, hours, wages). If those hours were paid at premium
+    # pay (1.5x), the ESA excludes them from regular wages.
+    worked_holidays: list[tuple[str, date, float, float]] = field(default_factory=list)
 
 
 def compute_holiday_pay(holiday: date) -> tuple[list[HolidayPayRow], datetime, datetime]:
     """
-    Ontario ESA public-holiday pay estimate: (regular wages earned in the four
-    pay weeks before the pay week containing the holiday, plus the vacation
-    pay payable on those wages) divided by 20. Overtime pay is excluded from
-    "regular wages" per the ESA definition. Eligibility (the "last and first"
-    rule etc.) is NOT checked — the operator decides who qualifies.
+    Ontario ESA public-holiday pay estimate (O. Reg. / ESA s. 24):
+
+        (regular wages earned in the four work weeks before the work week with
+         the holiday + vacation pay payable with respect to those four weeks) / 20
+
+    "Work week" is the configured pay week (Settings.pay_week). "Regular wages"
+    excludes overtime pay (and premium/public-holiday pay). Vacation pay is
+    paid with every cheque here, so the vacation pay payable for the window is
+    the employee's percentage of ALL wages earned in it — overtime included
+    (the ministry guide: "at least four per cent of all of the employee's
+    wages earned during the four work week period").
+
+    Not modelled, so flagged instead: hours worked on an earlier public holiday
+    inside the window (if paid at premium pay they don't count as regular
+    wages), and eligibility (the "last and first" rule) — the operator decides.
 
     Returns (rows, window_start, window_end) — a [start, end) range — so the
     UI can show the window.
@@ -412,18 +470,40 @@ def compute_holiday_pay(holiday: date) -> tuple[list[HolidayPayRow], datetime, d
     start = holiday_week_start - timedelta(days=28)
     end = holiday_week_start
 
+    # Earlier public holidays falling inside the window (by calendar date).
+    in_window = {
+        d: n for y in {start.year, (end - timedelta(days=1)).year}
+        for d, n in ontario_public_holidays(y)
+        if start.date() <= d < end.date() and d != holiday
+    }
+
     rows = []
     for r in compute_payroll(start, end):
-        if r.regular_pay <= 0 and not r.open_shift_count:
-            continue  # nothing earned in the window
+        if not r.shift_details:
+            continue  # didn't work in the window (listed even at $0, so a missing rate shows)
         reg = _dec(r.regular_pay)
-        vac = reg * _dec(r.vacation_pay_percent) / Decimal(100)
+        # Vacation pay on all wages (regular + overtime), as compute_payroll
+        # already accrues it.
+        vac = _dec(r.vacation_pay)
+        worked: dict[date, list[float]] = {}
+        for d in r.shift_details:
+            day = date.fromisoformat(d.date)
+            if day in in_window and d.paid_hours is not None:
+                acc = worked.setdefault(day, [0.0, 0.0])
+                acc[0] += d.paid_hours
+                acc[1] += d.paid_hours * d.rate
         rows.append(HolidayPayRow(
             name=r.name,
             regular_wages=r.regular_pay,
-            vacation_pay=_money(vac),
+            overtime_pay=r.overtime_pay,
+            vacation_pay=r.vacation_pay,
             holiday_pay=_money((reg + vac) / Decimal(20)),
             open_shift_count=r.open_shift_count,
+            auto_closed_count=r.auto_clocked_out_count,
+            zero_rate_hours=round(sum(d.paid_hours for d in r.shift_details
+                                      if d.paid_hours is not None and d.rate == 0), 2),
+            worked_holidays=[(in_window[day], day, round(h, 2), _money(_dec(w)))
+                             for day, (h, w) in sorted(worked.items())],
         ))
     return rows, start, end
 

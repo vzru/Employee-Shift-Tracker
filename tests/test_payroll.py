@@ -343,3 +343,43 @@ class TestSummary:
         assert "Sunday 12:00 AM" in s.alignment_note
         assert "WARNING: Range splits" in payroll.to_csv([], start, end)
         assert "WARNING" not in payroll.to_csv([], *RANGE)
+
+
+class TestHolidayPayRules:
+    def test_vacation_pay_includes_overtime_wages(self, make_employee, make_shift, settings_writer):
+        # Ministry guide: vacation pay payable = 4% of ALL wages in the window.
+        settings_writer(ot_enabled=True, ot_threshold=10.0, ot_multiplier=1.5)
+        make_employee(rate=20.0, vacation_pay_percent=4.0)
+        make_shift("2026-06-15T08:00:00", "2026-06-15T20:00:00")   # 12h: 10 regular + 2 OT
+        [r] = payroll.compute_holiday_pay(date(2026, 7, 1))[0]
+        assert r.regular_wages == 200.0
+        assert r.overtime_pay == 60.0
+        assert r.vacation_pay == 10.40                              # 4% of 260, not of 200
+        assert r.holiday_pay == 10.52                               # (200 + 10.40) / 20
+
+    def test_flags_earlier_holiday_worked_in_window(self, make_employee, make_shift, settings_writer):
+        settings_writer()
+        make_employee(rate=20.0)
+        # New Year's Day 2027 (Fri): window Nov 29 .. Dec 27 2026 holds Christmas.
+        make_shift("2026-12-25T10:00:00", "2026-12-25T16:00:00")
+        make_shift("2026-12-18T10:00:00", "2026-12-18T16:00:00")
+        [r] = payroll.compute_holiday_pay(date(2027, 1, 1))[0]
+        assert r.worked_holidays == [("Christmas Day", date(2026, 12, 25), 6.0, 120.0)]
+
+    def test_ontario_holiday_dates(self):
+        days = dict((n, d) for d, n in payroll.ontario_public_holidays(2026))
+        assert days["Good Friday"] == date(2026, 4, 3)
+        assert days["Family Day"] == date(2026, 2, 16)
+        assert days["Victoria Day"] == date(2026, 5, 18)
+        assert days["Labour Day"] == date(2026, 9, 7)
+        assert days["Thanksgiving"] == date(2026, 10, 12)
+        assert payroll.holiday_name(date(2027, 3, 26)) == "Good Friday"
+        assert payroll.holiday_name(date(2027, 5, 24)) == "Victoria Day"   # May 24 itself a Monday
+        assert payroll.holiday_name(date(2026, 10, 13)) is None
+
+    def test_zero_rate_worker_listed_and_flagged(self, make_employee, make_shift, settings_writer):
+        settings_writer()
+        make_employee(rate=0.0)
+        make_shift("2026-06-15T09:00:00", "2026-06-15T17:00:00", rate=0.0)
+        [r] = payroll.compute_holiday_pay(date(2026, 7, 1))[0]
+        assert (r.holiday_pay, r.zero_rate_hours) == (0.0, 8.0)

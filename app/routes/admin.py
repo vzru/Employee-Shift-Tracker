@@ -930,15 +930,19 @@ def _totals(rows):
 def holiday_page(
     request: Request,
     holiday: str | None = None,
+    holiday_other: str | None = None,   # free date, used instead of the list
     _: bool = Depends(require_admin),
 ):
     """
     Ontario ESA public-holiday pay estimate for a chosen holiday date:
-    (regular wages in the 4 work weeks before the week with the holiday,
-    plus vacation pay on those wages) / 20. Eligibility is not checked.
+    (regular wages in the 4 pay weeks before the week with the holiday, plus
+    vacation pay on all wages in those weeks) / 20 — see
+    payroll.compute_holiday_pay. Eligibility is not checked.
     """
     rows = window_start = window_end = None
     err = None
+    parsed = None
+    holiday = (holiday_other or "").strip() or holiday
     if holiday:
         try:
             parsed = date.fromisoformat(holiday)
@@ -946,11 +950,27 @@ def holiday_page(
         except ValueError:
             err = "Enter a valid holiday date."
 
+    # Quick picks: last year's, this year's and next year's holidays.
+    today = now_local().date()
+    picks = [
+        {"date": d.isoformat(), "label": f"{name} {d:%b} {d.day}, {d.year}",
+         "past": d < today}
+        for y in (today.year - 1, today.year, today.year + 1)
+        for d, name in payroll.ontario_public_holidays(y)
+    ]
+
     return templates.TemplateResponse(
         request,
         "admin_holiday.html",
         {
             "holiday": holiday or "",
+            "holiday_name": payroll.holiday_name(parsed) if parsed else None,
+            "picks": picks,
+            "totals": {
+                "regular_wages": round(sum(r.regular_wages for r in rows), 2),
+                "vacation_pay": round(sum(r.vacation_pay for r in rows), 2),
+                "holiday_pay": round(sum(r.holiday_pay for r in rows), 2),
+            } if rows else None,
             "rows": rows,
             "window_label": (payroll.format_period(window_start, window_end)
                              if window_start else ""),
