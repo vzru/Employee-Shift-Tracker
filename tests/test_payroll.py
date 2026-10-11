@@ -282,6 +282,18 @@ class TestHolidayPay:
         assert r.vacation_pay == 12.80
         assert r.holiday_pay == 16.64          # (320 + 12.80) / 20
 
+    def test_hours_formula(self, make_employee, make_shift, settings_writer):
+        settings_writer(ot_enabled=True, ot_threshold=10.0)
+        make_employee(rate=0.0, vacation_pay_percent=4.0)   # works with no pay rate entered
+        make_shift("2026-06-15T09:00:00", "2026-06-15T17:00:00", rate=0.0)
+        make_shift("2026-06-16T09:00:00", "2026-06-16T17:00:00", rate=0.0)   # 16h in the week: 6h OT
+        make_shift("2026-06-22T09:00:00", "2026-06-22T17:00:00", rate=0.0)
+        [r] = payroll.compute_holiday_pay(date(2026, 7, 1))[0]
+        assert (r.regular_hours, r.overtime_hours) == (18.0, 6.0)
+        assert r.holiday_hours == 0.90                       # 18 / 20
+        assert r.holiday_hours_with_vacation == 0.94         # 18 x 1.04 / 20 = 0.936
+        assert r.holiday_pay == 0.0
+
     def test_wages_outside_window_ignored(self, make_employee, make_shift, settings_writer):
         settings_writer()
         make_employee(rate=20.0)

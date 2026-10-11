@@ -348,6 +348,9 @@ class TestPayroll:
         make_shift("2026-06-15T09:00:00", "2026-06-15T17:00:00")
         r = admin_client.get("/admin/holiday?holiday=2026-07-01")
         assert "Canada Day" in r.text and "$160.00" in r.text and "Total" in r.text
+        # Hours view (the default) alongside the $ view.
+        assert "Regular hours (4 wks)" in r.text and "view: 'hours'" in r.text
+        assert "0.40 h" in r.text and "0.42 h" in r.text   # 8 / 20; 8 x 1.04 / 20
         r = admin_client.get("/admin/holiday?holiday=2026-07-01&holiday_other=2026-07-02")
         assert "isn&#39;t one of Ontario" in r.text or "isn't one of Ontario" in r.text
 

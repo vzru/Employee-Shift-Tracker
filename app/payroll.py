@@ -682,6 +682,13 @@ class HolidayPayRow:
     vacation_pay: float        # vacation pay payable on ALL wages in the window (incl. overtime)
     holiday_pay: float         # (regular_wages + vacation_pay) / 20
     open_shift_count: int      # open shifts in the window — wages under-counted
+    # The same formula in hours, for paying holiday pay as hours at the
+    # employee's rate (Holiday pay page, hours view):
+    regular_hours: float = 0.0          # regular (non-OT) hours in the window
+    overtime_hours: float = 0.0         # OT hours — not counted, like OT pay
+    vacation_pay_percent: float = 0.0
+    holiday_hours: float = 0.0          # regular_hours / 20
+    holiday_hours_with_vacation: float = 0.0  # regular_hours x (1 + vacation %) / 20
     auto_closed_count: int = 0  # auto clock-outs in the window — verify those times
     zero_rate_hours: float = 0.0  # hours recorded at $0/h (missing pay rate) — wages under-counted
     # Earlier public holidays in the window this person worked:
@@ -750,6 +757,13 @@ def compute_holiday_pay(holiday: date, _depth: int = 0) -> tuple[list[HolidayPay
             overtime_pay=r.overtime_pay,
             vacation_pay=r.vacation_pay,
             holiday_pay=_money((reg + vac) / Decimal(20)),
+            regular_hours=r.regular_hours,
+            overtime_hours=r.overtime_hours,
+            vacation_pay_percent=r.vacation_pay_percent,
+            holiday_hours=_money(_dec(r.regular_hours) / Decimal(20)),
+            holiday_hours_with_vacation=_money(
+                _dec(r.regular_hours) * (1 + _dec(r.vacation_pay_percent) / Decimal(100))
+                / Decimal(20)),
             open_shift_count=r.open_shift_count,
             auto_closed_count=r.auto_clocked_out_count,
             zero_rate_hours=round(sum(d.paid_hours for d in r.shift_details

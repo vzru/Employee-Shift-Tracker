@@ -1041,6 +1041,10 @@ def holiday_page(
                 "regular_wages": round(sum(r.regular_wages for r in eligible_rows), 2),
                 "vacation_pay": round(sum(r.vacation_pay for r in eligible_rows), 2),
                 "holiday_pay": round(sum(r.holiday_pay for r in eligible_rows), 2),
+                "regular_hours": round(sum(r.regular_hours for r in eligible_rows), 2),
+                "holiday_hours": round(sum(r.holiday_hours for r in eligible_rows), 2),
+                "holiday_hours_with_vacation": round(
+                    sum(r.holiday_hours_with_vacation for r in eligible_rows), 2),
             } if rows else None,
             "rows": rows,
             "window_label": (payroll.format_period(window_start, window_end)
