@@ -401,6 +401,9 @@ class ScheduleWeek(BaseModel):
     published_at: Optional[str] = None
     shifts: list[ScheduledShift] = Field(default_factory=list)
     published_shifts: Optional[list[ScheduledShift]] = None
+    # The last auto-fill's assignments ({shift_id, employee_id}), so it can
+    # be undone.
+    last_autofill: list[dict] = Field(default_factory=list)
 
 
 class TemplateShift(BaseModel):
@@ -536,6 +539,8 @@ class StaffingMinimum(_Need):
 class StaffingPlan(BaseModel):
     slots: list[StaffingSlot] = Field(default_factory=list)
     minimums: list[StaffingMinimum] = Field(default_factory=list)
+    # Weekly wage budget per department (estimated wages, before vacation pay).
+    budgets: dict[str, float] = Field(default_factory=dict)
 
 
 # --- Availability and time off (see app/availability.py) ----------------------

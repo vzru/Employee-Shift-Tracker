@@ -101,6 +101,9 @@ def needs_page(request: Request, ok: str | None = None, err: str | None = None,
         "slots": rows(plan.slots, "slot"), "minimums": rows(plan.minimums, "minimum"),
         "order": order, "weekdays": WEEKDAYS,
         "previews": previews,
+        "budgets": [{"department": d, "amount": plan.budgets.get(d)}
+                    for d in sorted({d for d, _t in schedule.role_options(settings, employees)}
+                                    | set(plan.budgets), key=str.lower)],
         "max_needed": max([max(p.needed or [0]) for p in previews] + [1]),
         "roles": [{"value": f"{d}||{t}", "label": f"{t} — {d}"}
                   for d, t in schedule.role_options(settings, employees)],
@@ -169,6 +172,29 @@ def needs_delete(request: Request, kind: str = Form("slot"), id: str = Form(...)
     audit.log(f"staffing_{'slot' if kind == 'slot' else 'minimum'}_deleted", "admin",
               **gone[0].model_dump())
     return redirect("/admin/schedule/needs?ok=Deleted")
+
+
+@router.post("/needs/budgets")
+async def needs_budgets(request: Request, _: bool = Depends(require_admin)):
+    """Weekly wage budget per department (blank = none)."""
+    form = await request.form()
+    budgets = {}
+    for dept, amount in zip(form.getlist("department"), form.getlist("amount")):
+        amount = (amount or "").strip().replace("$", "").replace(",", "")
+        if not amount:
+            continue
+        try:
+            value = float(amount)
+        except ValueError:
+            return redirect("/admin/schedule/needs?err=" + quote_plus(f"{dept}: enter the budget as a number."))
+        if value < 0:
+            return redirect("/admin/schedule/needs?err=" + quote_plus(f"{dept}: a budget can't be negative."))
+        budgets[dept] = round(value, 2)
+    plan = staffing.load()
+    plan.budgets = budgets
+    staffing.save(plan)
+    audit.log("staffing_budgets_saved", "admin", budgets=budgets)
+    return redirect("/admin/schedule/needs?ok=Budgets+saved")
 
 
 @router.post("/needs/fill")

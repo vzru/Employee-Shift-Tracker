@@ -20,6 +20,7 @@ function scheduleEditor(cfg) {
     confirmDelete: false,
     copyOpen: false,
     tplOpen: false,
+    autoOpen: false,
     issuesOpen: cfg.issuesOpen || false,
     dept: '',
     drag: null,

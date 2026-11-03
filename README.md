@@ -95,6 +95,15 @@ payroll export.
   best first: those free, with the fewest warnings (outside availability,
   overtime, student 28h, max hours, rest rules), then the fewest hours that
   week, then the lowest rate. One click picks them.
+- **Auto-fill** (week view): assigns the week's open shifts, earliest first,
+  to the top of each one's "who can work it" list, optionally creating open
+  shifts for unfilled staffing needs first. By default it only assigns someone
+  with no warnings and leaves the rest open for you; it can be told to accept
+  warnings. It's a draft (nothing is published) and **Undo auto-fill** makes
+  those shifts open again.
+- **Weekly wage budgets** (Staffing needs page): a budget per department; the
+  week view shows each department's estimated wages against it and warns when
+  over, and the month view flags weeks over budget.
 - **Attendance** (Admin > Schedule > Attendance, admins only, never the kiosk):
   each scheduled shift (as published) beside the shift actually clocked:
   on time, late, left early, stayed late, no-show, or unscheduled, with

@@ -25,6 +25,9 @@ week, season, or holiday/special date) and compared with the staffing needs
 (app/staffing.py): which standard shift slots are filled, and where fewer
 people than an hourly minimum are on shift.
 
+AUTO-FILL assigns the week's open shifts to the best "who can work it"
+candidate (see candidates), as a draft that can be undone; it never publishes.
+
 COST: an estimate of wages before vacation pay. Paid hours (minus the planned
 break) at the employee's current role rate; weekly overtime allocated
 chronologically per pay week, as payroll does; public holiday hours at premium
@@ -521,6 +524,25 @@ class WeekPlan:
     hours: float = 0.0
     cost: float = 0.0
     overtime_hours: float = 0.0
+    budgets: dict[str, float] = field(default_factory=dict)   # department -> weekly $
+
+    @property
+    def cost_by_department(self) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for p in self.shifts:
+            out[p.shift.department] = out.get(p.shift.department, 0.0) + p.cost
+        return out
+
+    @property
+    def budget_lines(self) -> list[tuple[str, float, float]]:
+        """(department, est. wages, budget) for departments with a budget."""
+        cost = self.cost_by_department
+        return [(d, cost.get(d, 0.0), b)
+                for d, b in sorted(self.budgets.items(), key=lambda x: x[0].lower())]
+
+    @property
+    def over_budget(self) -> list[tuple[str, float, float]]:
+        return [line for line in self.budget_lines if line[1] > line[2] + 0.005]
 
     @property
     def week_end(self) -> date:
@@ -534,7 +556,8 @@ class WeekPlan:
     def warning_count(self) -> int:
         return (sum(len(p.warnings) for p in self.shifts)
                 + sum(len(r.warnings) for r in self.rows)
-                + sum(len(d.gaps) for d in self.days))
+                + sum(len(d.gaps) for d in self.days)
+                + len(self.over_budget))
 
     @property
     def needed_total(self) -> int:
@@ -556,6 +579,9 @@ class WeekPlan:
             out += [("warn", r.employee.name, t) for t in r.warnings]
         for d in self.days:
             out += [("warn", f"{d.day:%a %b} {d.day.day}", t) for t in d.gaps]
+        for dept, cost, budget in self.over_budget:
+            out.append(("warn", f"{dept} budget",
+                        f"est. ${cost:,.0f} is ${cost - budget:,.0f} over the ${budget:,.0f} weekly budget"))
         return out
 
     def day_shifts(self, day: date) -> list[PlannedShift]:
@@ -805,6 +831,7 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
         hours=sum(p.paid_hours for p in this_week),
         cost=sum(p.cost for p in this_week),
         overtime_hours=sum(p.overtime_hours for p in this_week),
+        budgets=dict(plan.budgets),
     )
 
 
@@ -902,3 +929,81 @@ def candidates(department: str, role_title: str, start: datetime, end: datetime,
     out.sort(key=lambda c: (bool(c.blockers), len(c.warnings), c.week_hours, c.rate,
                             c.employee.name.lower()))
     return out
+
+
+# --- Auto-fill ---------------------------------------------------------------
+
+@dataclass
+class AutofillReport:
+    assigned: list[tuple[str, str]] = field(default_factory=list)    # (shift label, name)
+    left_open: list[tuple[str, str]] = field(default_factory=list)   # (shift label, why)
+    needs_added: int = 0
+
+    def message(self) -> str:
+        total = len(self.assigned) + len(self.left_open)
+        if not total:
+            return "There were no open shifts to fill."
+        text = f"Assigned {len(self.assigned)} of {total} open shift{'s' if total > 1 else ''}"
+        if self.needs_added:
+            text += f" ({self.needs_added} created from unfilled staffing needs)"
+        if self.left_open:
+            text += "; still open: " + "; ".join(f"{label} ({why})" for label, why in self.left_open[:5])
+            if len(self.left_open) > 5:
+                text += f"; and {len(self.left_open) - 5} more"
+        return text + ". Nothing is published until you publish the week."
+
+
+def autofill(week_start: date, settings: Optional[Settings] = None,
+             allow_warnings: bool = False, include_needs: bool = True) -> AutofillReport:
+    """Assign the week's open shifts, earliest first, each to the best
+    candidate who is free (and, unless ``allow_warnings``, has no warnings).
+    Each assignment is saved before the next is chosen, so hours and overlaps
+    add up as it goes. A draft; ``undo_autofill`` reverts it."""
+    settings = settings or repo.load_settings()
+    employees = repo.load_employees()
+    wsw = settings.overtime.week_start_weekday
+    report = AutofillReport()
+    if include_needs:
+        report.needs_added = fill_needs(analyze_week(week_start, settings, employees), settings)
+    batch = []
+    for s in sorted((s for s in load_week(week_start).shifts if s.employee_id is None),
+                    key=lambda s: s.start):
+        st, en = parse_iso(s.start), parse_iso(s.end)
+        label = f"{s.role_title} {st:%a} {short_time(st)}–{short_time(en)}"
+        found = candidates(s.department, s.role_title, st, en, s.break_minutes, s.id,
+                           settings, employees)
+        pick = next((c for c in found if not c.blockers and (allow_warnings or not c.warnings)), None)
+        if pick is None:
+            if not found:
+                why = "no one holds the role"
+            elif all(c.blockers for c in found):
+                why = "everyone is busy or off"
+            else:
+                best = next(c for c in found if not c.blockers)
+                why = f"best fit {best.employee.name}: {best.warnings[0][0].lower()}{best.warnings[0][1:]}"
+            report.left_open.append((label, why))
+            continue
+        replace_shift(week_start, s.model_copy(update={"employee_id": pick.employee.id}), wsw)
+        batch.append({"shift_id": s.id, "employee_id": pick.employee.id})
+        report.assigned.append((label, pick.employee.name))
+
+    def remember(w: ScheduleWeek) -> None:
+        w.last_autofill = batch
+    _update_week(week_start, remember)
+    return report
+
+
+def undo_autofill(week_start: date) -> int:
+    """Make the last auto-fill's shifts open again where they're still
+    assigned as it left them. Returns how many were reverted."""
+    reverted = []
+
+    def change(w: ScheduleWeek) -> None:
+        mine = {b["shift_id"]: b["employee_id"] for b in w.last_autofill}
+        for s in w.shifts:
+            if s.id in mine and s.employee_id == mine[s.id]:
+                s.employee_id = None
+                reverted.append(s.id)
+        w.last_autofill = []
+    _update_week(week_start, change)
+    return len(reverted)

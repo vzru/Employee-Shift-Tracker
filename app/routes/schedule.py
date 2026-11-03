@@ -337,6 +337,35 @@ def publish(request: Request, week: str = Form(...), return_to: str = Form("/adm
     return _back(return_to, ok=f"Week of {ws:%b} {ws.day} published to the kiosk")
 
 
+@router.post("/autofill")
+def autofill(request: Request, week: str = Form(...), allow_warnings: str = Form(""),
+             include_needs: str = Form(""), return_to: str = Form("/admin/schedule"),
+             _: bool = Depends(require_admin)):
+    """Assign the week's open shifts to the best free candidates (a draft)."""
+    settings = repo.load_settings()
+    ws = _week_from_form(week, settings.overtime.week_start_weekday)
+    if ws is None:
+        return _back(return_to, err="Invalid week.")
+    report = schedule.autofill(ws, settings, allow_warnings=bool(allow_warnings),
+                               include_needs=bool(include_needs))
+    audit.log("schedule_autofilled", "admin", week=ws.isoformat(),
+              allow_warnings=bool(allow_warnings), include_needs=bool(include_needs),
+              assigned=len(report.assigned), left_open=len(report.left_open),
+              needs_added=report.needs_added)
+    return _back(return_to, ok=report.message())
+
+
+@router.post("/autofill/undo")
+def autofill_undo(request: Request, week: str = Form(...), return_to: str = Form("/admin/schedule"),
+                  _: bool = Depends(require_admin)):
+    ws = _week_from_form(week, repo.load_settings().overtime.week_start_weekday)
+    if ws is None:
+        return _back(return_to, err="Invalid week.")
+    n = schedule.undo_autofill(ws)
+    audit.log("schedule_autofill_undone", "admin", week=ws.isoformat(), reverted=n)
+    return _back(return_to, ok=f"Auto-fill undone: {n} shift(s) are open again")
+
+
 @router.post("/unpublish")
 def unpublish(request: Request, week: str = Form(...), return_to: str = Form("/admin/schedule"),
               _: bool = Depends(require_admin)):

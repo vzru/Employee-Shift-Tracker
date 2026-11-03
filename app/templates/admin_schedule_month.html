@@ -63,6 +63,7 @@
           {% if wp.warning_count %}<div class="text-xs text-amber-700">{{ wp.warning_count }} warning(s)</div>{% endif %}
           {% if wp.open_shifts %}<div class="text-xs text-red-700">{{ wp.open_shifts|length }} open shift(s)</div>{% endif %}
           {% if wp.missing_total %}<div class="text-xs text-red-700">{{ wp.missing_total }} unfilled need(s)</div>{% endif %}
+          {% for dept, cost, budget in wp.over_budget %}<div class="text-xs text-amber-700">{{ dept }} ${{ '{:,.0f}'.format(cost - budget) }} over budget</div>{% endfor %}
         </td>
       </tr>
       {% endfor %}

@@ -64,6 +64,18 @@
         Add {{ wp.missing_total }} open shift{{ 's' if wp.missing_total != 1 }} for unfilled needs</button>
     </form>
     {% endif %}
+    {% if wp.open_shifts or wp.missing_total %}
+    <button type="button" @click="autoOpen = true"
+            class="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-sm text-indigo-700 hover:bg-indigo-50">Auto-fill…</button>
+    {% endif %}
+    {% if wp.week.last_autofill %}
+    <form method="post" action="/admin/schedule/autofill/undo">
+      <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
+      <button class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50"
+              title="Make the shifts the last auto-fill assigned open again">Undo auto-fill</button>
+    </form>
+    {% endif %}
     <button type="button" @click="copyOpen = true"
             class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50">Copy forward…</button>
     <button type="button" @click="tplOpen = true"
@@ -117,6 +129,17 @@
   <span class="text-emerald-700">No conflicts or warnings</span>
   {% endif %}
   <span class="ml-auto text-xs text-slate-400">Estimate before vacation pay; open shifts priced at the role's lowest rate.</span>
+  {% if wp.budget_lines %}
+  <div class="flex w-full flex-wrap gap-2 border-t border-slate-100 pt-2">
+    {% for dept, cost, budget in wp.budget_lines %}
+    {% set over = cost > budget + 0.005 %}
+    <span class="rounded-lg px-2.5 py-1 text-xs {% if over %}bg-amber-100 text-amber-900{% else %}bg-slate-100 text-slate-700{% endif %}"
+          title="Estimated wages vs the weekly budget (Staffing needs page)">
+      <strong>{{ dept }}</strong> ${{ '{:,.0f}'.format(cost) }} of ${{ '{:,.0f}'.format(budget) }}{% if over %} · ${{ '{:,.0f}'.format(cost - budget) }} over{% endif %}
+    </span>
+    {% endfor %}
+  </div>
+  {% endif %}
 </div>
 
 {% if wp.issues %}
@@ -284,6 +307,35 @@
 </div>
 
 {% include "_schedule_shift_dialog.html" %}
+
+<!-- Auto-fill -->
+<div x-show="autoOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
+     @keydown.escape.window="autoOpen = false">
+  <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" @click.outside="autoOpen = false">
+    <h2 class="text-lg font-semibold text-slate-900">Auto-fill open shifts</h2>
+    <p class="text-sm text-slate-500">
+      Assigns each open shift this week, earliest first, to the top person in its "who can work it" list:
+      someone free, with the fewest warnings and hours. It's saved as a draft you can review, change or undo; nothing is published.
+    </p>
+    <form method="post" action="/admin/schedule/autofill" class="mt-4 space-y-3 text-sm">
+      <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
+      <label class="flex items-start gap-2">
+        <input type="checkbox" name="include_needs" value="1" {% if wp.missing_total %}checked{% endif %} class="mt-0.5">
+        <span>First add open shifts for the unfilled staffing needs{% if wp.missing_total %} ({{ wp.missing_total }}){% endif %}</span>
+      </label>
+      <label class="flex items-start gap-2">
+        <input type="checkbox" name="allow_warnings" value="1" class="mt-0.5">
+        <span>Also assign someone with warnings when no one fits cleanly<br>
+          <span class="text-xs text-slate-500">e.g. overtime, outside their availability, over their max hours. Unticked, those shifts stay open for you.</span></span>
+      </label>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" @click="autoOpen = false" class="rounded-lg px-4 py-2 text-slate-600 hover:bg-slate-100">Cancel</button>
+        <button class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Auto-fill</button>
+      </div>
+    </form>
+  </div>
+</div>
 
 <!-- Copy this week forward -->
 <div x-show="copyOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"

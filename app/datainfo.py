@@ -107,7 +107,8 @@ edited; "published_shifts" is the copy shown on the kiosk's Schedule page,
 frozen when the week was last published (null = not published). A shift
 with "employee_id": null is an OPEN shift (no one assigned yet). The role is
 named by department + title. "end" may be the next morning. Shifts made by
-"repeat weekly" share a "series_id".
+"repeat weekly" share a "series_id". "last_autofill" remembers the last
+auto-fill's assignments so it can be undone.
     {
       "published_at": "2026-11-05T14:12:00",
       "shifts": [
@@ -149,7 +150,10 @@ they follow each date's open hours.
     { "slots": [ { "id": "...", "department": "Restaurant", "role_title": "Server",
                    "start": "18:00", "end": "close", "counts": [0,0,0,0,2,2,0], "note": "" } ],
       "minimums": [ { "id": "...", "department": "Restaurant", "role_title": "Server",
-                      "start": "18:00", "end": "22:00", "counts": [0,0,0,0,2,2,0] } ] }
+                      "start": "18:00", "end": "22:00", "counts": [0,0,0,0,2,2,0] } ],
+      "budgets": { "Restaurant": 2600.0 } }
+"budgets" are weekly wage budgets per department (estimated wages before
+vacation pay), compared on the schedule's week view.
 
 ### availability.json  (optional)
 Each employee's usual availability, keyed by employee id: "days" (Monday

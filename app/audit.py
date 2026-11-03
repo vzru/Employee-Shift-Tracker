@@ -16,7 +16,8 @@ schedule_template_saved, schedule_template_applied, schedule_template_deleted,
 schedule_needs_filled; staffing needs: staffing_slot_saved/_deleted,
 staffing_minimum_saved/_deleted; open hours: open_hours_saved,
 hours_season_saved/_deleted, hours_date_saved/_deleted; availability_saved,
-time_off_saved, time_off_status, time_off_deleted, attendance_settings_saved.
+time_off_saved, time_off_status, time_off_deleted, attendance_settings_saved,
+schedule_autofilled, schedule_autofill_undone, staffing_budgets_saved.
 Shifts added or corrected from the Attendance page are logged as shift_added /
 shift_edited with a "source" field.
 """
