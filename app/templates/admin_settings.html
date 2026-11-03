@@ -168,33 +168,14 @@
             class="mt-2 text-sm font-medium text-indigo-600 hover:underline">+ Add a rate</button>
   </section>
 
-  <!-- Open hours (used by the schedule) -->
-  {% set open_hours = [] %}
-  {% for day in s.open_hours.days %}{% set _ = open_hours.append({'open': day.open, 'close': day.close}) %}{% endfor %}
-  <section class="rounded-xl border border-slate-200 bg-white p-5" x-data='{ hours: {{ open_hours | tojson }} }'>
+  <!-- Open hours now live on Schedule > Open hours -->
+  <section class="rounded-xl border border-slate-200 bg-white p-5">
     <h2 class="font-semibold text-slate-900">Open hours</h2>
     <p class="text-sm text-slate-500">
-      When the business is open to customers each day. The schedule uses these to lay out each day;
-      they don't affect clocking in or out, or payroll, and are separate from the automatic clock-out time below.
-      Leave both times blank on a day you're closed. A closing time earlier than the opening time means after midnight.
+      The regular week, seasons, holidays and special dates are set on
+      <a href="/admin/schedule/hours" class="text-indigo-600 underline">Schedule &rarr; Open hours</a>.
+      They lay out the schedule and staffing needs; they don't affect clocking in or out, or payroll.
     </p>
-    <div class="mt-4 space-y-2">
-      {% for d in range(7) %}
-      <div class="flex flex-wrap items-center gap-3 text-sm">
-        <span class="w-24 font-medium text-slate-700">{{ days[d] }}</span>
-        <input type="time" name="open_hours_open" x-model="hours[{{ d }}].open" aria-label="{{ days[d] }} opens"
-               class="rounded-lg border border-slate-300 px-3 py-1.5">
-        <span class="text-slate-400">to</span>
-        <input type="time" name="open_hours_close" x-model="hours[{{ d }}].close" aria-label="{{ days[d] }} closes"
-               class="rounded-lg border border-slate-300 px-3 py-1.5">
-        <span class="text-xs"
-              :class="(!hours[{{ d }}].open) !== (!hours[{{ d }}].close) ? 'text-amber-700' : 'text-slate-400'"
-              x-text="!hours[{{ d }}].open && !hours[{{ d }}].close ? 'Closed'
-                    : (!hours[{{ d }}].open || !hours[{{ d }}].close) ? 'Needs both times'
-                    : hours[{{ d }}].close <= hours[{{ d }}].open ? '(closes {{ days[(d + 1) % 7] }} morning)' : ''"></span>
-      </div>
-      {% endfor %}
-    </div>
   </section>
 
   <!-- Automatic clock-out -->

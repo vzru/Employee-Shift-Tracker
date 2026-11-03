@@ -32,14 +32,8 @@
        issuesOpen: {{ (wp.blocking_count > 0) | tojson }}
      })'>
 
-<div class="flex flex-wrap items-center justify-between gap-2">
-  <h1 class="text-2xl font-bold text-slate-900">Schedule</h1>
-  <div class="flex items-center gap-4 text-sm">
-    <a href="/admin/schedule/month?month={{ wp.week_start.strftime('%Y-%m') }}" class="text-indigo-600 hover:underline">Month view</a>
-    <a href="/schedule?week={{ wp.week_start.isoformat() }}" class="text-indigo-600 hover:underline">Staff view</a>
-    <a href="/admin" class="text-indigo-600 hover:underline">&larr; Back to admin</a>
-  </div>
-</div>
+<h1 class="text-2xl font-bold text-slate-900">Schedule</h1>
+{% set nav = "week" %}{% include "_schedule_nav.html" %}
 
 <!-- Week navigation + week actions -->
 <div class="mt-4 flex flex-wrap items-center gap-2">
@@ -61,6 +55,15 @@
 
   <div class="ml-auto flex flex-wrap items-center gap-2">
     {{ status_pill(wp.status) }}
+    {% if wp.missing_total %}
+    <form method="post" action="/admin/schedule/needs/fill">
+      <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
+      <button class="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-sm text-red-700 hover:bg-red-50"
+              title="Creates open shifts for the staffing needs nobody is scheduled for yet; click each to assign someone">
+        Add {{ wp.missing_total }} open shift{{ 's' if wp.missing_total != 1 }} for unfilled needs</button>
+    </form>
+    {% endif %}
     <button type="button" @click="copyOpen = true"
             class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50">Copy forward…</button>
     <button type="button" @click="tplOpen = true"
@@ -98,6 +101,10 @@
   <span><strong class="tabular-nums text-slate-900">{{ '%.1f'|format(wp.hours) }}</strong> <span class="text-slate-500">paid hours</span></span>
   <span><strong class="tabular-nums text-slate-900">${{ '{:,.0f}'.format(wp.cost) }}</strong> <span class="text-slate-500">est. wages</span></span>
   {% if wp.overtime_hours > 0.005 %}<span class="text-amber-700"><strong class="tabular-nums">{{ '%.1f'|format(wp.overtime_hours) }}h</strong> overtime</span>{% endif %}
+  {% if wp.needed_total %}
+  {% set filled = wp.days|sum(attribute='filled_total') %}
+  <span class="{% if filled < wp.needed_total %}text-red-700{% else %}text-emerald-700{% endif %}"><strong class="tabular-nums">{{ filled }} of {{ wp.needed_total }}</strong> staffing places filled</span>
+  {% endif %}
   {% if wp.open_shifts %}<span class="text-red-700"><strong>{{ wp.open_shifts|length }}</strong> open shift(s)</span>{% endif %}
   {% if wp.blocking_count or wp.warning_count %}
   <button type="button" @click="issuesOpen = !issuesOpen" class="hover:underline">
@@ -156,12 +163,17 @@
           <a href="/admin/schedule/day?date={{ d.day.isoformat() }}" class="font-semibold text-slate-900 hover:text-indigo-700 hover:underline"
              title="Open this day's timeline">{{ d.day.strftime('%a') }} {{ d.day.day }}</a>
           <div class="text-xs text-slate-400">{{ d.open_label }}</div>
-          {% if d.holiday %}<div class="truncate text-xs font-medium text-rose-600" title="{{ d.holiday }}">{{ d.holiday }}</div>{% endif %}
+          {% set b = d.business %}
+          {% if b.kind != "regular" %}
+          <div class="truncate text-xs font-medium {% if b.kind == 'holiday' %}text-rose-600{% elif b.kind == 'season' %}text-sky-700{% else %}text-amber-700{% endif %}"
+               title="{{ b.source }}{% if b.staff_like != d.day.weekday() %}, staffed like a {{ ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][b.staff_like] }}{% endif %}">{{ b.source }}</div>
+          {% endif %}
           <a href="/admin/schedule/day?date={{ d.day.isoformat() }}" class="mt-1 flex h-5 items-end gap-px"
-             title="People on shift each hour ({{ d.open_label }})">
+             title="People on shift each hour ({{ d.open_label }}){% if d.short_hours|select|list %}; amber = fewer than needed{% endif %}">
             {% for c in d.coverage %}
-            <span class="flex-1 rounded-sm {% if c %}bg-emerald-400{% else %}bg-slate-100{% endif %}"
-                  style="height: {{ [((c / max_cov) * 100)|round|int, 8]|max }}%"></span>
+            {% set short = d.short_hours[loop.index0] %}
+            <span class="flex-1 rounded-sm {% if short %}bg-amber-400{% elif c %}bg-emerald-400{% else %}bg-slate-100{% endif %}"
+                  style="height: {{ [((c / max_cov) * 100)|round|int, 8 if not short else 20]|max }}%"></span>
             {% endfor %}
           </a>
         </th>
@@ -170,6 +182,32 @@
       </tr>
     </thead>
     <tbody>
+      {% if wp.needed_total %}
+      <tr class="border-b border-slate-200 bg-slate-50/60 align-top">
+        <td class="px-3 py-2">
+          <div class="font-medium text-slate-900">Staffing needs</div>
+          <a href="/admin/schedule/needs" class="text-xs text-indigo-600 hover:underline">Edit needs</a>
+        </td>
+        {% for d in wp.days %}
+        <td class="border-l border-slate-100 px-2 py-2 text-xs">
+          {% if d.needs %}
+          <div class="font-semibold tabular-nums {% if d.filled_total < d.needed_total %}text-red-700{% else %}text-emerald-700{% endif %}">{{ d.filled_total }}/{{ d.needed_total }} filled</div>
+          {% for n in d.needs if n.filled < n.count %}
+          <div class="leading-tight {% if n.missing %}text-red-700{% else %}text-amber-700{% endif %}"
+               title="{{ n.slot.role_title }} {{ n.label }}: {{ n.filled }} of {{ n.count }} assigned{% if n.open %}, {{ n.open|length }} open shift(s){% endif %}">
+            {{ n.slot.role_title }} {{ n.label }} · {% if n.missing %}{{ n.missing }} short{% else %}{{ n.open|length }} open{% endif %}
+          </div>
+          {% endfor %}
+          {% elif d.business.closed_by_date %}
+          <div class="text-slate-400">Closed</div>
+          {% else %}
+          <div class="text-slate-300">—</div>
+          {% endif %}
+        </td>
+        {% endfor %}
+        <td></td>
+      </tr>
+      {% endif %}
       {% for dept, rows in wp.rows|groupby('department') %}
       {% set section_depts = rows|map(attribute='departments')|sum(start=[])|unique|list %}
       <tr x-show='showRow({{ section_depts | tojson }})'>

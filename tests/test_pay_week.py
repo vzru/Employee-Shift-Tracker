@@ -181,8 +181,16 @@ class TestScheduledClockout:
         assert not days[0].is_open                                  # Monday closed
         assert (days[5].open, days[5].close) == ("10:00", "01:00")  # Saturday past midnight
         assert s.auto_clockout.schedule == ["23:30"] * 7            # clock-out untouched
-        page = admin_client.get("/admin/settings").text
-        assert "Open hours" in page and '"close": "01:00"' in page
+        # Edited on Schedule > Open hours now; Settings links there.
+        assert "/admin/schedule/hours" in admin_client.get("/admin/settings").text
+        assert '"close": "01:00"' in admin_client.get("/admin/schedule/hours").text
+
+    def test_settings_form_without_open_hours_keeps_them(self, admin_client):
+        admin_client.post("/admin/settings", data={
+            "open_hours_open": ["11:00"] * 7, "open_hours_close": ["23:00"] * 7})
+        r = admin_client.post("/admin/settings", data={"auto_schedule": [""] * 7})
+        assert "Settings+saved" in r.headers["location"]
+        assert repo.load_settings().open_hours.days[3].close == "23:00"
 
     def test_settings_form_rejects_half_open_day(self, admin_client):
         r = admin_client.post("/admin/settings", data={

@@ -103,3 +103,13 @@ def schedule_file(week_start: date) -> Path:
 
 def schedule_templates_file() -> Path:
     return data_dir() / "schedule_templates.json"
+
+
+def business_hours_file() -> Path:
+    """Seasons and holiday/special-date hours (the regular week is in admin.json)."""
+    return data_dir() / "business_hours.json"
+
+
+def staffing_file() -> Path:
+    """Staffing needs: standard shift slots and hourly minimums."""
+    return data_dir() / "staffing.json"

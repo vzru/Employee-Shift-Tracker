@@ -12,7 +12,10 @@ employee_activated, shift_added, shift_edited, shift_voided, shift_unvoided,
 shift_auto_clocked_out, clock_in, clock_out, and for the schedule:
 schedule_shift_added, schedule_shift_edited, schedule_shift_deleted,
 schedule_published, schedule_unpublished, schedule_copied,
-schedule_template_saved, schedule_template_applied, schedule_template_deleted.
+schedule_template_saved, schedule_template_applied, schedule_template_deleted,
+schedule_needs_filled; staffing needs: staffing_slot_saved/_deleted,
+staffing_minimum_saved/_deleted; open hours: open_hours_saved,
+hours_season_saved/_deleted, hours_date_saved/_deleted.
 """
 
 from __future__ import annotations

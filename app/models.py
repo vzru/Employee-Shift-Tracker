@@ -418,6 +418,116 @@ class ScheduleTemplate(BaseModel):
     shifts: list[TemplateShift] = Field(default_factory=list)
 
 
+# --- Open hours beyond the regular week (see app/hours.py) --------------------
+
+class Season(BaseModel):
+    """Hours that replace the regular week between two dates, inclusive
+    (e.g. "Summer", Jun 15 – Sep 7). ``days`` is Monday=0 .. Sunday=6."""
+    id: str
+    name: str
+    start: str                      # YYYY-MM-DD
+    end: str                        # YYYY-MM-DD, on or after start
+    days: list[OpenHoursDay] = Field(default_factory=lambda: [OpenHoursDay() for _ in range(7)])
+
+    @field_validator("start", "end")
+    @classmethod
+    def _check_date(cls, v: str) -> str:
+        return date.fromisoformat(v.strip()).isoformat()
+
+    @field_validator("days")
+    @classmethod
+    def _seven_days(cls, v: list[OpenHoursDay]) -> list[OpenHoursDay]:
+        return (list(v) + [OpenHoursDay() for _ in range(7)])[:7]
+
+    @model_validator(mode="after")
+    def _check_range(self) -> "Season":
+        if self.end < self.start:
+            raise ValueError("a season can't end before it starts")
+        return self
+
+
+class SpecialDay(BaseModel):
+    """One date's hours: a public holiday's setting or a special date of the
+    business's own (Dec 24, an event). "normal" keeps the day's usual hours,
+    "closed" means nobody is needed, "custom" uses open/close. ``staff_like``
+    (Monday=0 .. Sunday=6, None = its own weekday) picks which weekday's
+    staffing needs apply."""
+    name: str = ""
+    mode: str = "normal"
+    open: str = ""
+    close: str = ""
+    staff_like: Optional[int] = None
+
+    @model_validator(mode="after")
+    def _check(self) -> "SpecialDay":
+        if self.mode not in ("normal", "closed", "custom"):
+            raise ValueError("mode must be normal, closed or custom")
+        if self.mode == "custom":
+            OpenHoursDay(open=self.open, close=self.close)   # same rules as a weekday
+            if not self.open:
+                raise ValueError("custom hours need an open and a close time")
+        else:
+            self.open = self.close = ""
+        if self.staff_like is not None and not 0 <= self.staff_like <= 6:
+            raise ValueError("staff_like must be a weekday 0..6")
+        return self
+
+
+class BusinessHours(BaseModel):
+    """business_hours.json: seasons and per-date settings. The regular week
+    stays in Settings.open_hours."""
+    seasons: list[Season] = Field(default_factory=list)
+    dates: dict[str, SpecialDay] = Field(default_factory=dict)   # "YYYY-MM-DD" -> day
+
+
+# --- Staffing needs (see app/staffing.py) --------------------------------------
+
+# A staffing time: "HH:MM", or "open"/"close" with an optional minute offset
+# ("open-30", "close+15"), so a slot follows that day's opening or closing.
+_TIME_REF = re.compile(r"^(?:(?:[01]\d|2[0-3]):[0-5]\d|(?:open|close)(?:[+-]\d{1,3})?)$")
+
+
+class _Need(BaseModel):
+    id: str
+    department: str
+    role_title: str
+    start: str
+    end: str
+    counts: list[int] = Field(default_factory=lambda: [0] * 7)   # Monday=0 .. Sunday=6
+
+    @field_validator("start", "end")
+    @classmethod
+    def _check_ref(cls, v: str) -> str:
+        v = v.strip()
+        if not _TIME_REF.match(v):
+            raise ValueError('times must be HH:MM, "open" or "close" (optionally +/- minutes)')
+        return v
+
+    @field_validator("counts")
+    @classmethod
+    def _check_counts(cls, v: list[int]) -> list[int]:
+        v = (list(v) + [0] * 7)[:7]
+        if any(c < 0 or c > 50 for c in v):
+            raise ValueError("counts must be between 0 and 50")
+        return v
+
+
+class StaffingSlot(_Need):
+    """A standard shift and how many people work it on each weekday, e.g.
+    Server 6p–close: 2 on Fri and Sat."""
+    note: str = ""
+
+
+class StaffingMinimum(_Need):
+    """At least ``counts[weekday]`` people in this role on shift for the
+    whole time range. A check only; it never creates shifts."""
+
+
+class StaffingPlan(BaseModel):
+    slots: list[StaffingSlot] = Field(default_factory=list)
+    minimums: list[StaffingMinimum] = Field(default_factory=list)
+
+
 # --- Per-shift break override -------------------------------------------------
 
 class BreakOverride(BaseModel):

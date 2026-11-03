@@ -69,9 +69,20 @@ payroll export.
 - **Scheduled automatic clock-out** (Settings): a closing time per day (times
   before noon mean after midnight). Shifts still open are closed at exactly
   that time and flagged for review; the hours-based safety net remains.
-- **Open hours** (Settings): the business's open and close time per day, kept
-  separate from the clock-out time. The schedule uses them to lay out each
-  day; they don't affect clocking or payroll.
+- **Open hours** (Admin > Schedule > Open hours): a regular week, **seasons**
+  that replace it between two dates (e.g. summer hours), and per-date settings
+  for Ontario's **public holidays** and the business's own **special dates**
+  (Christmas Eve, events): normal hours, closed, or custom hours, and which
+  weekday's staffing to use ("staff Family Day like a Saturday"). Shown on a
+  calendar. Kept separate from the automatic clock-out time; they lay out the
+  schedule and staffing needs and don't affect clocking or payroll.
+- **Staffing needs** (Admin > Schedule > Staffing needs): the standard shifts
+  and how many people each needs on each weekday, with times that can follow
+  opening or closing ("6p to closing + 30m") so season and holiday hours move
+  them; plus **hourly minimums** per role (a check only). The week, day and
+  month views show how many places are filled, the day timeline shows people
+  needed against people on shift, and one click adds open shifts for every
+  unfilled place, ready to assign.
 - **Shift scheduling** (Admin > Schedule): plan shifts weeks ahead, separate
   from the worked shifts payroll pays from. The **week view** lists employees
   by department with each day's shifts as chips (with a mini bar placing the
@@ -131,7 +142,9 @@ data/
    └─ schedule.json      # optional planned shifts { published_at, shifts: [...], published_shifts: [...] | null }
 ```
 
-`schedule_templates.json` (in `data/`) holds saved week templates.
+`schedule_templates.json` (in `data/`) holds saved week templates,
+`business_hours.json` the seasons and holiday/special-date hours, and
+`staffing.json` the staffing needs.
 
 `/data` is **git-ignored** — real employee names and hours are never pushed.
 

@@ -72,7 +72,7 @@ def week_page(request: Request, week: str | None = None, ok: str | None = None,
     wsw = settings.overtime.week_start_weekday
     ws = week_start_for(_parse_date(week) or now_local().date(), wsw)
     wp = schedule.analyze_week(ws, settings, employees)
-    max_cov = max([max(d.coverage or [0]) for d in wp.days] + [1])
+    max_cov = max([max(d.coverage + d.needed + [0]) for d in wp.days] + [1])
     return templates.TemplateResponse(request, "admin_schedule.html", {
         "wp": wp, "max_cov": max_cov,
         "prev_week": ws - timedelta(weeks=1), "next_week": ws + timedelta(weeks=1),
@@ -99,13 +99,14 @@ def day_page(request: Request, ok: str | None = None, err: str | None = None,
     dp.window_start -= timedelta(hours=1)
     dp.window_end += timedelta(hours=1)
     dp.coverage = [0] + dp.coverage + [0]
+    dp.needed = [0] + dp.needed + [0]
     shifts = sorted(wp.day_shifts(day),
                     key=lambda p: (p.is_open, p.shift.department.lower(), p.start, p.name.lower()))
     return templates.TemplateResponse(request, "admin_schedule_day.html", {
         "wp": wp, "dp": dp, "day": day, "shifts": shifts,
         "prev_day": day - timedelta(days=1), "next_day": day + timedelta(days=1),
         "window_minutes": int((dp.window_end - dp.window_start).total_seconds() // 60),
-        "max_cov": max(dp.coverage + [1]),
+        "max_cov": max(dp.coverage + dp.needed + [1]),
         "return_to": f"/admin/schedule/day?date={day.isoformat()}",
         "ok": ok, "err": err,
         **_editor_context(settings, employees, wp),

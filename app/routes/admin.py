@@ -778,7 +778,7 @@ def settings_save(
     auto_clockout_threshold_hours: float = Form(24.0),
     auto_schedule_enabled: str | None = Form(None),
     auto_schedule: list[str] = Form([]),   # 7 "HH:MM" or "", Monday..Sunday
-    # business open hours (record only), 7 of each, Monday..Sunday
+    # business open hours, 7 of each, Monday..Sunday (optional; see above)
     open_hours_open: list[str] = Form([]),
     open_hours_close: list[str] = Form([]),
     # public holiday policy
@@ -790,10 +790,12 @@ def settings_save(
     _: bool = Depends(require_admin),
 ):
     try:
+        # Open hours are edited on Schedule > Open hours; keep the saved ones
+        # unless this form posted them.
         open_hours = OpenHoursSettings(days=[
             OpenHoursDay(open=o.strip()[:5], close=c.strip()[:5])
             for o, c in zip(open_hours_open, open_hours_close)
-        ])
+        ]) if open_hours_open else repo.load_settings().open_hours
     except ValidationError:
         return redirect("/admin/settings?err=Open+hours:+give+each+open+day+both+an+open+and+a+"
                         "close+time+(different+times),+or+leave+both+blank+if+closed")

@@ -20,7 +20,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
-from .. import audit, payroll, repo, schedule
+from .. import audit, hours, payroll, repo, schedule
 from ..deps import templates
 from ..timeutil import (
     format_ampm, now_local, parse_hhmm, parse_iso, pay_week_start_for, to_iso,
@@ -172,12 +172,11 @@ def staff_schedule(request: Request, week: str | None = None):
     published = schedule.load_week(ws).published_shifts
     employees = repo.load_employees()
     names = {e.id: e.short_name for e in employees}
-    holidays = dict(payroll.ontario_public_holidays(ws.year))
-    holidays.update(payroll.ontario_public_holidays((ws + timedelta(days=6)).year))
+    week_days = [ws + timedelta(days=i) for i in range(7)]
+    open_hours = hours.days_hours(week_days, settings)
 
     columns = []
-    for i in range(7):
-        d = ws + timedelta(days=i)
+    for d in week_days:
         items = []
         for sh in sorted(published or [], key=lambda s: (s.start, s.department.lower())):
             st, en = parse_iso(sh.start), parse_iso(sh.end)
@@ -189,7 +188,10 @@ def staff_schedule(request: Request, week: str | None = None):
                 "name": names.get(sh.employee_id, "") if sh.employee_id else "",
                 "open": sh.employee_id is None, "note": sh.note,
             })
-        columns.append({"day": d, "holiday": holidays.get(d), "shifts": items})
+        dh = open_hours[d]
+        columns.append({"day": d, "shifts": items,
+                        "hours": "Closed" if not dh.is_open else f"{_compact_time(dh.open)} – {_compact_time(dh.close)}",
+                        "special": dh.source if dh.kind != "regular" else ""})
 
     departments = sorted({sh.department for sh in published or []}, key=str.lower)
     return templates.TemplateResponse(request, "kiosk_schedule.html", {

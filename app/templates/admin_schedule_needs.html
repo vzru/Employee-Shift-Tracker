@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+{% from "_schedule_colors.html" import BAR %}
+{% block title %}Staffing needs{% endblock %}
+
+{% macro needs_table(rows, kind) %}
+<div class="mt-3 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+  <table class="w-full min-w-[860px] text-sm">
+    <thead>
+      <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+        <th class="px-3 py-2 font-medium">Role</th>
+        <th class="px-3 py-2 font-medium">Time</th>
+        {% for wd in order %}<th class="w-12 px-1 py-2 text-center font-medium">{{ weekdays[wd][:3] }}</th>{% endfor %}
+        {% if kind == "slot" %}<th class="px-3 py-2 font-medium">Note</th>{% endif %}
+        <th class="w-20 px-3 py-2"></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr class="border-b border-slate-100 last:border-0">
+        <td class="px-3 py-2">
+          <span class="mr-1.5 inline-block h-2.5 w-2.5 rounded-full {{ BAR[dept_color.get(r.item.department, 7) % 8] }}"></span>
+          <span class="font-medium text-slate-900">{{ r.item.role_title }}</span>
+          <span class="text-xs text-slate-500">· {{ r.item.department }}</span>
+        </td>
+        <td class="whitespace-nowrap px-3 py-2 text-slate-700">{{ r.time }}</td>
+        {% for wd in order %}
+        <td class="px-1 py-2 text-center tabular-nums {% if r.item.counts[wd] %}font-semibold text-slate-900{% else %}text-slate-300{% endif %}">{{ r.item.counts[wd] or "–" }}</td>
+        {% endfor %}
+        {% if kind == "slot" %}<td class="px-3 py-2 text-xs text-slate-500">{{ r.item.note }}</td>{% endif %}
+        <td class="px-3 py-2 text-right">
+          <button type="button" @click='edit({{ r.form | tojson }})' class="text-indigo-600 hover:underline">Edit</button>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="12" class="px-3 py-6 text-center text-slate-500">
+        {% if kind == "slot" %}No standard shifts yet. Add the shifts you usually run, e.g. "Server, 6p to closing, 2 on Fri and Sat".
+        {% else %}No minimums yet. Add one to be warned when too few people in a role are on shift, e.g. "at least 1 Front desk from opening to closing".{% endif %}
+      </td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endmacro %}
+
+{% block content %}
+<div x-data='needsPage({{ order | tojson }})'>
+<h1 class="text-2xl font-bold text-slate-900">Staffing needs</h1>
+{% set nav = "needs" %}{% include "_schedule_nav.html" %}
+
+<p class="mt-4 max-w-3xl text-sm text-slate-600">
+  Set the shifts you usually run and how many people each needs on each day. A time can follow the day's opening or
+  closing, so season and holiday hours (on <a href="/admin/schedule/hours" class="text-indigo-600 underline">Open hours</a>)
+  move these shifts automatically. The week view shows how many places are filled and can add open shifts for the rest.
+</p>
+
+<section class="mt-6">
+  <div class="flex flex-wrap items-end justify-between gap-2">
+    <div>
+      <h2 class="text-lg font-semibold text-slate-900">Standard shifts</h2>
+      <p class="text-sm text-slate-500">How many people work each shift on each day of the week.</p>
+    </div>
+    <button type="button" @click="add('slot')" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">+ Add shift</button>
+  </div>
+  {{ needs_table(slots, "slot") }}
+</section>
+
+<section class="mt-8">
+  <div class="flex flex-wrap items-end justify-between gap-2">
+    <div>
+      <h2 class="text-lg font-semibold text-slate-900">Hourly minimums</h2>
+      <p class="text-sm text-slate-500">The fewest people in a role who must be on shift for the whole time. A check only; it warns on the schedule but adds no shifts.</p>
+    </div>
+    <button type="button" @click="add('minimum')" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">+ Add minimum</button>
+  </div>
+  {{ needs_table(minimums, "minimum") }}
+</section>
+
+<section class="mt-8">
+  <h2 class="text-lg font-semibold text-slate-900">People needed per hour, regular week</h2>
+  <p class="text-sm text-slate-500">With the regular open hours. Seasons, holidays and special dates change this on their dates.</p>
+  <div class="mt-3 space-y-2 rounded-xl border border-slate-200 bg-white p-4">
+    {% for p in previews %}
+    <div class="grid grid-cols-[9rem_1fr_7rem] items-end gap-3 text-sm">
+      <div>
+        <span class="font-medium text-slate-900">{{ p.label }}</span>
+        <span class="text-xs text-slate-500">{{ p.hours_label }}</span>
+      </div>
+      <div class="flex h-9 items-end gap-0.5" title="People needed each hour from {{ p.window_start.strftime('%I%p').lstrip('0').lower() }}">
+        {% for n in p.needed %}
+        <div class="relative flex h-full flex-1 items-end">
+          <span class="block w-full rounded-t {% if n %}bg-indigo-400{% else %}bg-slate-100{% endif %}" style="height: {{ [((n / max_needed) * 100)|round|int, 6]|max }}%"></span>
+          {% if n %}<span class="absolute inset-x-0 bottom-0 text-center text-[10px] font-semibold text-white">{{ n }}</span>{% endif %}
+        </div>
+        {% endfor %}
+      </div>
+      <div class="text-right text-xs tabular-nums text-slate-500">{{ p.people }} shift{{ 's' if p.people != 1 }} · {{ '%g'|format(p.people_hours|round(1)) }}h</div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- Add / edit dialog -->
+<div x-show="dlg" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
+     @keydown.escape.window="dlg = false">
+  <div class="max-h-full w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" @click.outside="dlg = false">
+    <h2 class="text-lg font-semibold text-slate-900"
+        x-text="(f.id ? 'Edit ' : 'Add ') + (f.kind === 'slot' ? 'standard shift' : 'hourly minimum')"></h2>
+    <form method="post" action="/admin/schedule/needs/save" class="mt-4 space-y-4 text-sm">
+      <input type="hidden" name="kind" :value="f.kind">
+      <input type="hidden" name="id" :value="f.id">
+      <label class="block">
+        <span class="text-xs font-medium text-slate-500">Role</span>
+        <select name="role" x-model="f.role" required class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5">
+          <option value="">Choose a role</option>
+          {% for r in roles %}<option value="{{ r.value }}">{{ r.label }}</option>{% endfor %}
+        </select>
+      </label>
+
+      <template x-for="edge in ['start', 'end']" :key="edge">
+        <div>
+          <span class="text-xs font-medium text-slate-500" x-text="edge === 'start' ? 'Starts' : 'Ends'"></span>
+          <div class="mt-1 flex flex-wrap items-center gap-2">
+            <select :name="edge + '_kind'" x-model="f[edge].kind" class="rounded-lg border border-slate-300 px-2 py-1.5">
+              <option value="open">At opening</option>
+              <option value="close">At closing</option>
+              <option value="time">At a set time</option>
+            </select>
+            <input type="time" step="900" :name="edge + '_time'" x-model="f[edge].time" x-show="f[edge].kind === 'time'"
+                   :required="f[edge].kind === 'time'" class="rounded-lg border border-slate-300 px-2 py-1.5">
+            <span x-show="f[edge].kind !== 'time'" class="flex items-center gap-1.5">
+              <select x-model.number="f[edge].offset" :name="edge + '_offset'" class="rounded-lg border border-slate-300 px-2 py-1.5">
+                <template x-for="o in offsets" :key="o">
+                  <option :value="o" x-text="offsetLabel(o)" :selected="o === f[edge].offset"></option>
+                </template>
+              </select>
+            </span>
+          </div>
+        </div>
+      </template>
+      <p class="-mt-2 text-xs text-slate-500">An end at or before the start runs past midnight. On a day the business is closed, shifts tied to opening or closing are skipped; set-time shifts still apply unless that date is set to Closed.</p>
+
+      <div>
+        <span class="text-xs font-medium text-slate-500" x-text="f.kind === 'slot' ? 'People on this shift' : 'At least this many on shift'"></span>
+        <div class="mt-1 grid grid-cols-7 gap-1.5">
+          <template x-for="wd in order" :key="wd">
+            <label class="block text-center">
+              <span class="text-xs text-slate-500" x-text="dayNames[wd]"></span>
+              <input type="number" min="0" max="50" :name="'count_' + wd" x-model.number="f.counts[wd]"
+                     class="mt-0.5 block w-full rounded-lg border border-slate-300 px-1 py-1.5 text-center">
+            </label>
+          </template>
+        </div>
+      </div>
+
+      <label class="block" x-show="f.kind === 'slot'">
+        <span class="text-xs font-medium text-slate-500">Note (optional, copied onto the shifts it creates)</span>
+        <input type="text" name="note" maxlength="80" x-model="f.note" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5">
+      </label>
+
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <div>
+          <button type="button" x-show="f.id && !confirmDelete" @click="confirmDelete = true" class="rounded-lg px-3 py-2 text-red-600 hover:bg-red-50">Delete…</button>
+          <button type="submit" form="needs-delete-form" x-show="f.id && confirmDelete" x-cloak
+                  class="rounded-lg bg-red-600 px-3 py-2 font-medium text-white hover:bg-red-500">Delete</button>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" @click="dlg = false" class="rounded-lg px-4 py-2 text-slate-600 hover:bg-slate-100">Cancel</button>
+          <button class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Save</button>
+        </div>
+      </div>
+    </form>
+    <form id="needs-delete-form" method="post" action="/admin/schedule/needs/delete" class="hidden">
+      <input type="hidden" name="kind" :value="f.kind">
+      <input type="hidden" name="id" :value="f.id">
+    </form>
+  </div>
+</div>
+</div>
+
+<script>
+  function needsPage(order) {
+    const blank = kind => ({
+      kind, id: '', role: '', note: '',
+      start: { kind: kind === 'slot' ? 'time' : 'open', time: '16:00', offset: 0 },
+      end: { kind: 'close', time: '23:00', offset: 0 },
+      counts: [0, 0, 0, 0, 0, 0, 0],
+    });
+    return {
+      order,
+      dayNames: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+      // Minutes before (-) or after (+) opening/closing.
+      offsets: [-120, -90, -60, -45, -30, -15, 0, 15, 30, 45, 60, 90, 120],
+      dlg: false,
+      confirmDelete: false,
+      f: blank('slot'),
+      add(kind) { this.f = blank(kind); this.confirmDelete = false; this.dlg = true; },
+      edit(form) {
+        this.f = JSON.parse(JSON.stringify(form));
+        for (const edge of ['start', 'end']) {
+          if (!this.offsets.includes(this.f[edge].offset)) this.offsets.push(this.f[edge].offset);
+        }
+        this.offsets.sort((a, b) => a - b);
+        this.confirmDelete = false;
+        this.dlg = true;
+      },
+      offsetLabel(o) {
+        if (!o) return 'exactly';
+        const h = Math.floor(Math.abs(o) / 60), m = Math.abs(o) % 60;
+        const text = (h ? h + 'h' : '') + (m ? (h ? ' ' : '') + m + 'm' : '');
+        return o < 0 ? text + ' before' : text + ' after';
+      },
+    };
+  }
+</script>
+{% endblock %}

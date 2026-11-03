@@ -18,6 +18,11 @@ the fact (payroll.rest_period_flags is shared), plus conflicts that block
 publishing: a double-booked employee, an inactive or unknown employee, or a
 role the employee doesn't hold.
 
+NEEDS: each day is laid out on that date's open hours (app/hours.py: regular
+week, season, or holiday/special date) and compared with the staffing needs
+(app/staffing.py): which standard shift slots are filled, and where fewer
+people than an hourly minimum are on shift.
+
 COST: an estimate of wages before vacation pay. Paid hours (minus the planned
 break) at the employee's current role rate; weekly overtime allocated
 chronologically per pay week, as payroll does; public holiday hours at premium
@@ -31,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Callable, Optional
 
-from . import paths, payroll, repo, storage
+from . import hours, paths, payroll, repo, staffing, storage
 from .models import (
     Employee, Role, ScheduledShift, ScheduleTemplate, ScheduleWeek, Settings, TemplateShift,
 )
@@ -361,6 +366,24 @@ def apply_template(template: ScheduleTemplate, first_week: date, count: int, eve
     return report
 
 
+def fill_needs(wp: "WeekPlan", settings: Settings, day: Optional[date] = None) -> int:
+    """Add an open shift for every unfilled place in the week's staffing needs
+    (or one day's). Returns how many were added."""
+    new = []
+    for d in wp.days:
+        if day is not None and d.day != day:
+            continue
+        for n in d.needs:
+            hours_long = (n.end - n.start).total_seconds() / 3600.0
+            new += [ScheduledShift(
+                id=repo.new_id(), department=n.slot.department, role_title=n.slot.role_title,
+                start=to_iso(n.start), end=to_iso(n.end), note=n.slot.note,
+                break_minutes=default_break_minutes(hours_long, settings),
+            ) for _ in range(n.missing)]
+    add_shifts(new, settings.overtime.week_start_weekday)
+    return len(new)
+
+
 # --- Week analysis (checks, hours, cost) -------------------------------------
 
 @dataclass
@@ -426,13 +449,34 @@ class DayPlan:
     day: date
     window_start: datetime          # the hours the day's bars are drawn across
     window_end: datetime
-    open_label: str                 # "11a–11p" or "Closed" (Settings > Open hours)
+    open_label: str                 # "11a–11p" or "Closed" (see app/hours.py)
     holiday: Optional[str]
+    business: Optional["hours.DayHours"] = None   # the date's resolved open hours
     hours: float = 0.0
     cost: float = 0.0
     open_count: int = 0
     shift_count: int = 0
     coverage: list[int] = field(default_factory=list)  # people on shift, per hour
+    needed: list[int] = field(default_factory=list)    # people needed, per hour
+    needs: list["staffing.DayNeed"] = field(default_factory=list)
+    gaps: list[str] = field(default_factory=list)      # hourly minimums not met
+
+    @property
+    def needed_total(self) -> int:
+        return sum(n.count for n in self.needs)
+
+    @property
+    def filled_total(self) -> int:
+        return sum(n.filled for n in self.needs)
+
+    @property
+    def missing_total(self) -> int:
+        return sum(n.missing for n in self.needs)
+
+    @property
+    def short_hours(self) -> list[bool]:
+        """Per hour: fewer people on shift than needed."""
+        return [c < n for c, n in zip(self.coverage, self.needed)]
 
     def span(self, p: PlannedShift) -> tuple[float, float]:
         """(left %, width %) of a shift's bar within this day's window."""
@@ -478,7 +522,16 @@ class WeekPlan:
     @property
     def warning_count(self) -> int:
         return (sum(len(p.warnings) for p in self.shifts)
-                + sum(len(r.warnings) for r in self.rows))
+                + sum(len(r.warnings) for r in self.rows)
+                + sum(len(d.gaps) for d in self.days))
+
+    @property
+    def needed_total(self) -> int:
+        return sum(d.needed_total for d in self.days)
+
+    @property
+    def missing_total(self) -> int:
+        return sum(d.missing_total for d in self.days)
 
     @property
     def issues(self) -> list[tuple[str, str, str]]:
@@ -490,6 +543,8 @@ class WeekPlan:
             out += [("warn", where, t) for t in p.warnings]
         for r in self.rows:
             out += [("warn", r.employee.name, t) for t in r.warnings]
+        for d in self.days:
+            out += [("warn", f"{d.day:%a %b} {d.day.day}", t) for t in d.gaps]
         return out
 
     def day_shifts(self, day: date) -> list[PlannedShift]:
@@ -534,27 +589,25 @@ def _plan_shift(s: ScheduledShift, ws: date, emp_by_id: dict[str, Employee],
     )
 
 
-def _day_window(day: date, shifts: list[PlannedShift], settings: Settings) -> tuple[datetime, datetime, str]:
-    """The span a day's bars are drawn across: the open hours and every shift
-    starting that day, widened to whole hours (at least 6)."""
-    od = settings.open_hours.days[day.weekday()]
-    starts = [p.start for p in shifts]
-    ends = [p.end for p in shifts]
-    label = "Closed"
-    if od.is_open:
-        o, c = build_times(day, od.open, od.close)
-        starts.append(o)
-        ends.append(c)
-        label = f"{short_time(o)}–{short_time(c)}"
+def _day_window(dh: "hours.DayHours", shifts: list[PlannedShift],
+                needs: list["staffing.DayNeed"]) -> tuple[datetime, datetime]:
+    """The span a day's bars are drawn across: the open hours, every shift
+    starting that day and every staffing need, widened to whole hours (at
+    least 6)."""
+    starts = [p.start for p in shifts] + [n.start for n in needs]
+    ends = [p.end for p in shifts] + [n.end for n in needs]
+    if dh.is_open:
+        starts.append(dh.open)
+        ends.append(dh.close)
     if not starts:
-        return datetime.combine(day, time(9)), datetime.combine(day, time(17)), label
+        return datetime.combine(dh.day, time(9)), datetime.combine(dh.day, time(17))
     w0 = min(starts).replace(minute=0, second=0)
     w1 = max(ends)
     if w1.minute or w1.second:
         w1 = w1.replace(minute=0, second=0) + timedelta(hours=1)
     if w1 - w0 < timedelta(hours=6):
         w1 = w0 + timedelta(hours=6)
-    return w0, w1, label
+    return w0, w1
 
 
 def analyze_week(week_start: date, settings: Optional[Settings] = None,
@@ -684,13 +737,19 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
                                 f"{pw_start:%b} {pw_start.day} (over 28h)")
     rows.sort(key=lambda r: (r.department.lower(), r.employee.name.lower()))
 
-    # Days: drawing window, totals, and hourly coverage.
+    # Days: open hours, staffing needs, drawing window, totals, coverage.
+    day_hours = hours.days_hours(days, settings)
+    plan = staffing.load()
     day_plans = []
     for d in days:
         todays = [p for p in this_week if p.start.date() == d]
-        w0, w1, label = _day_window(d, todays, settings)
-        dp = DayPlan(day=d, window_start=w0, window_end=w1, open_label=label,
-                     holiday=holidays.get(d))
+        dh = day_hours[d]
+        needs = staffing.day_needs(dh, plan)
+        staffing.match(needs, todays)
+        w0, w1 = _day_window(dh, todays, needs)
+        dp = DayPlan(day=d, window_start=w0, window_end=w1, open_label=dh.label,
+                     holiday=holidays.get(d), business=dh, needs=needs,
+                     gaps=staffing.minimum_gaps(dh, plan, todays))
         dp.hours = sum(p.paid_hours for p in todays)
         dp.cost = sum(p.cost for p in todays)
         dp.open_count = sum(1 for p in todays if p.is_open)
@@ -701,6 +760,7 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
             dp.coverage.append(sum(1 for p in this_week
                                    if not p.is_open and p.start < nxt and p.end > t))
             t = nxt
+        dp.needed = staffing.needed_per_hour(dh, plan, needs, w0, len(dp.coverage))
         day_plans.append(dp)
 
     departments = sorted({r.department for r in rows}

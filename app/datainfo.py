@@ -46,7 +46,7 @@ in the school year); payroll checks their shifts against that rate.
 ### admin.json
 The admin password hash (bcrypt - never plaintext) and the payroll settings
 (break deduction, overtime, dated minimum wage rates, automatic clock-out, the business's
-open hours, and the clock in/out safety window that forgives kiosk mis-taps). Do not edit the hash by
+regular weekly open hours, and the clock in/out safety window that forgives kiosk mis-taps). Do not edit the hash by
 hand; reset the password with:  EmployeeShiftTracker.exe --reset-admin
 
 ### secret.json
@@ -125,6 +125,31 @@ named by department + title. "end" may be the next morning. Shifts made by
 Saved week templates: shifts by day of the week (0 = the week's first day)
 and "HH:MM" times (an end at or before the start is the next morning), with
 or without employees.
+
+### business_hours.json  (optional)
+Open hours beyond the regular week (which is in admin.json): "seasons" replace
+the regular week between two dates (the latest-starting wins where they
+overlap), and "dates" give one date its own setting, keyed "YYYY-MM-DD":
+"mode" is "normal" (usual hours), "closed" (nobody needed) or "custom" (open/
+close). "staff_like" (0=Monday .. 6=Sunday, null = its own weekday) picks which
+weekday's staffing needs apply. Public holidays with no entry keep normal hours.
+    {
+      "seasons": [ { "id": "...", "name": "Summer", "start": "2027-06-15", "end": "2027-09-06",
+                     "days": [ { "open": "10:00", "close": "01:00" }, ...7, Monday first ] } ],
+      "dates": { "2026-12-24": { "name": "Christmas Eve", "mode": "custom",
+                                 "open": "10:00", "close": "17:00", "staff_like": null } }
+    }
+
+### staffing.json  (optional)
+Staffing needs. "slots" are the standard shifts and how many people work each
+on each weekday ("counts", Monday first); "minimums" are the fewest people in a
+role who must be on shift for the whole time (a check only). Times are "HH:MM",
+or "open"/"close" with an optional minute offset ("close+30", "open-15") so
+they follow each date's open hours.
+    { "slots": [ { "id": "...", "department": "Restaurant", "role_title": "Server",
+                   "start": "18:00", "end": "close", "counts": [0,0,0,0,2,2,0], "note": "" } ],
+      "minimums": [ { "id": "...", "department": "Restaurant", "role_title": "Server",
+                      "start": "18:00", "end": "22:00", "counts": [0,0,0,0,2,2,0] } ] }
 
 ### audit.log
 An append-only audit trail, NOT shown anywhere in the app — one compact JSON

@@ -45,7 +45,8 @@
           <div class="font-semibold {% if col.day == today %}text-indigo-800{% else %}text-slate-900{% endif %}">
             {{ col.day.strftime('%a') }} {{ col.day.strftime('%b') }} {{ col.day.day }}{% if col.day == today %} · Today{% endif %}
           </div>
-          {% if col.holiday %}<div class="text-xs font-medium text-rose-600">{{ col.holiday }}</div>{% endif %}
+          <div class="text-xs text-slate-500">{{ col.hours }}</div>
+          {% if col.special %}<div class="text-xs font-medium text-rose-600">{{ col.special }}</div>{% endif %}
         </div>
         <div class="space-y-1.5">
           {% for sh in col.shifts %}
