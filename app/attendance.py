@@ -38,9 +38,10 @@ class AttendanceItem:
     worked_week: Optional[date] = None      # the worked shift's storage week
     clock_in: Optional[datetime] = None
     clock_out: Optional[datetime] = None    # None while still clocked in
-    # on_time, late, upcoming, due, not_in, no_show, unscheduled
+    # on_time, late, upcoming, due, not_in, no_show, sick, excused, unscheduled
     status: str = ""
     flags: list[str] = field(default_factory=list)
+    absence_note: str = ""
 
     @property
     def day(self) -> date:
@@ -67,6 +68,10 @@ class AttendanceItem:
     @property
     def can_add_worked(self) -> bool:
         return self.status == "no_show"
+
+    @property
+    def can_mark_absent(self) -> bool:
+        return self.status in ("no_show", "not_in", "due")
 
     @property
     def can_use_scheduled_end(self) -> bool:
@@ -99,8 +104,9 @@ def week_attendance(week_start: date, settings: Optional[Settings] = None,
     w0 = datetime.combine(week_start, time(0))
     w1 = w0 + timedelta(days=7)
 
+    week = schedule.load_week(week_start)
     planned = [(s, parse_iso(s.start), parse_iso(s.end))
-               for s in schedule.effective_shifts(schedule.load_week(week_start)) if s.employee_id]
+               for s in schedule.effective_shifts(week) if s.employee_id]
     worked: list[tuple[Shift, date, datetime, Optional[datetime]]] = []
     for k in (-1, 0, 1):
         ws = week_start + timedelta(weeks=k)
@@ -131,6 +137,12 @@ def week_attendance(week_start: date, settings: Optional[Settings] = None,
         item = AttendanceItem(employee_id=s.employee_id, name=names.get(s.employee_id, "(unknown)"),
                               scheduled=s, sched_start=ss, sched_end=se)
         j = pair_of_planned.get(i)
+        absence = week.absences.get(s.id)
+        if j is None and absence:
+            item.status = absence.get("reason", "excused")
+            item.absence_note = absence.get("note", "")
+            items.append(item)
+            continue
         if j is None:
             if now < ss:
                 item.status = "upcoming"
@@ -180,6 +192,7 @@ class PersonSummary:
     worked_hours: float = 0.0
     late: int = 0
     no_show: int = 0
+    absent: int = 0                 # sick or excused
     left_early: int = 0
     unscheduled: int = 0
 
@@ -192,6 +205,7 @@ def summarize(items: list[AttendanceItem]) -> list[PersonSummary]:
         p.worked_hours += it.worked_hours
         p.late += it.status == "late"
         p.no_show += it.status == "no_show"
+        p.absent += it.status in ("sick", "excused")
         p.left_early += any(f.startswith("Left") for f in it.flags)
         p.unscheduled += it.status == "unscheduled"
     return sorted(by.values(), key=lambda p: p.name.lower())
@@ -249,3 +263,17 @@ def around_holiday(holiday: date, settings: Optional[Settings] = None,
             first = it
         out[it.employee_id] = (last, first)
     return out
+
+
+ABSENCE_REASONS = ("sick", "excused")
+
+
+def set_absence(week_start: date, shift_id: str, reason: str, note: str = "") -> None:
+    """Record why a scheduled shift wasn't worked ("sick" or "excused"), or
+    clear it with reason "". It then no longer counts as a no-show."""
+    def change(w) -> None:
+        if reason:
+            w.absences[shift_id] = {"reason": reason, "note": note}
+        else:
+            w.absences.pop(shift_id, None)
+    schedule._update_week(week_start, change)

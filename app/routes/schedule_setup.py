@@ -101,6 +101,7 @@ def needs_page(request: Request, ok: str | None = None, err: str | None = None,
         "slots": rows(plan.slots, "slot"), "minimums": rows(plan.minimums, "minimum"),
         "order": order, "weekdays": WEEKDAYS,
         "previews": previews,
+        "employer_cost_percent": plan.employer_cost_percent,
         "budgets": [{"department": d, "amount": plan.budgets.get(d)}
                     for d in sorted({d for d, _t in schedule.role_options(settings, employees)}
                                     | set(plan.budgets), key=str.lower)],
@@ -190,10 +191,17 @@ async def needs_budgets(request: Request, _: bool = Depends(require_admin)):
         if value < 0:
             return redirect("/admin/schedule/needs?err=" + quote_plus(f"{dept}: a budget can't be negative."))
         budgets[dept] = round(value, 2)
+    try:
+        employer = float((form.get("employer_cost_percent") or "0").strip() or 0)
+    except ValueError:
+        employer = -1
+    if not 0 <= employer <= 50:
+        return redirect("/admin/schedule/needs?err=" + quote_plus("Employer costs must be between 0 and 50%."))
     plan = staffing.load()
     plan.budgets = budgets
+    plan.employer_cost_percent = round(employer, 2)
     staffing.save(plan)
-    audit.log("staffing_budgets_saved", "admin", budgets=budgets)
+    audit.log("staffing_budgets_saved", "admin", budgets=budgets, employer_cost_percent=employer)
     return redirect("/admin/schedule/needs?ok=Budgets+saved")
 
 
@@ -378,7 +386,8 @@ def availability_page(request: Request, all: str = "", ok: str | None = None,
             "labels": {wd: availability.day_label(a, wd) for wd in range(7)},
             "form": {"employee_id": e.id, "name": e.name,
                      "days": [d.model_dump() for d in a.days],
-                     "max_hours": "" if a.max_hours is None else a.max_hours, "note": a.note},
+                     "max_hours": "" if a.max_hours is None else a.max_hours,
+                     "min_hours": "" if a.min_hours is None else a.min_hours, "note": a.note},
         })
     names = {e.id: e.name for e in repo.load_employees()}
     cutoff = (now_local().date() - timedelta(days=30)).isoformat()
@@ -406,17 +415,21 @@ async def availability_save(request: Request, _: bool = Depends(require_admin)):
         return _avail_back(err="Choose an employee.")
     try:
         max_hours = form.get("max_hours") or ""
+        min_hours = form.get("min_hours") or ""
         a = Availability(
             days=[AvailabilityDay(mode=form.get(f"mode_{i}") or "any",
                                   start=(form.get(f"start_{i}") or "")[:5],
                                   end=(form.get(f"end_{i}") or "")[:5]) for i in range(7)],
             max_hours=float(max_hours) if max_hours else None,
+            min_hours=float(min_hours) if min_hours else None,
             note=(form.get("note") or "").strip()[:120],
         )
     except (ValidationError, ValueError):
         return _avail_back(err="Give each \"between\" day a start and an end time, and max hours as a number.")
     if a.max_hours is not None and not 0 < a.max_hours <= 100:
         return _avail_back(err="Max hours must be between 1 and 100.")
+    if a.min_hours is not None and not 0 < a.min_hours <= (a.max_hours or 100):
+        return _avail_back(err="Target hours must be above 0 and no more than their max.")
     availability.save_availability(emp.id, a)
     audit.log("availability_saved", "admin", employee_id=emp.id, **a.model_dump())
     return _avail_back(ok=f"Saved {emp.name}'s availability")

@@ -1,22 +1,25 @@
 """
-Admin shift scheduling (see app/schedule.py): the week roster, the day
-timeline, the month overview, and the actions behind them — add/edit/delete
-shifts (optionally repeating weekly), drag on the timeline, copy a week
-forward, week templates, and publishing to the kiosk.
+Admin shift scheduling (see app/schedule.py): the overview, week roster, day
+timeline, month view, templates, version history and printable week, and the
+actions behind them — add/edit/delete shifts (optionally repeating weekly),
+drag on the timeline and the week view, bulk actions, copy a week forward,
+templates and rotations, restoring the previous draft, and publishing.
 """
 
 from __future__ import annotations
 
+import json
 from datetime import date, timedelta
 from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
-from .. import audit, repo, schedule
+from .. import assign, attendance, audit, availability, hours, repo, schedule, schedule_changes
 from ..deps import redirect, require_admin, templates
-from ..models import ScheduledShift
-from ..timeutil import now_local, parse_hhmm, parse_iso, to_iso, week_start_for
+from ..models import ScheduledShift, TemplateShift
+from ..timeutil import format_ampm, now_local, parse_hhmm, parse_iso, to_iso, week_start_for
 
 router = APIRouter(prefix="/admin/schedule")
 
@@ -75,6 +78,8 @@ def week_page(request: Request, week: str | None = None, ok: str | None = None,
     max_cov = max([max(d.coverage + d.needed + [0]) for d in wp.days] + [1])
     return templates.TemplateResponse(request, "admin_schedule.html", {
         "wp": wp, "max_cov": max_cov,
+        "bulk_employees": [{"id": e.id, "name": e.name}
+                           for e in sorted(employees, key=lambda e: e.name.lower()) if e.active],
         "prev_week": ws - timedelta(weeks=1), "next_week": ws + timedelta(weeks=1),
         "today": now_local().date(),
         "this_week": week_start_for(now_local().date(), wsw),
@@ -157,7 +162,7 @@ def candidates_json(request: Request, role: str = "", day: str = "", start: str 
         return JSONResponse({"candidates": []})
     st, en = schedule.build_times(d, start, end)
     return JSONResponse({"candidates": [
-        c.to_json() for c in schedule.candidates(department, title, st, en, brk, shift_id)]})
+        c.to_json() for c in assign.candidates(department, title, st, en, brk, shift_id)]})
 
 
 # --- Shift actions -----------------------------------------------------------
@@ -242,6 +247,8 @@ def shift_save(
         delta = st - parse_iso(old.start)
         length = en - st
         targets = schedule.series_from(old.series_id, parse_iso(old.start), wsw)
+        for ws in {ws for ws, _s in targets}:
+            schedule.snapshot(ws, "editing a repeating shift")
         for ws, s in targets:
             new_start = parse_iso(s.start) + delta
             schedule.replace_shift(ws, s.model_copy(update={
@@ -310,6 +317,8 @@ def shift_delete(
     for w, s in targets:
         by_week.setdefault(w, set()).add(s.id)
     for w, ids in by_week.items():
+        if len(targets) > 1:
+            schedule.snapshot(w, "deleting a repeating shift")
         schedule.remove_shifts(w, ids)
     audit.log("schedule_shift_deleted", "admin", shifts=[s.model_dump() for _, s in targets])
     return _back(return_to, ok="Shift deleted" if len(targets) == 1 else f"{len(targets)} shifts deleted")
@@ -346,7 +355,7 @@ def autofill(request: Request, week: str = Form(...), allow_warnings: str = Form
     ws = _week_from_form(week, settings.overtime.week_start_weekday)
     if ws is None:
         return _back(return_to, err="Invalid week.")
-    report = schedule.autofill(ws, settings, allow_warnings=bool(allow_warnings),
+    report = assign.autofill(ws, settings, allow_warnings=bool(allow_warnings),
                                include_needs=bool(include_needs))
     audit.log("schedule_autofilled", "admin", week=ws.isoformat(),
               allow_warnings=bool(allow_warnings), include_needs=bool(include_needs),
@@ -361,7 +370,7 @@ def autofill_undo(request: Request, week: str = Form(...), return_to: str = Form
     ws = _week_from_form(week, repo.load_settings().overtime.week_start_weekday)
     if ws is None:
         return _back(return_to, err="Invalid week.")
-    n = schedule.undo_autofill(ws)
+    n = assign.undo_autofill(ws)
     audit.log("schedule_autofill_undone", "admin", week=ws.isoformat(), reverted=n)
     return _back(return_to, ok=f"Auto-fill undone: {n} shift(s) are open again")
 
@@ -471,3 +480,277 @@ def template_delete(
     schedule.delete_template(template_id)
     audit.log("schedule_template_deleted", "admin", template_id=t.id, name=t.name)
     return _back(return_to, ok=f"Deleted template \"{t.name}\"")
+
+
+# --- Week view: drag, swap, bulk, restore ------------------------------------
+
+@router.post("/shift/move-to")
+def shift_move_to(request: Request, shift_id: str = Form(...), week: str = Form(...),
+                  day: str = Form(...), employee_id: str = Form(""), duplicate: str = Form(""),
+                  _: bool = Depends(require_admin)):
+    """Drag a shift to another day and/or person on the week view (JSON)."""
+    ws, d = _parse_date(week), _parse_date(day)
+    if ws is None or d is None:
+        return JSONResponse({"error": "Invalid date."}, status_code=400)
+    wsw = repo.load_settings().overtime.week_start_weekday
+    before = schedule.find_shift(ws, shift_id)
+    err = schedule_changes.move_shift(ws, shift_id, d, employee_id or None, bool(duplicate),
+                              repo.load_employees(), wsw)
+    if err:
+        return JSONResponse({"error": err}, status_code=400)
+    audit.log("schedule_shift_copied" if duplicate else "schedule_shift_edited", "admin",
+              shift_id=shift_id, before=before.model_dump() if before else None,
+              day=d.isoformat(), employee_id=employee_id or None)
+    return JSONResponse({"ok": True})
+
+
+@router.post("/shift/swap")
+def shift_swap(request: Request, week: str = Form(...), a: str = Form(...), b: str = Form(...),
+               _: bool = Depends(require_admin)):
+    """Drop one shift on another: swap the people on them (JSON)."""
+    ws = _parse_date(week)
+    if ws is None:
+        return JSONResponse({"error": "Invalid week."}, status_code=400)
+    err = schedule_changes.swap_shifts(ws, a, b, repo.load_employees())
+    if err:
+        return JSONResponse({"error": err}, status_code=400)
+    audit.log("schedule_shifts_swapped", "admin", week=ws.isoformat(), shifts=[a, b])
+    return JSONResponse({"ok": True})
+
+
+@router.post("/bulk")
+def bulk(request: Request, week: str = Form(...), shift_ids: list[str] = Form([]),
+         action: str = Form(...), employee_id: str = Form(""), days: int = Form(0),
+         return_to: str = Form("/admin/schedule"), _: bool = Depends(require_admin)):
+    """One action on the shifts selected on the week view."""
+    settings = repo.load_settings()
+    ws = _parse_date(week)
+    if action in ("earlier", "later"):
+        action, days = "shift", (-1 if action == "earlier" else 1)
+    if ws is None or not shift_ids or action not in ("open", "assign", "delete", "shift"):
+        return _back(return_to, err="Select some shifts and an action.")
+    if action == "shift" and days not in (-7, -1, 1, 7):
+        return _back(return_to, err="Move by a day or a week.")
+    if action == "assign" and not employee_id:
+        return _back(return_to, err="Choose who to assign them to.")
+    done, skipped = schedule_changes.bulk_change(ws, shift_ids, action, repo.load_employees(),
+                                         employee_id, days, settings.overtime.week_start_weekday)
+    audit.log("schedule_bulk_change", "admin", week=ws.isoformat(), bulk_action=action,
+              shift_ids=shift_ids, employee_id=employee_id or None, days=days, done=done)
+    verbs = {"open": "made open", "assign": "assigned", "delete": "deleted", "shift": "moved"}
+    msg = f"{done} shift(s) {verbs[action]}"
+    if skipped:
+        msg += f"; {skipped} skipped (they don't hold that role)"
+    return _back(return_to, ok=msg + ". Restore the previous draft to undo.")
+
+
+@router.post("/restore")
+def restore(request: Request, week: str = Form(...), return_to: str = Form("/admin/schedule"),
+            _: bool = Depends(require_admin)):
+    ws = _week_from_form(week, repo.load_settings().overtime.week_start_weekday)
+    label = schedule.load_week(ws).previous_label if ws else ""
+    if ws is None or not schedule.restore_previous(ws):
+        return _back(return_to, err="There's no earlier draft to restore.")
+    audit.log("schedule_draft_restored", "admin", week=ws.isoformat(), before=label)
+    return _back(return_to, ok=f"Restored the draft from before {label}")
+
+
+@router.post("/employee/release")
+def employee_release(request: Request, employee_id: str = Form(...),
+                     return_to: str = Form("/admin/employees"), _: bool = Depends(require_admin)):
+    """Make an employee's future shifts that no longer work for them open."""
+    emp = repo.get_employee(employee_id)
+    dest = "/admin/employees" if return_to == "/admin/employees" else None
+    if emp is None:
+        msg = "err=" + quote_plus("Unknown employee.")
+        return redirect(f"{dest}?{msg}") if dest else _back(return_to, err="Unknown employee.")
+    n = schedule_changes.release_problem_shifts(emp, now_local(), repo.load_settings().overtime.week_start_weekday)
+    audit.log("schedule_shifts_released", "admin", employee_id=emp.id, count=n)
+    text = f"{n} of {emp.name}'s future shift(s) are now open shifts"
+    return redirect(f"{dest}?ok={quote_plus(text)}") if dest else _back(return_to, ok=text)
+
+
+# --- Version history ---------------------------------------------------------
+
+def _shift_line(s: ScheduledShift, names: dict[str, str]) -> str:
+    st, en = parse_iso(s.start), parse_iso(s.end)
+    who = names.get(s.employee_id, "(unknown)") if s.employee_id else "Open shift"
+    return f"{st:%a %b} {st.day} {schedule.short_time(st)}–{schedule.short_time(en)} · {s.role_title} · {who}"
+
+
+def _diff(old: list[ScheduledShift], new: list[ScheduledShift], names: dict[str, str]) -> dict:
+    added, changed, removed = schedule.compare_versions(old, new)
+    before = {s.id: s for s in old}
+    return {
+        "added": [_shift_line(s, names) for s in sorted(new, key=lambda s: s.start) if s.id in added],
+        "changed": [(_shift_line(before[s.id], names), _shift_line(s, names))
+                    for s in sorted(new, key=lambda s: s.start) if s.id in changed],
+        "removed": [_shift_line(s, names) for s in sorted(removed, key=lambda s: s.start)],
+    }
+
+
+@router.get("/history")
+def history_page(request: Request, week: str | None = None, _: bool = Depends(require_admin)):
+    settings = repo.load_settings()
+    wsw = settings.overtime.week_start_weekday
+    ws = week_start_for(_parse_date(week) or now_local().date(), wsw)
+    w = schedule.load_week(ws)
+    names = {e.id: e.name for e in repo.load_employees()}
+    versions = [(v["published_at"], [ScheduledShift(**s) for s in v["shifts"]]) for v in w.history]
+    if w.published_shifts is not None:
+        versions.append((w.published_at, w.published_shifts))
+    rows, prev = [], []
+    for i, (at, shifts) in enumerate(versions):
+        rows.append({"at": parse_iso(at) if at else None, "count": len(shifts),
+                     "current": w.published_shifts is not None and i == len(versions) - 1,
+                     "diff": _diff(prev, shifts, names) if i else None})
+        prev = shifts
+    draft_diff = _diff(w.published_shifts, w.shifts, names) if w.published_shifts is not None else None
+    return templates.TemplateResponse(request, "admin_schedule_history.html", {
+        "week_start": ws, "week_end": ws + timedelta(days=6),
+        "versions": list(reversed(rows)), "draft_diff": draft_diff,
+        "fmt": lambda dt: f"{dt:%a %b} {dt.day}, {format_ampm(dt)}",
+    })
+
+
+# --- Printable week ----------------------------------------------------------
+
+@router.get("/print")
+def print_week(request: Request, week: str | None = None, version: str = "",
+               _: bool = Depends(require_admin)):
+    """One page to post on the wall: the published version (or the draft)."""
+    settings = repo.load_settings()
+    employees = repo.load_employees()
+    wsw = settings.overtime.week_start_weekday
+    ws = week_start_for(_parse_date(week) or now_local().date(), wsw)
+    w = schedule.load_week(ws)
+    use_draft = version == "draft" or w.published_shifts is None
+    shifts = w.shifts if use_draft else w.published_shifts
+    days = [ws + timedelta(days=i) for i in range(7)]
+    by_id = {e.id: e for e in employees}
+    rows: dict[str, dict] = {}
+    open_by_day: dict[date, list[str]] = {d: [] for d in days}
+    for s in sorted(shifts, key=lambda s: s.start):
+        st, en = parse_iso(s.start), parse_iso(s.end)
+        label = f"{schedule.short_time(st)}–{schedule.short_time(en)}"
+        if not s.employee_id:
+            open_by_day[st.date()].append(f"{label} {s.role_title}")
+            continue
+        e = by_id.get(s.employee_id)
+        row = rows.setdefault(s.employee_id, {
+            "name": e.short_name if e else "(unknown)",
+            "department": e.roles[0].department if e and e.roles else s.department,
+            "days": {d: [] for d in days}, "hours": 0.0,
+            "multi": bool(e and len(e.roles) > 1)})
+        row["days"][st.date()].append(label + (f" {s.role_title}" if row["multi"] else ""))
+        row["hours"] += max(0.0, (en - st).total_seconds() / 3600 - s.break_minutes / 60)
+    groups: dict[str, list[dict]] = {}
+    for r in sorted(rows.values(), key=lambda r: (r["department"].lower(), r["name"].lower())):
+        groups.setdefault(r["department"], []).append(r)
+    dh = hours.days_hours(days, settings)
+    return templates.TemplateResponse(request, "admin_schedule_print.html", {
+        "week_start": ws, "week_end": ws + timedelta(days=6), "days": days,
+        "hours": dh, "groups": groups, "open_by_day": open_by_day,
+        "is_draft": use_draft, "published": w.published_shifts is not None,
+        "printed": now_local(),
+    })
+
+
+# --- Overview ----------------------------------------------------------------
+
+@router.get("/overview")
+def overview_page(request: Request, _: bool = Depends(require_admin)):
+    """The next weeks at a glance, plus what needs attention now."""
+    settings = repo.load_settings()
+    employees = repo.load_employees()
+    wsw = settings.overtime.week_start_weekday
+    today = now_local().date()
+    this_week = week_start_for(today, wsw)
+    weeks = [schedule.analyze_week(this_week + timedelta(weeks=k), settings, employees)
+             for k in range(8)]
+    names = {e.id: e.name for e in employees}
+    horizon = (this_week + timedelta(weeks=8)).isoformat()
+    pending = [{"t": t, "name": names.get(t.employee_id, "(unknown)"),
+                "label": availability.time_off_label(t)}
+               for t in availability.load_time_off()
+               if t.status == "pending" and today.isoformat() <= t.end and t.start < horizon]
+    so_far = [it for it in attendance.week_attendance(this_week, settings, employees)
+              if it.status in ("late", "no_show")]
+    return templates.TemplateResponse(request, "admin_schedule_overview.html", {
+        "weeks": weeks, "this_week": this_week, "pending": pending,
+        "conflicts": schedule_changes.published_conflicts(settings, employees),
+        "late": sum(1 for it in so_far if it.status == "late"),
+        "no_shows": sum(1 for it in so_far if it.status == "no_show"),
+        "next_week": weeks[1],
+    })
+
+
+# --- Templates page and rotations --------------------------------------------
+
+@router.get("/templates")
+def templates_page(request: Request, id: str = "", ok: str | None = None, err: str | None = None,
+                   _: bool = Depends(require_admin)):
+    settings = repo.load_settings()
+    employees = repo.load_employees()
+    tlist = schedule.load_templates()
+    current = next((t for t in tlist if t.id == id), tlist[0] if tlist else None)
+    wsw = settings.overtime.week_start_weekday
+    day_names = [(date(2026, 1, 5) + timedelta(days=(wsw + i) % 7)).strftime("%A") for i in range(7)]
+    return templates.TemplateResponse(request, "admin_schedule_templates.html", {
+        "templates_list": tlist, "current": current, "day_names": day_names,
+        "roles": [{"value": f"{d}||{t}", "label": f"{t} — {d}"}
+                  for d, t in schedule.role_options(settings, employees)],
+        "employees": [{"id": e.id, "name": e.name,
+                       "roles": [f"{r.department}||{r.title}" for r in e.roles]}
+                      for e in sorted(employees, key=lambda e: e.name.lower()) if e.active],
+        "this_week": week_start_for(now_local().date(), wsw),
+        "ok": ok, "err": err,
+    })
+
+
+@router.post("/template/update")
+def template_update(request: Request, template_id: str = Form(...), name: str = Form(...),
+                    shifts_json: str = Form("[]"), _: bool = Depends(require_admin)):
+    """Save an edited template: its name and every shift."""
+    t = schedule.get_template(template_id)
+    back = f"/admin/schedule/templates?id={template_id}"
+    if t is None:
+        return _back("/admin/schedule/templates", err="That template no longer exists.")
+    try:
+        rows = json.loads(shifts_json)
+        shifts = []
+        for r in rows:
+            department, _sep, title = (r.get("role") or "").partition("||")
+            if not department or r.get("start") == r.get("end"):
+                raise ValueError
+            shifts.append(TemplateShift(
+                day=int(r["day"]), start=r["start"], end=r["end"], department=department,
+                role_title=title, employee_id=r.get("employee_id") or None,
+                break_minutes=max(0, int(r.get("break_minutes") or 0)),
+                note=(r.get("note") or "").strip()[:80]))
+    except (ValueError, KeyError, TypeError, ValidationError):
+        return _back(back, err="Each shift needs a role and different start and end times.")
+    edited = t.model_copy(update={"name": name.strip()[:60] or t.name, "shifts": shifts})
+    schedule.save_template(edited)
+    audit.log("schedule_template_edited", "admin", template_id=t.id, name=edited.name,
+              shifts=len(shifts))
+    return _back(back, ok=f"Saved \"{edited.name}\" ({len(shifts)} shifts)")
+
+
+@router.post("/template/rotation")
+def template_rotation(request: Request, template_ids: list[str] = Form([]), week: str = Form(...),
+                      count: str = Form("4"), keep_employees: str = Form(""), mode: str = Form("skip"),
+                      return_to: str = Form("/admin/schedule/templates"),
+                      _: bool = Depends(require_admin)):
+    """Apply templates in turn, one per week (A, B, A, B...)."""
+    wsw = repo.load_settings().overtime.week_start_weekday
+    ws = _week_from_form(week, wsw)
+    chosen = [schedule.get_template(i) for i in template_ids if i]
+    args = _fill_args(count, mode, schedule.MAX_FILL_WEEKS)
+    if ws is None or len(chosen) < 2 or None in chosen or args is None:
+        return _back(return_to, err="Choose at least two templates, a start week and how many weeks.")
+    report = schedule.apply_rotation(chosen, ws, args[0], bool(keep_employees), args[1],
+                                     repo.load_employees())
+    audit.log("schedule_rotation_applied", "admin", templates=[t.name for t in chosen],
+              week=ws.isoformat(), weeks=args[0], mode=args[1], created=report.created)
+    return _back(return_to, ok=report.message())

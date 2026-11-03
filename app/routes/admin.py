@@ -13,7 +13,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
-from .. import attendance, audit, payroll, repo, schedule, security, shift_import
+from .. import attendance, audit, payroll, repo, schedule, schedule_changes, security, shift_import
 from ..deps import redirect, require_admin, templates
 from pydantic import ValidationError
 
@@ -150,6 +150,7 @@ def admin_home(request: Request, _: bool = Depends(require_admin)):
             "long_open_shifts": long_open,
             "long_open_hours": repo.LONG_OPEN_HOURS,
             "overdue": overdue,
+            "published_conflicts": schedule_changes.published_conflicts(settings, employees),
             "next_week_status": schedule.week_status(schedule.load_week(
                 week_start_for(today, settings.overtime.week_start_weekday) + timedelta(weeks=1))),
         },
@@ -180,10 +181,22 @@ def employees_page(
             "min_wages": {e.id: _min_wage_today(settings, e, today) for e in employees},
             "min_wage_today": settings.min_wage.in_effect(today),
             "role_catalog": settings.role_catalog,
+            # Future scheduled shifts that no longer work for the employee.
+            "schedule_problems": schedule_changes.employee_problems(
+                employees, now_local(), settings.overtime.week_start_weekday),
             "ok": ok,
             "err": err,
         },
     )
+
+
+def _schedule_note(employee_id: str) -> str:
+    """" — N future scheduled shift(s) need someone else" after an edit."""
+    settings = repo.load_settings()
+    problems = schedule_changes.employee_problems(
+        repo.load_employees(), now_local(), settings.overtime.week_start_weekday)
+    n = len(problems.get(employee_id, []))
+    return f". {n} future scheduled shift(s) now need someone else (see the note above)" if n else ""
 
 
 def _parse_roles(raw: str) -> list[Role]:
@@ -276,8 +289,14 @@ def employee_edit(
 
     employees = repo.load_employees()
     changes: dict[str, list] = {}
+    renamed_roles: list[tuple[tuple[str, str], tuple[str, str]]] = []
     for e in employees:
         if e.id == employee_id:
+            new_by_id = {r.id: r for r in roles}
+            for r in e.roles:
+                n = new_by_id.get(r.id)
+                if n and (n.department, n.title) != (r.department, r.title):
+                    renamed_roles.append(((r.department, r.title), (n.department, n.title)))
             new_first = first_name.strip() or e.first_name
             new_last = last_name.strip() or e.last_name
             new_preferred = preferred_name.strip()
@@ -310,7 +329,14 @@ def employee_edit(
     repo.save_employees(employees)
     if changes:
         audit.log("employee_modified", "admin", employee_id=employee_id, changes=changes)
-    return redirect("/admin/employees?ok=Employee+updated")
+    msg = "Employee updated"
+    if renamed_roles:
+        wsw = repo.load_settings().overtime.week_start_weekday
+        moved = sum(schedule_changes.rename_role(employee_id, old, new, now_local(), wsw)
+                    for old, new in renamed_roles)
+        if moved:
+            msg += f"; {moved} scheduled shift(s) moved to the renamed role"
+    return redirect("/admin/employees?ok=" + quote_plus(msg + _schedule_note(employee_id)))
 
 
 @router.post("/employees/{employee_id}/set-active")
@@ -340,7 +366,7 @@ def employee_set_active(
             first_name=target.first_name, last_name=target.last_name,
         )
     verb = "reactivated" if want_active else "deactivated"
-    return redirect(f"/admin/employees?ok=Employee+{verb}")
+    return redirect("/admin/employees?ok=" + quote_plus(f"Employee {verb}" + _schedule_note(employee_id)))
 
 
 # --- Shifts ------------------------------------------------------------------
@@ -787,6 +813,8 @@ def settings_save(
     auto_clockout_threshold_hours: float = Form(24.0),
     auto_schedule_enabled: str | None = Form(None),
     auto_schedule: list[str] = Form([]),   # 7 "HH:MM" or "", Monday..Sunday
+    auto_follow_open_hours: str | None = Form(None),
+    auto_after_close_minutes: int = Form(60),
     # business open hours, 7 of each, Monday..Sunday (optional; see above)
     open_hours_open: list[str] = Form([]),
     open_hours_close: list[str] = Form([]),
@@ -828,6 +856,8 @@ def settings_save(
             role_catalog_json=role_catalog_json, auto_clockout_enabled=auto_clockout_enabled,
             auto_clockout_threshold_hours=auto_clockout_threshold_hours,
             auto_schedule_enabled=auto_schedule_enabled, auto_schedule=auto_schedule,
+            auto_follow_open_hours=auto_follow_open_hours,
+            auto_after_close_minutes=auto_after_close_minutes,
             open_hours=open_hours,
             clock_safety_enabled=clock_safety_enabled, clock_buffer_minutes=clock_buffer_minutes,
             holiday_enabled=holiday_enabled, holiday_premium_multiplier=holiday_premium_multiplier,
@@ -846,6 +876,7 @@ def _settings_from_form(
     pay_week_weekday, pay_week_start_time, min_wage, role_catalog_json,
     auto_clockout_enabled, auto_clockout_threshold_hours,
     auto_schedule_enabled, auto_schedule, open_hours,
+    auto_follow_open_hours=None, auto_after_close_minutes=60,
     clock_safety_enabled, clock_buffer_minutes,
     holiday_enabled, holiday_premium_multiplier,
 ) -> Settings:
@@ -874,6 +905,8 @@ def _settings_from_form(
             threshold_hours=auto_clockout_threshold_hours,
             schedule_enabled=auto_schedule_enabled is not None,
             schedule=[t.strip()[:5] for t in auto_schedule],
+            follow_open_hours=auto_follow_open_hours is not None,
+            after_close_minutes=max(0, min(600, auto_after_close_minutes)),
         ),
         open_hours=open_hours,
         clock_safety=ClockSafetySettings(

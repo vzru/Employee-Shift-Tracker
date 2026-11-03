@@ -209,6 +209,18 @@
         and flagged "auto clock-out" for review. Times before noon count as after midnight, so Friday 1:00 AM means early Saturday.
         Leave a day blank for no scheduled clock-out. Pick a time after everyone, including closing and cleaning staff, should be gone.
       </p>
+      <label class="mt-3 flex flex-wrap items-center gap-2 text-sm">
+        <input type="checkbox" name="auto_follow_open_hours" {% if s.auto_clockout.follow_open_hours %}checked{% endif %} class="rounded border-slate-300 text-indigo-600">
+        <span class="font-medium text-slate-700">Follow the open hours instead:</span>
+        <span>close at each day's closing time plus</span>
+        <input type="number" name="auto_after_close_minutes" min="0" max="600" step="5" value="{{ s.auto_clockout.after_close_minutes }}"
+               class="w-20 rounded-lg border border-slate-300 px-2 py-1">
+        <span>minutes</span>
+      </label>
+      <p class="mt-1 text-xs text-slate-500">
+        Uses <a href="/admin/schedule/hours" class="text-indigo-600 underline">Schedule &rarr; Open hours</a>, so seasons, holidays and special dates
+        (e.g. closing at 5 PM on Christmas Eve) move the clock-out too. A day with no open hours uses the times below.
+      </p>
       <div class="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2">
         {% for d in range(7) %}
         <label class="flex items-center gap-3 text-sm">

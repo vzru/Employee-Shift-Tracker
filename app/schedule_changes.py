@@ -1,0 +1,225 @@
+"""
+Changes that reach across the schedule: an employee leaving or having a role
+renamed (their future shifts follow or are released as open shifts),
+published shifts that no longer work (time off approved later, a day marked
+closed, an inactive employee), and editing on the week view (drag to move or
+copy, drop on a shift to swap people, bulk actions on selected shifts).
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from typing import Optional
+
+from . import availability, hours, repo, storage
+from .models import Employee, ScheduledShift, ScheduleWeek, Settings
+from .schedule import (
+    _update_week, add_shifts, find_shift, holds_role, load_week, replace_shift,
+    schedule_weeks_on_disk, short_time, snapshot,
+)
+from .timeutil import now_local, parse_iso, to_iso, week_start_for
+
+
+# --- Employees changing, and conflicts with published weeks -----------------
+
+def future_shifts(employee_id: str, since: datetime, wsw: int) -> list[tuple[date, ScheduledShift]]:
+    """The employee's draft shifts starting at or after ``since``."""
+    first = week_start_for(since, wsw)
+    return [(ws, s) for ws in schedule_weeks_on_disk() if ws >= first
+            for s in load_week(ws).shifts
+            if s.employee_id == employee_id and parse_iso(s.start) >= since]
+
+
+def release_problem_shifts(employee: Employee, since: datetime, wsw: int) -> int:
+    """Make the employee's future draft shifts that no longer work for them
+    open shifts: all of them if they're inactive, else those for a role they
+    no longer hold. Returns how many."""
+    def bad(s: ScheduledShift) -> bool:
+        return (s.employee_id == employee.id and parse_iso(s.start) >= since
+                and (not employee.active or holds_role(employee, s.department, s.role_title) is None))
+
+    weeks = {ws for ws, s in future_shifts(employee.id, since, wsw) if bad(s)}
+    count = []
+    for ws in sorted(weeks):
+        def change(w: ScheduleWeek) -> None:
+            w.previous_draft = [s.model_copy() for s in w.shifts]
+            w.previous_label = f"making {employee.name}'s shifts open"
+            for s in w.shifts:
+                if bad(s):
+                    s.employee_id = None
+                    count.append(s.id)
+        _update_week(ws, change)
+    return len(count)
+
+
+def rename_role(employee_id: str, old: tuple[str, str], new: tuple[str, str],
+                since: datetime, wsw: int) -> int:
+    """After an employee's role is renamed or moved to another department,
+    carry the change to their future draft shifts. Returns how many."""
+    weeks = {ws for ws, _s in future_shifts(employee_id, since, wsw)}
+    count = []
+    for ws in sorted(weeks):
+        def change(w: ScheduleWeek) -> None:
+            for s in w.shifts:
+                if (s.employee_id == employee_id and parse_iso(s.start) >= since
+                        and s.department.casefold() == old[0].casefold()
+                        and s.role_title.casefold() == old[1].casefold()):
+                    s.department, s.role_title = new
+                    count.append(s.id)
+        _update_week(ws, change)
+    return len(count)
+
+
+def employee_problems(employees: list[Employee], since: datetime, wsw: int) -> dict[str, list[str]]:
+    """Employee id -> why their future draft shifts need attention: they're
+    inactive, or the shift is for a role they no longer hold."""
+    by_id = {e.id: e for e in employees}
+    out: dict[str, list[str]] = {}
+    first = week_start_for(since, wsw)
+    for ws in schedule_weeks_on_disk():
+        if ws < first:
+            continue
+        for s in load_week(ws).shifts:
+            e = by_id.get(s.employee_id) if s.employee_id else None
+            if e is None or parse_iso(s.start) < since:
+                continue
+            if not e.active:
+                why = "inactive"
+            elif holds_role(e, s.department, s.role_title) is None:
+                why = f"no longer holds {s.role_title} ({s.department})"
+            else:
+                continue
+            out.setdefault(e.id, []).append(why)
+    return out
+
+
+def published_conflicts(settings: Settings, employees: list[Employee],
+                        now: Optional[datetime] = None) -> list[dict]:
+    """Published, upcoming shifts that no longer work: on approved time off,
+    the employee inactive or no longer in the role, or the business closed
+    that day. Staff still see these on the kiosk until the week is fixed and
+    published again."""
+    now = now or now_local()
+    wsw = settings.overtime.week_start_weekday
+    by_id = {e.id: e for e in employees}
+    time_off = [t for t in availability.load_time_off() if t.status == "approved"]
+    bh = hours.load()
+    out = []
+    first = week_start_for(now, wsw)
+    for ws in schedule_weeks_on_disk():
+        if ws < first:
+            continue
+        for s in load_week(ws).published_shifts or []:
+            st, en = parse_iso(s.start), parse_iso(s.end)
+            if st < now:
+                continue
+            reasons = []
+            e = by_id.get(s.employee_id) if s.employee_id else None
+            if s.employee_id and (e is None or not e.active):
+                reasons.append("employee inactive")
+            elif e and holds_role(e, s.department, s.role_title) is None:
+                reasons.append(f"no longer holds {s.role_title}")
+            if s.employee_id and availability.time_off_overlapping(s.employee_id, st, en, time_off):
+                reasons.append("approved time off")
+            dh = hours.day_hours(st.date(), settings, bh)
+            if dh.closed_by_date:
+                reasons.append(f"closed ({dh.source})")
+            if reasons:
+                out.append({"week": ws, "name": e.name if e else "Open shift",
+                            "label": f"{st:%a %b} {st.day} {short_time(st)}–{short_time(en)}",
+                            "role_title": s.role_title, "reasons": reasons})
+    return out
+
+
+# --- Moving shifts on the week view, and bulk actions -----------------------
+
+def move_shift(week: date, shift_id: str, day: date, employee_id: Optional[str],
+               copy: bool, employees: list[Employee], wsw: int) -> Optional[str]:
+    """Drag on the week view: move (or copy) a shift to another day and/or
+    person, keeping its times. ``employee_id`` None makes it open. Returns an
+    error message, or None."""
+    s = find_shift(week, shift_id)
+    if s is None:
+        return "That shift no longer exists."
+    if employee_id:
+        e = next((x for x in employees if x.id == employee_id), None)
+        if e is None or not e.active:
+            return "That employee isn't active."
+        if holds_role(e, s.department, s.role_title) is None:
+            return f"{e.name} doesn't hold the {s.role_title} role."
+    delta = day - parse_iso(s.start).date()
+    moved = s.model_copy(update={
+        "start": to_iso(parse_iso(s.start) + delta), "end": to_iso(parse_iso(s.end) + delta),
+        "employee_id": employee_id or None,
+    })
+    if copy:
+        add_shifts([moved.model_copy(update={"id": repo.new_id(), "series_id": None})], wsw)
+    else:
+        replace_shift(week, moved, wsw)
+    return None
+
+
+def swap_shifts(week: date, id_a: str, id_b: str, employees: list[Employee]) -> Optional[str]:
+    """Swap the people on two shifts of the same week. Each must hold the
+    other's role. Returns an error message, or None."""
+    a, b = find_shift(week, id_a), find_shift(week, id_b)
+    if a is None or b is None:
+        return "That shift no longer exists."
+    by_id = {e.id: e for e in employees}
+    for person, shift in ((a.employee_id, b), (b.employee_id, a)):
+        e = by_id.get(person) if person else None
+        if person and (e is None or holds_role(e, shift.department, shift.role_title) is None):
+            return f"{e.name if e else 'They'} can't work {shift.role_title}."
+
+    def change(w: ScheduleWeek) -> None:
+        for s in w.shifts:
+            if s.id == a.id:
+                s.employee_id = b.employee_id
+            elif s.id == b.id:
+                s.employee_id = a.employee_id
+    _update_week(week, change)
+    return None
+
+
+def bulk_change(week: date, shift_ids: list[str], action: str, employees: list[Employee],
+                employee_id: str = "", days: int = 0, wsw: int = 6) -> tuple[int, int]:
+    """Apply one action to several shifts of a week: "open" (unassign),
+    "assign" (to ``employee_id``, where they hold the role), "delete", or
+    "shift" (move ``days`` earlier/later). Keeps the previous draft. Returns
+    (changed, skipped)."""
+    ids = set(shift_ids)
+    snapshot(week, f"the bulk {action}")
+    e = next((x for x in employees if x.id == employee_id), None)
+    done, skipped, moving = [], [], []
+
+    def change(w: ScheduleWeek) -> None:
+        keep = []
+        for s in w.shifts:
+            if s.id not in ids:
+                keep.append(s)
+                continue
+            if action == "delete":
+                done.append(s.id)
+                continue
+            if action == "open":
+                s.employee_id = None
+            elif action == "assign":
+                if e is None or not e.active or holds_role(e, s.department, s.role_title) is None:
+                    skipped.append(s.id)
+                    keep.append(s)
+                    continue
+                s.employee_id = e.id
+            elif action == "shift":
+                moving.append(s.model_copy(update={
+                    "start": to_iso(parse_iso(s.start) + timedelta(days=days)),
+                    "end": to_iso(parse_iso(s.end) + timedelta(days=days))}))
+                done.append(s.id)
+                continue
+            done.append(s.id)
+            keep.append(s)
+        w.shifts = keep
+    with storage.locked():
+        _update_week(week, change)
+        if moving:
+            add_shifts(moving, wsw)
+    return len(done), len(skipped)

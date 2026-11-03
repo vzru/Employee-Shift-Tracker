@@ -3,7 +3,7 @@
 {% block title %}Schedule{% endblock %}
 {% block footer %}{% endblock %}
 {% block content %}
-<div x-data="{ dept: '' }" class="space-y-4">
+<div x-data="{ dept: '', me: '' }" class="space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h1 class="text-2xl font-bold text-slate-900">Schedule</h1>
@@ -24,6 +24,16 @@
   </div>
 
   {% if published %}
+  <div class="flex flex-wrap items-center gap-3 text-sm">
+    <label class="flex items-center gap-2">
+      <span class="font-medium text-slate-700">Find me</span>
+      <select x-model="me" class="rounded-lg border border-slate-300 px-3 py-2">
+        <option value="">Everyone</option>
+        {% for p in people %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+      </select>
+    </label>
+    {% if removed_count %}<span class="text-slate-500">{{ removed_count }} shift{{ 's' if removed_count != 1 }} removed since the last version.</span>{% endif %}
+  </div>
   {% if departments|length > 1 %}
   <div class="flex flex-wrap gap-2 text-sm">
     <button type="button" @click="dept = ''"
@@ -51,8 +61,10 @@
         <div class="space-y-1.5">
           {% for sh in col.shifts %}
           <div x-show='!dept || dept === {{ sh.department | tojson }}'
-               class="rounded-lg border border-l-4 bg-white px-2.5 py-2 text-sm shadow-sm
+               :class='me && me !== {{ sh.employee_id | tojson }} ? "opacity-30" : (me ? "ring-2 ring-indigo-500" : "")'
+               class="relative rounded-lg border border-l-4 bg-white px-2.5 py-2 text-sm shadow-sm
                       {% if sh.open %}border-dashed border-red-300 border-l-red-500{% else %}border-slate-200 {{ EDGE[dept_color.get(sh.department, 7) % 8] }}{% endif %}">
+            {% if sh.badge %}<span class="absolute right-1.5 top-1.5 rounded px-1.5 text-[10px] font-bold uppercase {% if sh.badge == 'New' %}bg-emerald-100 text-emerald-800{% else %}bg-amber-100 text-amber-800{% endif %}">{{ sh.badge }}</span>{% endif %}
             <div class="text-xs text-slate-500">{{ sh.role_title }}</div>
             <div class="font-semibold tabular-nums text-slate-900">{{ sh.time }}</div>
             {% if sh.open %}

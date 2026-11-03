@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "_schedule_colors.html" import status_pill %}
+{% block title %}Schedule overview{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-bold text-slate-900">Schedule overview</h1>
+{% set nav = "overview" %}{% include "_schedule_nav.html" %}
+
+<!-- Needs attention -->
+{% set nw = next_week %}
+<section class="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+  <a href="/admin/schedule?week={{ nw.week_start.isoformat() }}" class="rounded-xl border bg-white p-4 hover:shadow-sm {% if nw.status in ('empty', 'draft', 'changed') %}border-amber-300{% else %}border-slate-200{% endif %}">
+    <div class="text-xs font-medium uppercase tracking-wide text-slate-500">Next week</div>
+    <div class="mt-1">{{ status_pill(nw.status) }}</div>
+    <div class="mt-1 text-sm text-slate-600">{% if nw.status == 'published' %}Staff can see it.{% elif nw.status == 'changed' %}Has edits staff can't see yet.{% elif nw.status == 'draft' %}Not published yet.{% else %}Not started.{% endif %}</div>
+  </a>
+  <a href="/admin/schedule/attendance" class="rounded-xl border bg-white p-4 hover:shadow-sm {% if no_shows %}border-red-300{% else %}border-slate-200{% endif %}">
+    <div class="text-xs font-medium uppercase tracking-wide text-slate-500">This week so far</div>
+    <div class="mt-1 text-2xl font-bold tabular-nums {% if no_shows %}text-red-700{% else %}text-slate-900{% endif %}">{{ no_shows }} <span class="text-sm font-normal text-slate-500">no-show{{ 's' if no_shows != 1 }}</span></div>
+    <div class="text-sm text-slate-600">{{ late }} late arrival{{ 's' if late != 1 }}</div>
+  </a>
+  <a href="/admin/schedule/availability" class="rounded-xl border bg-white p-4 hover:shadow-sm {% if pending %}border-amber-300{% else %}border-slate-200{% endif %}">
+    <div class="text-xs font-medium uppercase tracking-wide text-slate-500">Time off to decide</div>
+    <div class="mt-1 text-2xl font-bold tabular-nums text-slate-900">{{ pending|length }}</div>
+    <div class="text-sm text-slate-600">pending request{{ 's' if pending|length != 1 }}</div>
+  </a>
+  <div class="rounded-xl border bg-white p-4 {% if conflicts %}border-red-300{% else %}border-slate-200{% endif %}">
+    <div class="text-xs font-medium uppercase tracking-wide text-slate-500">Published shifts that no longer work</div>
+    <div class="mt-1 text-2xl font-bold tabular-nums {% if conflicts %}text-red-700{% else %}text-slate-900{% endif %}">{{ conflicts|length }}</div>
+    <div class="text-sm text-slate-600">{% if conflicts %}e.g. {{ conflicts[0].label }}, {{ conflicts[0].name }}: {{ conflicts[0].reasons|join(', ') }}{% else %}All clear.{% endif %}</div>
+  </div>
+</section>
+
+{% if pending %}
+<section class="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+  <h2 class="font-semibold text-slate-900">Pending time off</h2>
+  <ul class="mt-1 space-y-0.5">{% for p in pending %}<li>{{ p.name }}: {{ p.label }}{% if p.t.reason %} ({{ p.t.reason }}){% endif %}</li>{% endfor %}</ul>
+  <a href="/admin/schedule/availability" class="text-indigo-600 hover:underline">Approve or deny</a>
+</section>
+{% endif %}
+
+<!-- Next 8 weeks -->
+<section class="mt-5 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+  <table class="w-full min-w-[860px] text-sm tabular-nums">
+    <thead>
+      <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+        <th class="px-3 py-2 font-medium">Week</th><th class="px-3 py-2 font-medium">Status</th>
+        <th class="px-3 py-2 text-right font-medium">Shifts</th><th class="px-3 py-2 text-right font-medium">Paid hours</th>
+        <th class="px-3 py-2 text-right font-medium">Labour cost</th><th class="px-3 py-2 text-right font-medium">Needs unfilled</th>
+        <th class="px-3 py-2 text-right font-medium">Open shifts</th><th class="px-3 py-2 font-medium">Problems</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for wp in weeks %}
+      <tr class="border-b border-slate-100 last:border-0 {% if wp.week_start == this_week %}bg-indigo-50/50{% endif %}">
+        <td class="px-3 py-2"><a href="/admin/schedule?week={{ wp.week_start.isoformat() }}" class="font-medium text-indigo-700 hover:underline">{{ wp.week_start.strftime('%b') }} {{ wp.week_start.day }} – {{ wp.week_end.strftime('%b') }} {{ wp.week_end.day }}</a>{% if wp.week_start == this_week %} <span class="text-xs text-slate-500">this week</span>{% endif %}</td>
+        <td class="px-3 py-2">{{ status_pill(wp.status) }}</td>
+        <td class="px-3 py-2 text-right">{{ wp.shifts|length or '–' }}</td>
+        <td class="px-3 py-2 text-right">{{ '%.1f'|format(wp.hours) if wp.shifts else '–' }}</td>
+        <td class="px-3 py-2 text-right">{{ '${:,.0f}'.format(wp.full_cost) if wp.shifts else '–' }}</td>
+        <td class="px-3 py-2 text-right {% if wp.missing_total %}font-semibold text-red-700{% else %}text-slate-300{% endif %}">{{ wp.missing_total or '–' }}</td>
+        <td class="px-3 py-2 text-right {% if wp.open_shifts %}font-semibold text-red-700{% else %}text-slate-300{% endif %}">{{ wp.open_shifts|length or '–' }}</td>
+        <td class="px-3 py-2 text-xs">
+          {% if wp.blocking_count %}<span class="text-red-700">{{ wp.blocking_count }} conflict(s)</span>{% endif %}
+          {% if wp.warning_count %}<span class="text-amber-700">{{ wp.warning_count }} warning(s)</span>{% endif %}
+          {% for dept, cost, budget in wp.over_budget %}<span class="block text-amber-700">{{ dept }} ${{ '{:,.0f}'.format(cost - budget) }} over budget</span>{% endfor %}
+          {% if not (wp.blocking_count or wp.warning_count or wp.over_budget) and wp.shifts %}<span class="text-emerald-700">OK</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+<p class="mt-2 text-xs text-slate-500">Labour cost is wages plus vacation pay and employer costs. Click a week to plan it.</p>
+{% endblock %}

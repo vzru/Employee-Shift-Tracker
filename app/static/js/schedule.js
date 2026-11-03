@@ -28,6 +28,55 @@ function scheduleEditor(cfg) {
     cands: [],
     candLoading: false,
     candTimer: null,
+    selected: [],
+    dragId: null,
+    dropTarget: '',
+    actionError: '',
+
+    // --- Week view: select, drag to move/copy, drop on a shift to swap ---
+    chipClick(ev, id) {
+      if (ev.shiftKey || ev.ctrlKey || ev.metaKey || this.selected.length) this.toggleSelect(id);
+      else this.openEdit(id);
+    },
+    toggleSelect(id) {
+      const i = this.selected.indexOf(id);
+      if (i >= 0) this.selected.splice(i, 1); else this.selected.push(id);
+    },
+    isSelected(id) { return this.selected.includes(id); },
+    dragStart(ev, id) {
+      this.dragId = id;
+      ev.dataTransfer.effectAllowed = 'copyMove';
+      ev.dataTransfer.setData('text/plain', id);
+    },
+    dragEnd() { this.dragId = null; this.dropTarget = ''; },
+    async dropOnCell(ev, day, employeeId) {
+      const id = this.dragId;
+      this.dragEnd();
+      if (!id) return;
+      const s = this.shifts[id];
+      const copy = ev.ctrlKey || ev.altKey;
+      if (!copy && s.date === day && s.employee_id === employeeId) return;
+      await this.post('/admin/schedule/shift/move-to', {
+        shift_id: id, week: s.week, day, employee_id: employeeId, duplicate: copy ? '1' : '',
+      });
+    },
+    async dropOnChip(ev, targetId) {
+      const id = this.dragId;
+      this.dragEnd();
+      if (!id || id === targetId) return;
+      await this.post('/admin/schedule/shift/swap', { week: this.shifts[id].week, a: id, b: targetId });
+    },
+    async post(url, data) {
+      this.actionError = '';
+      try {
+        const r = await fetch(url, { method: 'POST', body: new URLSearchParams(data) });
+        const out = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(out.error || 'That change could not be saved.');
+        window.location.reload();
+      } catch (e) {
+        this.actionError = e.message;
+      }
+    },
 
     // --- Department filter (week roster) ---
     showRow(depts) { return !this.dept || depts.includes(this.dept); },

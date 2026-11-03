@@ -101,9 +101,42 @@ payroll export.
   with no warnings and leaves the rest open for you; it can be told to accept
   warnings. It's a draft (nothing is published) and **Undo auto-fill** makes
   those shifts open again.
-- **Weekly wage budgets** (Staffing needs page): a budget per department; the
-  week view shows each department's estimated wages against it and warns when
-  over, and the month view flags weeks over budget.
+- **Weekly labour budgets** (Staffing needs page): a budget per department,
+  compared with the estimated full labour cost (wages, plus vacation pay, plus
+  an employer-costs % for CPP/EI/EHT); the week view warns when over and the
+  month and overview pages flag those weeks. Shifts under three hours are
+  costed as three (ESA three-hour rule).
+- **Overview** (Schedule > Overview): the next 8 weeks at a glance (status,
+  hours, labour cost, unfilled needs, open shifts, problems), plus what needs
+  attention now: next week unpublished, this week's no-shows, pending time off,
+  and published shifts that no longer work.
+- **Editing the week faster**: drag a shift to another day or person (hold Ctrl
+  to copy), drop it on another shift to swap the people, or Shift-click to
+  select several and make them open, assign them, move them a day, or delete
+  them. Copy forward, templates, rotations, series edits and bulk actions keep
+  the draft as it was: **Restore previous draft** puts it back.
+- **Templates** (Schedule > Templates): edit a template's shifts directly, and
+  apply a **rotation** of 2–4 templates in turn (Week A / Week B).
+- **History and printing**: each week keeps its last 10 published versions,
+  with what changed between them (Schedule > Week > History); **Print** gives
+  a one-page landscape schedule to post.
+- **Checks that follow changes**: shifts on a date marked Closed (or well
+  outside the open hours) are flagged; deactivating someone or renaming their
+  role is reflected on the schedule (renamed roles carry over; shifts that no
+  longer work are listed on the Employees page with a "make them open" button);
+  and the admin home page lists published shifts that no longer work (approved
+  time off, closed day, inactive employee).
+- **Absences**: a no-show can be marked **Sick** or **Excused** on the
+  Attendance page; it then isn't counted as a no-show, and the Holiday pay page
+  shows it as a possible reasonable cause.
+- **Target hours** per employee (Availability page): people under their target
+  are preferred by "who can work it" and auto-fill.
+- **Kiosk**: the staff schedule has **Find me** (highlight one person's
+  shifts) and marks shifts **New** or **Changed** since the previous published
+  version; the clock-in dialog lists the person's shifts for the next 7 days.
+- **Auto clock-out following open hours** (Settings): optionally close open
+  shifts at each day's closing time from Open hours plus a margin, so a short
+  holiday or season closes earlier.
 - **Attendance** (Admin > Schedule > Attendance, admins only, never the kiosk):
   each scheduled shift (as published) beside the shift actually clocked:
   on time, late, left early, stayed late, no-show, or unscheduled, with
@@ -180,6 +213,11 @@ data/
 `business_hours.json` the seasons and holiday/special-date hours,
 `staffing.json` the staffing needs, `availability.json` each person's usual
 availability and `time_off.json` their time off.
+
+If you change Settings > "Week starts on" after data exists, re-file the week
+folders (shifts, breaks and schedules) with
+`.venv\Scripts\python.exe tools\rebucket_weeks.py "path\to\data" --apply`
+(app closed; run without `--apply` first for a dry run).
 
 `/data` is **git-ignored** — real employee names and hours are never pushed.
 

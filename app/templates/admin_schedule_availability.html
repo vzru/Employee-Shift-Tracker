@@ -19,6 +19,7 @@
         <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
           <th class="px-3 py-2 font-medium">Employee</th>
           {% for wd in order %}<th class="px-2 py-2 font-medium">{{ weekdays[wd][:3] }}</th>{% endfor %}
+          <th class="px-2 py-2 text-right font-medium">Target</th>
           <th class="px-2 py-2 text-right font-medium">Max / week</th>
           <th class="px-3 py-2"></th>
         </tr>
@@ -37,18 +38,22 @@
             {{ "Off" if label == "Not available" else ("Any" if label == "Any time" else label) }}
           </td>
           {% endfor %}
+          <td class="px-2 py-2 text-right tabular-nums {% if r.a.min_hours is none %}text-slate-400{% endif %}">
+            {{ '%gh'|format(r.a.min_hours) if r.a.min_hours is not none else '—' }}
+          </td>
           <td class="px-2 py-2 text-right tabular-nums {% if r.a.max_hours is none %}text-slate-400{% endif %}">
             {{ '%gh'|format(r.a.max_hours) if r.a.max_hours is not none else ('28h (student)' if r.employee.student else '—') }}
           </td>
           <td class="px-3 py-2 text-right"><button type="button" @click='editAvail({{ r.form | tojson }})' class="text-indigo-600 hover:underline">Edit</button></td>
         </tr>
         {% else %}
-        <tr><td colspan="10" class="px-3 py-6 text-center text-slate-500">No active employees with a role yet.</td></tr>
+        <tr><td colspan="11" class="px-3 py-6 text-center text-slate-500">No active employees with a role yet.</td></tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
-  <p class="mt-1 text-xs text-slate-500">Everyone is available any time until you set otherwise. Students are always checked against the 28-hour limit.</p>
+  <p class="mt-1 text-xs text-slate-500">Everyone is available any time until you set otherwise. Students are always checked against the 28-hour limit.
+    People under their target hours come first in "who can work it" and auto-fill, after anyone with fewer warnings.</p>
 </section>
 
 <!-- Time off -->
@@ -126,6 +131,10 @@
       <p class="text-xs text-slate-500">An end at or before the start means after midnight.</p>
       <div class="flex flex-wrap gap-3">
         <label class="block">
+          <span class="text-xs font-medium text-slate-500">Target hours a week (optional)</span>
+          <input type="number" name="min_hours" min="1" max="100" step="0.5" x-model="a.min_hours" class="mt-1 block w-32 rounded-lg border border-slate-300 px-2 py-1.5">
+        </label>
+        <label class="block">
           <span class="text-xs font-medium text-slate-500">Max hours a week (optional)</span>
           <input type="number" name="max_hours" min="1" max="100" step="0.5" x-model="a.max_hours" class="mt-1 block w-32 rounded-lg border border-slate-300 px-2 py-1.5">
         </label>
@@ -197,7 +206,7 @@
     return {
       availOpen: false,
       toOpen: false,
-      a: { employee_id: '', name: '', days: Array.from({ length: 7 }, () => ({ mode: 'any', start: '', end: '' })), max_hours: '', note: '' },
+      a: { employee_id: '', name: '', days: Array.from({ length: 7 }, () => ({ mode: 'any', start: '', end: '' })), max_hours: '', min_hours: '', note: '' },
       t: { ...blankTo },
       editAvail(form) { this.a = JSON.parse(JSON.stringify(form)); this.availOpen = true; },
       addTimeOff() { this.t = { ...blankTo }; this.toOpen = true; },

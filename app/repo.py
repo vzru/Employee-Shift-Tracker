@@ -282,7 +282,12 @@ def find_misaligned_week_folders() -> list[str]:
 def scheduled_close(shift: Shift | dict, settings: Settings) -> Optional[datetime]:
     """When the clock-out schedule closes this open shift: the first scheduled
     closing time after it became open (the later of clock-in and opened_at —
-    see Shift.opened_at). None if the schedule is off or has no times."""
+    see Shift.opened_at). None if the schedule is off or has no times.
+
+    With ``follow_open_hours``, the closing time is that business day's close
+    from Schedule > Open hours (seasons, holidays and special dates included)
+    plus ``after_close_minutes``; a day with no open hours falls back to the
+    fixed times."""
     ac = settings.auto_clockout
     if not ac.schedule_enabled:
         return None
@@ -290,6 +295,15 @@ def scheduled_close(shift: Shift | dict, settings: Settings) -> Optional[datetim
     start = parse_iso(get("clock_in"))
     if get("opened_at"):
         start = max(start, parse_iso(get("opened_at")))
+    if ac.follow_open_hours:
+        from . import hours   # here, not at the top: hours -> payroll -> repo
+        bh = hours.load()
+        after = timedelta(minutes=ac.after_close_minutes)
+        # Yesterday's close covers a shift begun after midnight on a late night.
+        for day in (start.date() - timedelta(days=1), start.date()):
+            dh = hours.day_hours(day, settings, bh)
+            if dh.close and dh.close + after > start:
+                return dh.close + after
     return scheduled_clockout_after(start, ac.schedule)
 
 

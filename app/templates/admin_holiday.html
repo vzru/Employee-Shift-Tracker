@@ -124,6 +124,7 @@
           <span class="block {% if it.status == 'no_show' %}text-red-700{% else %}text-slate-500{% endif %}">
             {{ label }}: {{ it.sched_start.strftime('%a %b') }} {{ it.sched_start.day }} —
             {% if it.worked %}worked{% if it.status == 'late' %} (late){% endif %}
+            {% elif it.status in ('sick', 'excused') %}absent ({{ it.status }}{% if it.absence_note %}: {{ it.absence_note }}{% endif %}), which may be a reasonable cause
             {% elif it.status == 'no_show' %}not worked; they may not qualify (the "last and first" rule allows a reasonable cause)
             {% else %}not yet{% endif %}
           </span>

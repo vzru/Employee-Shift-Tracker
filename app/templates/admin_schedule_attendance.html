@@ -9,6 +9,8 @@
     "due": ("Due now", "bg-slate-100 text-slate-700"),
     "not_in": ("Not in yet", "bg-amber-100 text-amber-800"),
     "no_show": ("No-show", "bg-red-100 text-red-700"),
+    "sick": ("Sick", "bg-sky-100 text-sky-800"),
+    "excused": ("Excused", "bg-slate-200 text-slate-700"),
     "unscheduled": ("Unscheduled", "bg-indigo-100 text-indigo-800"),
   } -%}
   <span class="whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {{ styles[status][1] }}">{{ styles[status][0] }}</span>
@@ -39,6 +41,7 @@
         <th class="px-3 py-2 text-right font-medium">Difference</th>
         <th class="px-3 py-2 text-right font-medium">Late</th>
         <th class="px-3 py-2 text-right font-medium">No-shows</th>
+        <th class="px-3 py-2 text-right font-medium">Sick / excused</th>
         <th class="px-3 py-2 text-right font-medium">Left early</th>
         <th class="px-3 py-2 text-right font-medium">Unscheduled</th>
       </tr>
@@ -53,6 +56,7 @@
         <td class="px-3 py-2 text-right {% if diff > 0.05 %}text-indigo-700{% elif diff < -0.05 %}text-amber-700{% else %}text-slate-400{% endif %}">{{ '%+.1f'|format(diff) }}h</td>
         <td class="px-3 py-2 text-right {% if p.late %}font-semibold text-amber-700{% else %}text-slate-300{% endif %}">{{ p.late or '–' }}</td>
         <td class="px-3 py-2 text-right {% if p.no_show %}font-semibold text-red-700{% else %}text-slate-300{% endif %}">{{ p.no_show or '–' }}</td>
+        <td class="px-3 py-2 text-right {% if p.absent %}text-sky-800{% else %}text-slate-300{% endif %}">{{ p.absent or '–' }}</td>
         <td class="px-3 py-2 text-right {% if p.left_early %}font-semibold text-amber-700{% else %}text-slate-300{% endif %}">{{ p.left_early or '–' }}</td>
         <td class="px-3 py-2 text-right {% if p.unscheduled %}font-semibold text-indigo-700{% else %}text-slate-300{% endif %}">{{ p.unscheduled or '–' }}</td>
       </tr>
@@ -91,9 +95,30 @@
           </td>
           <td class="px-2 py-2">
             {{ pill(it.status) }}
+            {% if it.absence_note %}<span class="ml-1 text-xs text-slate-600">· {{ it.absence_note }}</span>{% endif %}
             {% for f in it.flags %}<span class="ml-1 text-xs {% if f.startswith('Left') or f.startswith('Auto') or f.startswith('Scheduled as') %}text-amber-700{% else %}text-slate-600{% endif %}">· {{ f }}</span>{% endfor %}
           </td>
           <td class="whitespace-nowrap px-4 py-2 text-right">
+            {% if it.can_mark_absent %}
+            {% for reason, label in [("sick", "Sick"), ("excused", "Excused")] %}
+            <form method="post" action="/admin/schedule/attendance/absence" class="inline">
+              <input type="hidden" name="week" value="{{ week_start.isoformat() }}">
+              <input type="hidden" name="shift_id" value="{{ it.scheduled.id }}">
+              <input type="hidden" name="reason" value="{{ reason }}">
+              <input type="hidden" name="return_to" value="{{ return_to }}">
+              <button class="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      title="They let you know: not counted as a no-show">{{ label }}</button>
+            </form>
+            {% endfor %}
+            {% endif %}
+            {% if it.status in ("sick", "excused") %}
+            <form method="post" action="/admin/schedule/attendance/absence" class="inline">
+              <input type="hidden" name="week" value="{{ week_start.isoformat() }}">
+              <input type="hidden" name="shift_id" value="{{ it.scheduled.id }}">
+              <input type="hidden" name="return_to" value="{{ return_to }}">
+              <button class="rounded-lg px-2.5 py-1 text-xs text-slate-500 hover:bg-slate-100">Clear</button>
+            </form>
+            {% endif %}
             {% if it.can_add_worked %}
             <form method="post" action="/admin/schedule/attendance/add-worked" class="inline">
               <input type="hidden" name="week" value="{{ week_start.isoformat() }}">

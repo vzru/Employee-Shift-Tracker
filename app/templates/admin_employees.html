@@ -6,6 +6,26 @@
   <a href="/admin" class="text-sm text-indigo-600 hover:underline">&larr; Back to admin</a>
 </div>
 
+{% if schedule_problems %}
+<div class="mt-4 rounded-lg border border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+  <strong>Scheduled shifts that need someone else:</strong>
+  <ul class="mt-1 space-y-1">
+    {% for e in employees if e.id in schedule_problems %}
+    {% set why = schedule_problems[e.id] %}
+    <li class="flex flex-wrap items-center gap-2">
+      <span>{{ e.name }}: {{ why|length }} future shift(s) ({{ why|unique|join(', ') }})</span>
+      <form method="post" action="/admin/schedule/employee/release" class="inline">
+        <input type="hidden" name="employee_id" value="{{ e.id }}">
+        <input type="hidden" name="return_to" value="/admin/employees">
+        <button class="rounded border border-amber-500 bg-white px-2 py-0.5 text-xs font-medium text-amber-900 hover:bg-amber-100">Make them open shifts</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="mt-1 text-xs">Open shifts can then be reassigned on the schedule (try auto-fill). Each affected week can be restored from its week view.</p>
+</div>
+{% endif %}
+
 <!-- Add employee -->
 <div class="mt-4 rounded-xl border border-slate-200 bg-white p-5" x-data='rolesEditor([], {{ role_catalog | tojson }})'>
   <h2 class="font-semibold text-slate-900">Add employee</h2>

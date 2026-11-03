@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from app import attendance, availability, repo, schedule
+from app import assign, attendance, availability, repo, schedule
 from app.models import Availability, AvailabilityDay, ScheduledShift, TimeOff
 
 WEEK = date(2026, 10, 4)       # a past Sunday, so statuses are settled
@@ -86,16 +86,16 @@ class TestCandidates:
             _sched("2026-10-05T09:00:00", "2026-10-05T17:00:00", "e3"),   # 8h this week
         ], WSW)
         start, end = datetime(2026, 10, 6, 10), datetime(2026, 10, 6, 14)
-        names = [c.employee.id for c in schedule.candidates("Restaurant", "Cook", start, end)]
+        names = [c.employee.id for c in assign.candidates("Restaurant", "Cook", start, end)]
         assert names == ["e2", "e3", "e1"]       # free & fewest hours, then e3, busy e1 last
-        e1 = schedule.candidates("Restaurant", "Cook", start, end)[-1]
+        e1 = assign.candidates("Restaurant", "Cook", start, end)[-1]
         assert e1.blockers == ["Already working Tue 8a–12p"]
-        assert schedule.candidates("Restaurant", "Bartender", start, end) == []
+        assert assign.candidates("Restaurant", "Bartender", start, end) == []
 
     def test_overtime_and_rest_warnings(self, setup):
         schedule.add_shifts([_sched(f"2026-10-0{d}T08:00:00", f"2026-10-0{d}T19:00:00", "e1")
                              for d in (4, 5, 6, 7)], WSW)                        # 44h
-        c = next(c for c in schedule.candidates(
+        c = next(c for c in assign.candidates(
             "Restaurant", "Cook", datetime(2026, 10, 8, 2), datetime(2026, 10, 8, 6))
             if c.employee.id == "e1")
         assert "4.0h overtime" in c.warnings
@@ -103,7 +103,7 @@ class TestCandidates:
 
     def test_editing_excludes_itself(self, setup):
         schedule.add_shifts([_sched("2026-10-06T10:00:00", "2026-10-06T14:00:00", "e1", sid="x")], WSW)
-        c = schedule.candidates("Restaurant", "Cook", datetime(2026, 10, 6, 10),
+        c = assign.candidates("Restaurant", "Cook", datetime(2026, 10, 6, 10),
                                 datetime(2026, 10, 6, 14), exclude_id="x")
         assert all(not x.blockers for x in c)
 

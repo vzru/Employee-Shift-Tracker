@@ -93,6 +93,16 @@ def append_json_line(path: Path, obj: Any) -> None:
             os.fsync(fh.fileno())
 
 
+def locked():
+    """The data lock, to hold across several reads and writes that belong
+    together (re-entrant, so the helpers above still work inside it)::
+
+        with storage.locked():
+            ...
+    """
+    return _LOCK
+
+
 def update_json(path: Path, default: Any, mutator) -> Any:
     """
     Atomic read-modify-write under a single lock hold.

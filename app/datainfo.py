@@ -108,7 +108,11 @@ frozen when the week was last published (null = not published). A shift
 with "employee_id": null is an OPEN shift (no one assigned yet). The role is
 named by department + title. "end" may be the next morning. Shifts made by
 "repeat weekly" share a "series_id". "last_autofill" remembers the last
-auto-fill's assignments so it can be undone.
+auto-fill's assignments so it can be undone; "previous_draft" (with
+"previous_label") is the draft before the last bulk change, for "Restore
+previous draft"; "history" keeps the last 10 published versions; "absences"
+records why a scheduled shift wasn't worked ({shift id: {reason: "sick" or
+"excused", note}}).
     {
       "published_at": "2026-11-05T14:12:00",
       "shifts": [
@@ -152,14 +156,14 @@ they follow each date's open hours.
       "minimums": [ { "id": "...", "department": "Restaurant", "role_title": "Server",
                       "start": "18:00", "end": "22:00", "counts": [0,0,0,0,2,2,0] } ],
       "budgets": { "Restaurant": 2600.0 } }
-"budgets" are weekly wage budgets per department (estimated wages before
-vacation pay), compared on the schedule's week view.
+"budgets" are weekly labour budgets per department, compared with the
+estimated full cost: wages, vacation pay and "employer_cost_percent" on top.
 
 ### availability.json  (optional)
 Each employee's usual availability, keyed by employee id: "days" (Monday
 first) are "any", "off" (not available) or "between" a start and end ("HH:MM";
 an end at or before the start is after midnight), plus "max_hours" a week
-(null = no limit) and a "note".
+(null = no limit), "min_hours" (target hours they'd like) and a "note".
     { "a1b2c3d4e5f6": { "days": [ { "mode": "between", "start": "16:00", "end": "22:00" }, ...7 ],
                         "max_hours": 28, "note": "School year" } }
 

@@ -91,6 +91,20 @@ def use_scheduled_end(request: Request, week: str = Form(...), shift_id: str = F
     return _back(return_to, ok="Clock-out set to the scheduled end")
 
 
+@router.post("/attendance/absence")
+def absence(request: Request, week: str = Form(...), shift_id: str = Form(...),
+            reason: str = Form(""), note: str = Form(""),
+            return_to: str = Form("/admin/schedule/attendance"), _: bool = Depends(require_admin)):
+    """Mark why a scheduled shift wasn't worked (sick / excused), or clear it."""
+    ws = _parse_date(week)
+    if ws is None or reason not in ("", *attendance.ABSENCE_REASONS):
+        return _back(return_to, err="Choose sick or excused.")
+    attendance.set_absence(ws, shift_id, reason, note.strip()[:80])
+    audit.log("attendance_absence_set", "admin", week=ws.isoformat(), shift_id=shift_id,
+              reason=reason or None, note=note.strip()[:80])
+    return _back(return_to, ok=f"Marked {reason}" if reason else "Cleared; it counts as a no-show again")
+
+
 @router.post("/attendance/settings")
 def attendance_settings(request: Request, late_grace_minutes: int = Form(5),
                         no_show_minutes: int = Form(30), stayed_late_minutes: int = Form(30),

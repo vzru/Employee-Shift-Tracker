@@ -66,7 +66,7 @@
             <li class="flex items-start justify-between gap-3 px-3 py-1.5" :class="c.id === f.employee_id ? 'bg-indigo-50' : ''">
               <div class="min-w-0">
                 <span class="font-medium" :class="c.ok ? 'text-slate-900' : 'text-slate-400'" x-text="c.name"></span>
-                <span class="text-xs text-slate-500" x-text="'· ' + c.hours + 'h this week'"></span>
+                <span class="text-xs text-slate-500" x-text="'· ' + c.hours + 'h this week' + (c.target ? ' of ' + c.target + 'h wanted' : '')"></span>
                 <template x-for="b in c.blockers" :key="b"><span class="block text-xs text-red-700" x-text="b"></span></template>
                 <template x-for="w in c.warnings" :key="w"><span class="block text-xs text-amber-700" x-text="w"></span></template>
                 <span x-show="c.ok && !c.warnings.length" class="block text-xs text-emerald-700">No issues</span>

@@ -87,6 +87,20 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
             scheduled.setdefault(key, []).append(
                 f"{format_ampm(parse_iso(sh.start))} – {format_ampm(parse_iso(sh.end))}")
 
+    # Each employee's published shifts for the next 7 days (shown in the
+    # clock dialog: times and roles only, as on the public schedule page).
+    now = now_local()
+    upcoming: dict[str, list[dict]] = {}
+    wsw = settings.overtime.week_start_weekday
+    for ws in sorted({week_start_for(now, wsw), week_start_for(now + timedelta(days=7), wsw)}):
+        for sh in schedule.load_week(ws).published_shifts or []:
+            st, en = parse_iso(sh.start), parse_iso(sh.end)
+            if sh.employee_id in active_ids and en > now and st < now + timedelta(days=7):
+                upcoming.setdefault(sh.employee_id, []).append((st, {
+                    "day": f"{st:%a %b} {st.day}", "time": f"{format_ampm(st)} – {format_ampm(en)}",
+                    "role": sh.role_title}))
+    upcoming = {k: [d for _, d in sorted(v, key=lambda t: t[0])] for k, v in upcoming.items()}
+
     cards = []
     for e in employees:
         open_shift = open_map.get(e.id)
@@ -141,6 +155,7 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
         {
             "sections": sections,
             "week_shifts": week_shifts,
+            "upcoming": upcoming,
             "week_label": f"{week_start:%a %b} {week_start.day}, {format_ampm(week_start)}",
             # Value for the datetime-local input default (minute precision).
             "now_value": now_local().strftime(TS_FORMAT_MINUTE),
@@ -169,7 +184,14 @@ def staff_schedule(request: Request, week: str | None = None):
     except ValueError:
         ref = today
     ws = week_start_for(ref, wsw)
-    published = schedule.load_week(ws).published_shifts
+    week = schedule.load_week(ws)
+    published = week.published_shifts
+    # New or changed since the version published before this one.
+    previous = schedule.previous_published(week)
+    added = changed = set()
+    removed: list = []
+    if published is not None and previous is not None:
+        added, changed, removed = schedule.compare_versions(previous, published)
     employees = repo.load_employees()
     names = {e.id: e.short_name for e in employees}
     week_days = [ws + timedelta(days=i) for i in range(7)]
@@ -186,7 +208,9 @@ def staff_schedule(request: Request, week: str | None = None):
                 "department": sh.department, "role_title": sh.role_title,
                 "time": f"{_compact_time(st)} – {_compact_time(en)}",
                 "name": names.get(sh.employee_id, "") if sh.employee_id else "",
+                "employee_id": sh.employee_id or "",
                 "open": sh.employee_id is None, "note": sh.note,
+                "badge": "New" if sh.id in added else ("Changed" if sh.id in changed else ""),
             })
         dh = open_hours[d]
         columns.append({"day": d, "shifts": items,
@@ -194,12 +218,16 @@ def staff_schedule(request: Request, week: str | None = None):
                         "special": dh.source if dh.kind != "regular" else ""})
 
     departments = sorted({sh.department for sh in published or []}, key=str.lower)
+    people = sorted({(sh.employee_id, names.get(sh.employee_id, "")) for sh in published or []
+                     if sh.employee_id}, key=lambda p: p[1].lower())
     return templates.TemplateResponse(request, "kiosk_schedule.html", {
         "week_start": ws, "week_end": ws + timedelta(days=6),
         "prev_week": ws - timedelta(weeks=1), "next_week": ws + timedelta(weeks=1),
         "this_week": week_start_for(today, wsw), "today": today,
         "published": published is not None, "columns": columns,
         "departments": departments,
+        "people": [{"id": i, "name": n} for i, n in people],
+        "removed_count": len(removed),
         "dept_color": schedule.department_colors(settings, employees, departments),
     })
 

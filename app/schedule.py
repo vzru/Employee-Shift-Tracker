@@ -13,6 +13,11 @@ clock-in. The file holds the working draft and, once published, a frozen copy
 until the week is published again. Week templates live in
 data/schedule_templates.json.
 
+HISTORY: publishing keeps the earlier published versions (``history``), so
+staff can see what changed; bulk changes (copy forward, templates, rotations,
+series and bulk edits) keep the draft as it was (``previous_draft``) so it can
+be restored.
+
 CHECKS: a week is checked against the same Ontario rules payroll flags after
 the fact (payroll.rest_period_flags is shared), plus conflicts that block
 publishing: a double-booked employee, an inactive or unknown employee, a
@@ -25,14 +30,18 @@ week, season, or holiday/special date) and compared with the staffing needs
 (app/staffing.py): which standard shift slots are filled, and where fewer
 people than an hourly minimum are on shift.
 
-AUTO-FILL assigns the week's open shifts to the best "who can work it"
-candidate (see candidates), as a draft that can be undone; it never publishes.
+Who can work a shift, and auto-fill, are in app/assign.py; changes that
+reach across weeks (an employee leaving or renamed, published conflicts,
+drag/swap/bulk edits) are in app/schedule_changes.py.
 
 COST: an estimate of wages before vacation pay. Paid hours (minus the planned
 break) at the employee's current role rate; weekly overtime allocated
 chronologically per pay week, as payroll does; public holiday hours at premium
-pay, outside the overtime count. Open shifts are priced at the lowest current
-rate of anyone who holds the role, else the minimum wage.
+pay, outside the overtime count; a shift under three hours is costed as
+three (the ESA three-hour rule). Open shifts are priced at the lowest current
+rate of anyone who holds the role, else the minimum wage. The full labour
+cost adds vacation pay and the employer costs % (Staffing needs page), and
+is what department budgets are compared with.
 """
 
 from __future__ import annotations
@@ -55,6 +64,10 @@ MAX_FILL_WEEKS = 26
 
 # What to do with a target week that already has shifts (copy / template).
 FILL_MODES = ("skip", "add", "replace")
+# Earlier published versions kept per week.
+PUBLISH_HISTORY = 10
+# A shift more than this far outside the day's open hours gets a note.
+OUTSIDE_HOURS_SLACK = timedelta(hours=2)
 
 
 # --- Small helpers -----------------------------------------------------------
@@ -173,8 +186,11 @@ def replace_shift(old_week: date, shift: ScheduledShift, wsw: int) -> None:
             w.shifts = [shift if s.id == shift.id else s for s in w.shifts]
         _update_week(old_week, change)
     else:
-        remove_shifts(old_week, {shift.id})
-        add_shifts([shift], wsw)
+        # Add to the new week before removing from the old, under one lock
+        # hold: a crash in between leaves a duplicate, never a lost shift.
+        with storage.locked():
+            add_shifts([shift], wsw)
+            remove_shifts(old_week, {shift.id})
 
 
 def series_from(series_id: str, start: datetime, wsw: int) -> list[tuple[date, ScheduledShift]]:
@@ -193,22 +209,73 @@ def series_from(series_id: str, start: datetime, wsw: int) -> list[tuple[date, S
 
 # --- Publishing --------------------------------------------------------------
 
+def _archive_published(w: ScheduleWeek) -> None:
+    """Keep the current published version in the week's history."""
+    if w.published_shifts is not None:
+        w.history.append({"published_at": w.published_at,
+                          "shifts": [s.model_dump() for s in w.published_shifts]})
+        w.history = w.history[-PUBLISH_HISTORY:]
+
+
 def publish(week_start: date) -> ScheduleWeek:
     """Freeze the current draft as what the kiosk shows."""
     stamp = to_iso(now_local())
 
     def change(w: ScheduleWeek) -> None:
+        _archive_published(w)
         w.published_at = stamp
         w.published_shifts = [s.model_copy() for s in w.shifts]
     return _update_week(week_start, change)
 
 
 def unpublish(week_start: date) -> ScheduleWeek:
-    """Hide the week from the kiosk again. The draft is kept."""
+    """Hide the week from the kiosk again. The draft is kept, and the
+    published version goes into the history."""
     def change(w: ScheduleWeek) -> None:
+        _archive_published(w)
         w.published_at = None
         w.published_shifts = None
     return _update_week(week_start, change)
+
+
+def previous_published(week: ScheduleWeek) -> Optional[list[ScheduledShift]]:
+    """The version published before the current one, if any."""
+    if not week.history:
+        return None
+    return [ScheduledShift(**s) for s in week.history[-1]["shifts"]]
+
+
+def compare_versions(old: list[ScheduledShift], new: list[ScheduledShift]
+                     ) -> tuple[set[str], set[str], list[ScheduledShift]]:
+    """(ids added in ``new``, ids changed, shifts removed) between versions."""
+    before = {s.id: s for s in old}
+    after_ids = {s.id for s in new}
+    added = {s.id for s in new if s.id not in before}
+    changed = {s.id for s in new if s.id in before and before[s.id] != s}
+    removed = [s for s in old if s.id not in after_ids]
+    return added, changed, removed
+
+
+def snapshot(week_start: date, label: str) -> None:
+    """Keep the draft as it is now, before a bulk change, for restore_previous."""
+    def change(w: ScheduleWeek) -> None:
+        w.previous_draft = [s.model_copy() for s in w.shifts]
+        w.previous_label = label
+    _update_week(week_start, change)
+
+
+def restore_previous(week_start: date) -> bool:
+    """Put back the draft saved before the last bulk change."""
+    done = []
+
+    def change(w: ScheduleWeek) -> None:
+        if w.previous_draft is not None:
+            w.shifts = w.previous_draft
+            w.previous_draft = None
+            w.previous_label = ""
+            done.append(True)
+    _update_week(week_start, change)
+    return bool(done)
 
 
 def changes_since_published(week: ScheduleWeek) -> tuple[set[str], int]:
@@ -268,7 +335,7 @@ class FillReport:
 
 def _fill_week(target: date, planned: list[ScheduledShift], mode: str,
                keep_employees: bool, employees: dict[str, Employee],
-               report: FillReport) -> None:
+               report: FillReport, label: str = "a bulk change") -> None:
     """Add ``planned`` (already dated inside ``target``) to that week. With
     mode "skip" a week that already has shifts is left alone; "add" adds
     alongside; "replace" removes the week's draft shifts first."""
@@ -298,6 +365,8 @@ def _fill_week(target: date, planned: list[ScheduledShift], mode: str,
             busy.setdefault(s.employee_id, []).append(s)
 
     def change(w: ScheduleWeek) -> None:
+        w.previous_draft = [s.model_copy() for s in w.shifts]
+        w.previous_label = label
         if mode == "replace":
             w.shifts = []
         w.shifts.extend(planned)
@@ -319,7 +388,8 @@ def copy_week_forward(source: date, count: int, keep_employees: bool, mode: str,
             "start": to_iso(parse_iso(s.start) + offset),
             "end": to_iso(parse_iso(s.end) + offset),
         }) for s in src]
-        _fill_week(source + offset, planned, mode, keep_employees, by_id, report)
+        _fill_week(source + offset, planned, mode, keep_employees, by_id, report,
+                   label=f"copying the week of {source:%b} {source.day}")
     return report
 
 
@@ -359,25 +429,52 @@ def delete_template(template_id: str) -> None:
     storage.update_json(paths.schedule_templates_file(), default=[], mutator=mutator)
 
 
+def _template_shifts(template: ScheduleTemplate, week: date) -> list[ScheduledShift]:
+    planned = []
+    for t in template.shifts:
+        start, end = build_times(week + timedelta(days=t.day), t.start, t.end)
+        planned.append(ScheduledShift(
+            id=repo.new_id(), employee_id=t.employee_id,
+            department=t.department, role_title=t.role_title,
+            start=to_iso(start), end=to_iso(end),
+            break_minutes=t.break_minutes, note=t.note,
+        ))
+    return planned
+
+
 def apply_template(template: ScheduleTemplate, first_week: date, count: int, every: int,
                    keep_employees: bool, mode: str, employees: list[Employee]) -> FillReport:
     """Lay the template onto ``count`` weeks starting at ``first_week``, every
-    ``every`` weeks (2 = alternate weeks, for an A/B rotation)."""
+    ``every`` weeks (2 = alternate weeks)."""
     report = FillReport()
     by_id = {e.id: e for e in employees}
     for i in range(count):
         target = first_week + timedelta(weeks=i * every)
-        planned = []
-        for t in template.shifts:
-            start, end = build_times(target + timedelta(days=t.day), t.start, t.end)
-            planned.append(ScheduledShift(
-                id=repo.new_id(), employee_id=t.employee_id,
-                department=t.department, role_title=t.role_title,
-                start=to_iso(start), end=to_iso(end),
-                break_minutes=t.break_minutes, note=t.note,
-            ))
-        _fill_week(target, planned, mode, keep_employees, by_id, report)
+        _fill_week(target, _template_shifts(template, target), mode, keep_employees, by_id,
+                   report, label=f'applying template "{template.name}"')
     return report
+
+
+def apply_rotation(templates: list[ScheduleTemplate], first_week: date, count: int,
+                   keep_employees: bool, mode: str, employees: list[Employee]) -> FillReport:
+    """A rotation: week 1 gets the first template, week 2 the second, ...,
+    then round again, for ``count`` weeks (e.g. A/B weeks)."""
+    report = FillReport()
+    by_id = {e.id: e for e in employees}
+    names = " / ".join(t.name for t in templates)
+    for i in range(count):
+        target = first_week + timedelta(weeks=i)
+        t = templates[i % len(templates)]
+        _fill_week(target, _template_shifts(t, target), mode, keep_employees, by_id, report,
+                   label=f"applying the {names} rotation")
+    return report
+
+
+def save_template(template: ScheduleTemplate) -> None:
+    """Replace a template (by id) with an edited copy."""
+    def mutator(current: list[dict]) -> list[dict]:
+        return [template.model_dump() if t.get("id") == template.id else t for t in current]
+    storage.update_json(paths.schedule_templates_file(), default=[], mutator=mutator)
 
 
 def fill_needs(wp: "WeekPlan", settings: Settings, day: Optional[date] = None) -> int:
@@ -416,6 +513,7 @@ class PlannedShift:
     holiday_hours: float = 0.0
     overtime_hours: float = 0.0
     cost: float = 0.0
+    full_cost: float = 0.0          # cost + vacation pay + employer costs
     blocking: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -523,19 +621,21 @@ class WeekPlan:
     removed_count: int = 0
     hours: float = 0.0
     cost: float = 0.0
+    full_cost: float = 0.0
     overtime_hours: float = 0.0
     budgets: dict[str, float] = field(default_factory=dict)   # department -> weekly $
 
     @property
     def cost_by_department(self) -> dict[str, float]:
+        """Full labour cost per department (what budgets are compared with)."""
         out: dict[str, float] = {}
         for p in self.shifts:
-            out[p.shift.department] = out.get(p.shift.department, 0.0) + p.cost
+            out[p.shift.department] = out.get(p.shift.department, 0.0) + p.full_cost
         return out
 
     @property
     def budget_lines(self) -> list[tuple[str, float, float]]:
-        """(department, est. wages, budget) for departments with a budget."""
+        """(department, est. full cost, budget) for departments with a budget."""
         cost = self.cost_by_department
         return [(d, cost.get(d, 0.0), b)
                 for d, b in sorted(self.budgets.items(), key=lambda x: x[0].lower())]
@@ -656,6 +756,9 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
     role_rates = _lowest_role_rates(employees)
     week = load_week(week_start)
     changed_ids, removed = changes_since_published(week)
+    days = [week_start + timedelta(days=i) for i in range(7)]
+    day_hours = hours.days_hours(days, settings)
+    plan = staffing.load()
 
     # Two weeks either side too: rest periods and a pay week can run across
     # the week's edges.
@@ -710,10 +813,16 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
             if ot.enabled:
                 p.overtime_hours = regular - min(regular, max(0.0, ot.weekly_threshold - running))
             running += regular
+    employer = 1 + plan.employer_cost_percent / 100.0
     for p in context:
         base = p.paid_hours - p.holiday_hours - p.overtime_hours
-        p.cost = p.rate * (base + p.overtime_hours * ot.multiplier
+        # Three-hour rule: a shift under 3h is costed as 3h.
+        top_up = (max(0.0, payroll.SHORT_SHIFT_HOURS - p.paid_hours)
+                  if 0 < p.hours < payroll.SHORT_SHIFT_HOURS else 0.0)
+        p.cost = p.rate * (base + top_up + p.overtime_hours * ot.multiplier
                            + p.holiday_hours * hp.premium_multiplier)
+        vacation = p.employee.vacation_pay_percent if p.employee else 4.0
+        p.full_cost = p.cost * (1 + vacation / 100.0) * employer
 
     # Time off and availability.
     avail = availability.load_availability()
@@ -739,7 +848,18 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
     ws_dt = datetime.combine(week_start, time(0))
     rest = payroll.rest_period_flags(intervals, ws_dt, ws_dt + timedelta(days=7),
                                      settings, datetime.max)
+    holders = {(r.department.casefold(), r.title.casefold())
+               for e in employees if e.active for r in e.roles}
     for p in this_week:
+        dh = day_hours[p.start.date()]
+        if dh.closed_by_date:
+            p.warnings.append(f"The business is closed {p.start:%a %b} {p.start.day} ({dh.source})")
+        elif not dh.is_open:
+            p.notes.append(f"Outside open hours ({dh.source}: closed that day)")
+        elif p.start < dh.open - OUTSIDE_HOURS_SLACK or p.end > dh.close + OUTSIDE_HOURS_SLACK:
+            p.notes.append(f"Over 2h outside open hours ({dh.label})")
+        if p.is_open and (p.shift.department.casefold(), p.shift.role_title.casefold()) not in holders:
+            p.warnings.append("No active employee holds this role")
         if p.hours > payroll.EATING_PERIOD_HOURS and p.shift.break_minutes == 0:
             p.warnings.append("Over 5h with no eating period planned")
         if p.employee is not None and not p.is_open:
@@ -753,13 +873,12 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
             p.warnings.append(f"{p.overtime_hours:.1f}h overtime")
         p.warnings.extend(rest.get(p.id, []))
         if 0 < p.hours < payroll.SHORT_SHIFT_HOURS:
-            p.notes.append("Under 3h (three-hour rule may apply)")
+            p.notes.append("Under 3h: costed as 3h (three-hour rule may apply)")
         hday = holidays.get(p.start.date())
         if hday:
             p.notes.append(f"{hday}: public holiday" + (", premium pay" if hp.enabled else ""))
 
     # Rows: every active employee with a role, plus anyone else scheduled.
-    days = [week_start + timedelta(days=i) for i in range(7)]
     scheduled_ids = {p.shift.employee_id for p in this_week if not p.is_open}
     rows: list[EmployeeRow] = []
     for e in employees:
@@ -795,8 +914,6 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
     rows.sort(key=lambda r: (r.department.lower(), r.employee.name.lower()))
 
     # Days: open hours, staffing needs, drawing window, totals, coverage.
-    day_hours = hours.days_hours(days, settings)
-    plan = staffing.load()
     day_plans = []
     for d in days:
         todays = [p for p in this_week if p.start.date() == d]
@@ -830,180 +947,7 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
         changed_count=len(changed_ids), removed_count=removed,
         hours=sum(p.paid_hours for p in this_week),
         cost=sum(p.cost for p in this_week),
+        full_cost=sum(p.full_cost for p in this_week),
         overtime_hours=sum(p.overtime_hours for p in this_week),
         budgets=dict(plan.budgets),
     )
-
-
-# --- Who can take a shift ----------------------------------------------------
-
-@dataclass
-class Candidate:
-    """An employee who holds a shift's role, with what's in the way."""
-    employee: Employee
-    rate: float
-    week_hours: float               # paid hours already scheduled this week
-    blockers: list[str] = field(default_factory=list)   # can't take it
-    warnings: list[str] = field(default_factory=list)   # could, but check
-
-    def to_json(self) -> dict:
-        return {"id": self.employee.id, "name": self.employee.name,
-                "hours": round(self.week_hours, 2), "rate": self.rate,
-                "ok": not self.blockers, "blockers": self.blockers, "warnings": self.warnings}
-
-
-def _new_flags(before: dict[str, list[str]], after: dict[str, list[str]]) -> list[str]:
-    """Rest-rule texts in ``after`` that weren't already in ``before``."""
-    old = [t for texts in before.values() for t in texts]
-    new = []
-    for t in (t for texts in after.values() for t in texts):
-        if t in old:
-            old.remove(t)
-        else:
-            new.append(t)
-    return new
-
-
-def candidates(department: str, role_title: str, start: datetime, end: datetime,
-               break_minutes: int = 0, exclude_id: str = "",
-               settings: Optional[Settings] = None,
-               employees: Optional[list[Employee]] = None) -> list[Candidate]:
-    """Everyone active who holds the role, best first: those who can take the
-    shift, by fewest warnings, then fewest hours this week, then lowest rate;
-    then those who can't. ``exclude_id`` is the shift being edited."""
-    settings = settings or repo.load_settings()
-    employees = employees if employees is not None else repo.load_employees()
-    wsw = settings.overtime.week_start_weekday
-    ws = week_start_for(start, wsw)
-    ws_dt = datetime.combine(ws, time(0))
-    context = [s for k in range(-2, 3) for s in load_week(ws + timedelta(weeks=k)).shifts
-               if s.id != exclude_id and s.employee_id]
-    avail = availability.load_availability()
-    time_off = availability.load_time_off()
-    pw_start = pay_week_start_for(start, settings.pay_week.weekday,
-                                  parse_hhmm(settings.pay_week.start_time))
-    paid = max(0.0, (end - start).total_seconds() / 3600.0 - break_minutes / 60.0)
-    ot = settings.overtime
-
-    out = []
-    for e in employees:
-        role = holds_role(e, department, role_title) if e.active else None
-        if role is None:
-            continue
-        spans = [(parse_iso(s.start), parse_iso(s.end), s) for s in context if s.employee_id == e.id]
-        c = Candidate(employee=e, rate=role.hourly_rate, week_hours=0.0)
-        pay_week_hours = 0.0
-        for a, b, s in spans:
-            hrs = max(0.0, (b - a).total_seconds() / 3600.0 - s.break_minutes / 60.0)
-            if ws_dt <= a < ws_dt + timedelta(days=7):
-                c.week_hours += hrs
-            if pw_start <= a < pw_start + timedelta(days=7):
-                pay_week_hours += hrs
-            if a < end and start < b:
-                c.blockers.append(f"Already working {a:%a} {short_time(a)}–{short_time(b)}")
-        for t in availability.time_off_overlapping(e.id, start, end, time_off):
-            label = availability.time_off_label(t)
-            if t.status == "approved":
-                c.blockers.append(f"On time off: {label}")
-            else:
-                c.warnings.append(f"Time off requested: {label}")
-        why = availability.outside_availability(avail.get(e.id), start, end)
-        if why:
-            c.warnings.append(why)
-        if ot.enabled and pay_week_hours + paid > ot.weekly_threshold:
-            c.warnings.append(f"{pay_week_hours + paid - ot.weekly_threshold:.1f}h overtime")
-        if e.student and pay_week_hours + paid > payroll.STUDENT_WEEKLY_HOURS:
-            c.warnings.append(f"Student: {pay_week_hours + paid:.1f}h this week (over 28h)")
-        a = avail.get(e.id)
-        if a and a.max_hours is not None and c.week_hours + paid > a.max_hours:
-            c.warnings.append(f"Over their max of {a.max_hours:g}h a week")
-        if 0 < role.hourly_rate < settings.min_wage.rate_on(start.date(), student=e.student):
-            c.warnings.append("Rate below minimum wage")
-        intervals = [(a_, b_, s.id) for a_, b_, s in spans]
-        w0, w1 = ws_dt - timedelta(days=7), ws_dt + timedelta(days=14)
-        before = payroll.rest_period_flags({e.id: intervals}, w0, w1, settings, datetime.max)
-        after = payroll.rest_period_flags({e.id: intervals + [(start, end, "_new")]},
-                                          w0, w1, settings, datetime.max)
-        c.warnings.extend(_new_flags(before, after))
-        out.append(c)
-    out.sort(key=lambda c: (bool(c.blockers), len(c.warnings), c.week_hours, c.rate,
-                            c.employee.name.lower()))
-    return out
-
-
-# --- Auto-fill ---------------------------------------------------------------
-
-@dataclass
-class AutofillReport:
-    assigned: list[tuple[str, str]] = field(default_factory=list)    # (shift label, name)
-    left_open: list[tuple[str, str]] = field(default_factory=list)   # (shift label, why)
-    needs_added: int = 0
-
-    def message(self) -> str:
-        total = len(self.assigned) + len(self.left_open)
-        if not total:
-            return "There were no open shifts to fill."
-        text = f"Assigned {len(self.assigned)} of {total} open shift{'s' if total > 1 else ''}"
-        if self.needs_added:
-            text += f" ({self.needs_added} created from unfilled staffing needs)"
-        if self.left_open:
-            text += "; still open: " + "; ".join(f"{label} ({why})" for label, why in self.left_open[:5])
-            if len(self.left_open) > 5:
-                text += f"; and {len(self.left_open) - 5} more"
-        return text + ". Nothing is published until you publish the week."
-
-
-def autofill(week_start: date, settings: Optional[Settings] = None,
-             allow_warnings: bool = False, include_needs: bool = True) -> AutofillReport:
-    """Assign the week's open shifts, earliest first, each to the best
-    candidate who is free (and, unless ``allow_warnings``, has no warnings).
-    Each assignment is saved before the next is chosen, so hours and overlaps
-    add up as it goes. A draft; ``undo_autofill`` reverts it."""
-    settings = settings or repo.load_settings()
-    employees = repo.load_employees()
-    wsw = settings.overtime.week_start_weekday
-    report = AutofillReport()
-    if include_needs:
-        report.needs_added = fill_needs(analyze_week(week_start, settings, employees), settings)
-    batch = []
-    for s in sorted((s for s in load_week(week_start).shifts if s.employee_id is None),
-                    key=lambda s: s.start):
-        st, en = parse_iso(s.start), parse_iso(s.end)
-        label = f"{s.role_title} {st:%a} {short_time(st)}–{short_time(en)}"
-        found = candidates(s.department, s.role_title, st, en, s.break_minutes, s.id,
-                           settings, employees)
-        pick = next((c for c in found if not c.blockers and (allow_warnings or not c.warnings)), None)
-        if pick is None:
-            if not found:
-                why = "no one holds the role"
-            elif all(c.blockers for c in found):
-                why = "everyone is busy or off"
-            else:
-                best = next(c for c in found if not c.blockers)
-                why = f"best fit {best.employee.name}: {best.warnings[0][0].lower()}{best.warnings[0][1:]}"
-            report.left_open.append((label, why))
-            continue
-        replace_shift(week_start, s.model_copy(update={"employee_id": pick.employee.id}), wsw)
-        batch.append({"shift_id": s.id, "employee_id": pick.employee.id})
-        report.assigned.append((label, pick.employee.name))
-
-    def remember(w: ScheduleWeek) -> None:
-        w.last_autofill = batch
-    _update_week(week_start, remember)
-    return report
-
-
-def undo_autofill(week_start: date) -> int:
-    """Make the last auto-fill's shifts open again where they're still
-    assigned as it left them. Returns how many were reverted."""
-    reverted = []
-
-    def change(w: ScheduleWeek) -> None:
-        mine = {b["shift_id"]: b["employee_id"] for b in w.last_autofill}
-        for s in w.shifts:
-            if s.id in mine and s.employee_id == mine[s.id]:
-                s.employee_id = None
-                reverted.append(s.id)
-        w.last_autofill = []
-    _update_week(week_start, change)
-    return len(reverted)

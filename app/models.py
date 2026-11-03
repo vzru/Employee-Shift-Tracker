@@ -256,6 +256,12 @@ class AutoClockoutSettings(BaseModel):
     # threshold above, which stays as a backstop.
     schedule_enabled: bool = False
     schedule: list[str] = Field(default_factory=lambda: [""] * 7)
+    # Instead of the fixed times above, close at each day's closing time from
+    # Schedule > Open hours (seasons, holidays and special dates included)
+    # plus ``after_close_minutes``. Days with no open hours fall back to the
+    # fixed times.
+    follow_open_hours: bool = False
+    after_close_minutes: int = 60
 
     @field_validator("schedule")
     @classmethod
@@ -404,6 +410,15 @@ class ScheduleWeek(BaseModel):
     # The last auto-fill's assignments ({shift_id, employee_id}), so it can
     # be undone.
     last_autofill: list[dict] = Field(default_factory=list)
+    # The draft as it was before the last bulk change (copy forward, template,
+    # rotation, series edit/delete, bulk action), so it can be restored.
+    previous_draft: Optional[list[ScheduledShift]] = None
+    previous_label: str = ""
+    # Earlier published versions, newest last (at most PUBLISH_HISTORY).
+    history: list[dict] = Field(default_factory=list)   # {published_at, shifts}
+    # Why a scheduled shift wasn't worked: shift id -> {reason, note}, reason
+    # "sick" or "excused" (see app/attendance.py).
+    absences: dict[str, dict] = Field(default_factory=dict)
 
 
 class TemplateShift(BaseModel):
@@ -539,8 +554,11 @@ class StaffingMinimum(_Need):
 class StaffingPlan(BaseModel):
     slots: list[StaffingSlot] = Field(default_factory=list)
     minimums: list[StaffingMinimum] = Field(default_factory=list)
-    # Weekly wage budget per department (estimated wages, before vacation pay).
+    # Weekly labour budget per department, compared with the estimated full
+    # cost: wages + vacation pay + employer_cost_percent.
     budgets: dict[str, float] = Field(default_factory=dict)
+    # Employer costs on top of wages and vacation pay (CPP, EI, EHT...), %.
+    employer_cost_percent: float = 0.0
 
 
 # --- Availability and time off (see app/availability.py) ----------------------
@@ -569,6 +587,7 @@ class Availability(BaseModel):
     """An employee's usual availability, Monday=0 .. Sunday=6."""
     days: list[AvailabilityDay] = Field(default_factory=lambda: [AvailabilityDay() for _ in range(7)])
     max_hours: Optional[float] = None   # most hours they want in a week
+    min_hours: Optional[float] = None   # hours they'd like at least (a target)
     note: str = ""
 
     @field_validator("days")

@@ -103,6 +103,20 @@
         </ul>
       </div>
 
+      <!-- Their published shifts for the next 7 days -->
+      <div class="mt-3 rounded-lg border border-slate-200" x-show="(upcoming[emp.employee_id] || []).length">
+        <div class="border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-500">Your upcoming shifts</div>
+        <ul class="max-h-32 divide-y divide-slate-100 overflow-y-auto text-sm">
+          <template x-for="(u, i) in (upcoming[emp.employee_id] || [])" :key="i">
+            <li class="flex items-center justify-between gap-3 px-3 py-1.5">
+              <span class="w-24 shrink-0 font-medium text-slate-700" x-text="u.day"></span>
+              <span class="flex-1 text-slate-600" x-text="u.time"></span>
+              <span class="text-xs text-slate-400" x-text="u.role"></span>
+            </li>
+          </template>
+        </ul>
+      </div>
+
       <form method="post" action="/clock" class="mt-4 space-y-4" @submit="if (!canSubmit) $event.preventDefault()">
         <input type="hidden" name="employee_id" :value="emp.employee_id">
         <input type="hidden" name="role_id" :value="emp.role_id">
@@ -170,6 +184,8 @@
       now: Date.now(),
       // employee_id -> this pay week's shifts (see kiosk._week_shifts).
       weekShifts: {{ week_shifts | tojson }},
+      // employee_id -> their published shifts for the next 7 days.
+      upcoming: {{ upcoming | tojson }},
 
       init() {
         // Re-check the "over 12h" highlight each minute so a shift that crosses

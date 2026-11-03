@@ -6,7 +6,7 @@ from datetime import date
 
 import pytest
 
-from app import availability, repo, schedule, staffing
+from app import assign, availability, repo, schedule, staffing
 from app.models import (
     Availability, AvailabilityDay, OpenHoursDay, ScheduledShift, StaffingPlan, StaffingSlot,
 )
@@ -35,7 +35,7 @@ class TestAutofill:
             _open("2026-11-10T10:00:00", "2026-11-10T14:00:00", "c"),   # overlaps b
             _open("2026-11-11T09:00:00", "2026-11-11T13:00:00", "d", title="Bartender"),
         ], WSW)
-        report = schedule.autofill(WEEK, include_needs=False)
+        report = assign.autofill(WEEK, include_needs=False)
         got = {s.id: s.employee_id for s in schedule.load_week(WEEK).shifts}
         # Ben is cheaper and starts first; then Ana has fewer hours; c overlaps b.
         assert got["a"] == "e2" and got["b"] == "e1" and got["c"] == "e2"
@@ -43,7 +43,7 @@ class TestAutofill:
         assert report.left_open == [("Bartender Wed 9a–1p", "no one holds the role")]
         assert "Assigned 3 of 4" in report.message()
 
-        assert schedule.undo_autofill(WEEK) == 3
+        assert assign.undo_autofill(WEEK) == 3
         assert all(s.employee_id is None for s in schedule.load_week(WEEK).shifts)
         assert schedule.load_week(WEEK).last_autofill == []
 
@@ -52,10 +52,10 @@ class TestAutofill:
             availability.save_availability(e, Availability(
                 days=[AvailabilityDay(mode="off")] + [AvailabilityDay()] * 6))
         schedule.add_shifts([_open("2026-11-09T09:00:00", "2026-11-09T13:00:00", "a")], WSW)
-        report = schedule.autofill(WEEK, include_needs=False)
+        report = assign.autofill(WEEK, include_needs=False)
         assert schedule.load_week(WEEK).shifts[0].employee_id is None
         assert report.left_open[0][1] == "best fit Ben Ode: not available on Mondays"
-        schedule.autofill(WEEK, allow_warnings=True, include_needs=False)
+        assign.autofill(WEEK, allow_warnings=True, include_needs=False)
         assert schedule.load_week(WEEK).shifts[0].employee_id == "e2"
 
     def test_fills_needs_first(self, setup):
@@ -65,17 +65,17 @@ class TestAutofill:
         staffing.save(StaffingPlan(slots=[StaffingSlot(
             id="x", department="Restaurant", role_title="Cook", start="open", end="close",
             counts=[0, 0, 0, 0, 2, 0, 0])]))
-        report = schedule.autofill(WEEK)
+        report = assign.autofill(WEEK)
         assert report.needs_added == 2 and len(report.assigned) == 2
         assert schedule.analyze_week(WEEK).missing_total == 0
 
     def test_undo_skips_shifts_changed_since(self, setup):
         schedule.add_shifts([_open("2026-11-09T09:00:00", "2026-11-09T17:00:00", "a")], WSW)
-        schedule.autofill(WEEK, include_needs=False)
+        assign.autofill(WEEK, include_needs=False)
         s = schedule.load_week(WEEK).shifts[0]
         other = "e1" if s.employee_id == "e2" else "e2"
         schedule.replace_shift(WEEK, s.model_copy(update={"employee_id": other}), WSW)
-        assert schedule.undo_autofill(WEEK) == 0
+        assert assign.undo_autofill(WEEK) == 0
         assert schedule.load_week(WEEK).shifts[0].employee_id == other
 
 
@@ -86,7 +86,7 @@ class TestBudgets:
             id="a", employee_id="e1", department="Restaurant", role_title="Cook",
             start="2026-11-09T09:00:00", end="2026-11-09T15:00:00")], WSW)   # 6h x $20
         wp = schedule.analyze_week(WEEK)
-        assert wp.budget_lines == [("Restaurant", 120.0, 100.0)]
+        assert wp.budget_lines == [("Restaurant", pytest.approx(124.8), 100.0)]   # + 4% vacation pay
         assert wp.over_budget and any("over the $100 weekly budget" in i[2] for i in wp.issues)
 
 
@@ -103,7 +103,7 @@ class TestRoutes:
         assert schedule.load_week(WEEK).shifts[0].employee_id is None
 
     def test_budget_routes(self, admin_client, setup):
-        assert "Weekly wage budgets" in admin_client.get("/admin/schedule/needs").text
+        assert "Weekly labour budgets" in admin_client.get("/admin/schedule/needs").text
         r = admin_client.post("/admin/schedule/needs/budgets",
                               data={"department": ["Restaurant"], "amount": ["$2,500"]})
         assert "Budgets+saved" in r.headers["location"]

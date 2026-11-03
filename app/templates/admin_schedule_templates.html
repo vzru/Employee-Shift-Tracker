@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Schedule templates{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-bold text-slate-900">Templates</h1>
+{% set nav = "templates" %}{% include "_schedule_nav.html" %}
+<p class="mt-4 max-w-3xl text-sm text-slate-600">
+  A template is a week of shifts by weekday, with or without people. Save one from a week (week view &rarr; Templates…),
+  edit it here, and apply it to future weeks, or apply several in turn as a rotation.
+</p>
+
+{% if not templates_list %}
+<div class="mt-6 rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">
+  No templates yet. Open a week you'll reuse and choose <strong>Templates… &rarr; Save this week as a template</strong>.
+</div>
+{% else %}
+<div class="mt-6 grid gap-6 lg:grid-cols-[14rem_1fr]">
+  <nav class="space-y-1 text-sm">
+    {% for t in templates_list %}
+    <a href="/admin/schedule/templates?id={{ t.id }}"
+       class="block rounded-lg px-3 py-2 {% if current and t.id == current.id %}bg-indigo-600 font-medium text-white{% else %}bg-white text-slate-700 hover:bg-slate-50{% endif %}">
+      {{ t.name }} <span class="text-xs opacity-75">· {{ t.shifts|length }}</span></a>
+    {% endfor %}
+  </nav>
+
+  {% if current %}
+  <section x-data='templateEditor({{ current.shifts | tojson }}, {{ employees | tojson }})' class="min-w-0">
+    <form method="post" action="/admin/schedule/template/update" @submit="prepare()" class="rounded-xl border border-slate-200 bg-white p-4 text-sm">
+      <input type="hidden" name="template_id" value="{{ current.id }}">
+      <input type="hidden" name="shifts_json" x-ref="json">
+      <label class="block max-w-xs">
+        <span class="text-xs font-medium text-slate-500">Name</span>
+        <input type="text" name="name" value="{{ current.name }}" maxlength="60" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5">
+      </label>
+      <div class="mt-4 overflow-x-auto">
+        <table class="w-full min-w-[820px]">
+          <thead>
+            <tr class="text-left text-xs uppercase tracking-wide text-slate-500">
+              <th class="py-1 pr-2 font-medium">Day</th><th class="py-1 pr-2 font-medium">Start</th><th class="py-1 pr-2 font-medium">End</th>
+              <th class="py-1 pr-2 font-medium">Role</th><th class="py-1 pr-2 font-medium">Employee</th>
+              <th class="py-1 pr-2 font-medium">Break</th><th class="py-1 pr-2 font-medium">Note</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <template x-for="(r, i) in rows" :key="r.key">
+              <tr>
+                <td class="py-1 pr-2"><select x-model.number="r.day" class="rounded-lg border border-slate-300 px-1.5 py-1">
+                  {% for n in day_names %}<option value="{{ loop.index0 }}">{{ n[:3] }}</option>{% endfor %}</select></td>
+                <td class="py-1 pr-2"><input type="time" step="900" x-model="r.start" class="rounded-lg border border-slate-300 px-1.5 py-1"></td>
+                <td class="py-1 pr-2"><input type="time" step="900" x-model="r.end" class="rounded-lg border border-slate-300 px-1.5 py-1"></td>
+                <td class="py-1 pr-2"><select x-model="r.role" class="w-44 rounded-lg border border-slate-300 px-1.5 py-1">
+                  {% for role in roles %}<option value="{{ role.value }}">{{ role.label }}</option>{% endfor %}</select></td>
+                <td class="py-1 pr-2"><select x-model="r.employee_id" class="w-40 rounded-lg border border-slate-300 px-1.5 py-1">
+                  <option value="">Open shift</option>
+                  <template x-for="e in employeesFor(r.role)" :key="e.id"><option :value="e.id" x-text="e.name" :selected="e.id === r.employee_id"></option></template></select></td>
+                <td class="py-1 pr-2"><input type="number" min="0" step="5" x-model.number="r.break_minutes" class="w-16 rounded-lg border border-slate-300 px-1.5 py-1"></td>
+                <td class="py-1 pr-2"><input type="text" maxlength="80" x-model="r.note" class="w-32 rounded-lg border border-slate-300 px-1.5 py-1"></td>
+                <td class="py-1 text-right"><button type="button" @click="rows.splice(i, 1)" class="text-red-600 hover:underline">Remove</button></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <button type="button" @click="add()" class="text-sm font-medium text-indigo-600 hover:underline">+ Add a shift</button>
+        <div class="flex items-center gap-3">
+          <span class="text-xs text-slate-500" x-text="rows.length + ' shifts'"></span>
+          <button class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Save template</button>
+        </div>
+      </div>
+      <p class="mt-2 text-xs text-slate-500">An end at or before the start runs past midnight. Applying a template never overwrites a week unless you choose "Replace".</p>
+    </form>
+  </section>
+  {% endif %}
+</div>
+
+<!-- Rotation -->
+<section class="mt-8 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+  <h2 class="text-lg font-semibold text-slate-900">Apply a rotation</h2>
+  <p class="text-slate-500">Week 1 gets the first template, week 2 the second, and so on, then round again, e.g. Week A / Week B.</p>
+  <form method="post" action="/admin/schedule/template/rotation" class="mt-3 flex flex-wrap items-end gap-3">
+    <input type="hidden" name="return_to" value="/admin/schedule/templates">
+    {% for i in range(4) %}
+    <label class="block"><span class="text-xs font-medium text-slate-500">Week {{ i + 1 }}{% if i >= 2 %} (optional){% endif %}</span>
+      <select name="template_ids" class="mt-1 block w-40 rounded-lg border border-slate-300 px-2 py-1.5">
+        <option value="">—</option>
+        {% for t in templates_list %}<option value="{{ t.id }}">{{ t.name }}</option>{% endfor %}
+      </select></label>
+    {% endfor %}
+    <label class="block"><span class="text-xs font-medium text-slate-500">Starting the week of</span>
+      <input type="date" name="week" value="{{ this_week.isoformat() }}" class="mt-1 block rounded-lg border border-slate-300 px-2 py-1.5"></label>
+    <label class="block"><span class="text-xs font-medium text-slate-500">For</span>
+      <select name="count" class="mt-1 block rounded-lg border border-slate-300 px-2 py-1.5">
+        {% for n in range(2, 13) %}<option value="{{ n }}" {% if n == 8 %}selected{% endif %}>{{ n }} weeks</option>{% endfor %}
+      </select></label>
+    <label class="flex items-center gap-2 pb-2"><input type="checkbox" name="keep_employees" value="1" checked> Keep employees</label>
+    <select name="mode" class="rounded-lg border border-slate-300 px-2 py-1.5" aria-label="If a week already has shifts">
+      <option value="skip">Skip weeks that have shifts</option>
+      <option value="add">Add alongside</option>
+      <option value="replace">Replace their drafts</option>
+    </select>
+    <button class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Apply rotation</button>
+  </form>
+</section>
+{% endif %}
+
+<script>
+  function templateEditor(shifts, employees) {
+    let n = 0;
+    const row = s => ({
+      key: ++n, day: s.day, start: s.start, end: s.end,
+      role: s.department ? `${s.department}||${s.role_title}` : '',
+      employee_id: s.employee_id || '', break_minutes: s.break_minutes || 0, note: s.note || '',
+    });
+    return {
+      rows: shifts.map(row),
+      employeesFor(role) { return employees.filter(e => e.roles.includes(role)); },
+      add() {
+        // A copy of the last row (same day, times and role), unassigned.
+        const last = this.rows[this.rows.length - 1];
+        const base = last || row({ day: 0, start: '16:00', end: '22:00' });
+        this.rows.push({ ...base, key: ++n, employee_id: '', note: '' });
+      },
+      prepare() {
+        this.$refs.json.value = JSON.stringify(this.rows.map(({ key, ...r }) => r));
+      },
+    };
+  }
+</script>
+{% endblock %}
