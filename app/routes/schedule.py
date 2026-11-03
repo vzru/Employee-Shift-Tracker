@@ -141,6 +141,25 @@ def month_page(request: Request, month: str | None = None, _: bool = Depends(req
     })
 
 
+@router.get("/candidates")
+def candidates_json(request: Request, role: str = "", day: str = "", start: str = "",
+                    end: str = "", break_minutes: str = "0", shift_id: str = "",
+                    _: bool = Depends(require_admin)):
+    """Who can work a shift, best first (the shift dialog's list)."""
+    department, _sep, title = role.partition("||")
+    d = _parse_date(day)
+    try:
+        parse_hhmm(start), parse_hhmm(end)
+        brk = int(break_minutes or 0)
+    except ValueError:
+        return JSONResponse({"candidates": []})
+    if not department or not title or d is None or start == end:
+        return JSONResponse({"candidates": []})
+    st, en = schedule.build_times(d, start, end)
+    return JSONResponse({"candidates": [
+        c.to_json() for c in schedule.candidates(department, title, st, en, brk, shift_id)]})
+
+
 # --- Shift actions -----------------------------------------------------------
 
 @router.post("/shift/save")

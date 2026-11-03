@@ -151,6 +151,22 @@ they follow each date's open hours.
       "minimums": [ { "id": "...", "department": "Restaurant", "role_title": "Server",
                       "start": "18:00", "end": "22:00", "counts": [0,0,0,0,2,2,0] } ] }
 
+### availability.json  (optional)
+Each employee's usual availability, keyed by employee id: "days" (Monday
+first) are "any", "off" (not available) or "between" a start and end ("HH:MM";
+an end at or before the start is after midnight), plus "max_hours" a week
+(null = no limit) and a "note".
+    { "a1b2c3d4e5f6": { "days": [ { "mode": "between", "start": "16:00", "end": "22:00" }, ...7 ],
+                        "max_hours": 28, "note": "School year" } }
+
+### time_off.json  (optional)
+Time off, from "start" to "end" (dates, inclusive). Optional "start_time" /
+"end_time" narrow the first and last day. "status" is approved (blocks
+scheduling), pending (a warning) or denied (ignored).
+    [ { "id": "...", "employee_id": "a1b2c3d4e5f6", "start": "2026-12-01", "end": "2026-12-03",
+        "start_time": "", "end_time": "", "reason": "Trip", "status": "approved",
+        "created_at": "2026-11-02T21:00:00" } ]
+
 ### audit.log
 An append-only audit trail, NOT shown anywhere in the app — one compact JSON
 object per line (JSON Lines), oldest first. Records employee adds/edits/

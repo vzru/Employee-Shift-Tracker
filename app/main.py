@@ -24,6 +24,7 @@ from .routes import admin as admin_routes
 from .routes import kiosk as kiosk_routes
 from .routes import schedule as schedule_routes
 from .routes import schedule_setup as schedule_setup_routes
+from .routes import attendance as attendance_routes
 
 # Loopback only; the port is chosen at runtime (see run()).
 HOST = "127.0.0.1"
@@ -69,6 +70,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_routes.router)
     app.include_router(schedule_routes.router)
     app.include_router(schedule_setup_routes.router)
+    app.include_router(attendance_routes.router)
     return app
 
 

@@ -118,6 +118,17 @@
           <span class="block text-amber-700">Worked {{ name }} ({{ day.strftime('%b') }} {{ day.day }}): {{ '%.2f'|format(hours) }} h, ${{ '%.2f'|format(wages) }} — if paid at premium pay, subtract it from regular <span x-text="view === 'hours' ? 'hours' : 'wages'">hours</span></span>
           {% endif %}
           {% endfor %}
+          {% set lf = around.get(r.employee_id) %}
+          {% if lf %}
+          {% for label, it in [("Last scheduled day before", lf[0]), ("First scheduled day after", lf[1])] if it %}
+          <span class="block {% if it.status == 'no_show' %}text-red-700{% else %}text-slate-500{% endif %}">
+            {{ label }}: {{ it.sched_start.strftime('%a %b') }} {{ it.sched_start.day }} —
+            {% if it.worked %}worked{% if it.status == 'late' %} (late){% endif %}
+            {% elif it.status == 'no_show' %}not worked; they may not qualify (the "last and first" rule allows a reasonable cause)
+            {% else %}not yet{% endif %}
+          </span>
+          {% endfor %}
+          {% endif %}
           {% if out %}<span class="block text-slate-500">Not eligible — no holiday pay in payroll</span>{% endif %}
           {% if r.zero_rate_hours %}<span x-show="view === 'dollars'" x-cloak class="block text-red-700">{{ '%.2f'|format(r.zero_rate_hours) }} h recorded at $0/h — set this person's pay rate on the Employees page (past shifts keep the rate they were worked at)</span>{% endif %}
           {% if r.open_shift_count %}<span class="block text-amber-700">{{ r.open_shift_count }} open shift(s) in window — <span x-text="view === 'hours' ? 'hours' : 'wages'">hours</span> under-counted</span>{% endif %}

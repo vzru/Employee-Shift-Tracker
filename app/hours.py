@@ -62,6 +62,12 @@ def _times(day: date, od: OpenHoursDay) -> tuple[Optional[datetime], Optional[da
     return o, c
 
 
+def hours_label(day: date, od: OpenHoursDay) -> str:
+    """"10a–5p" for a day's open/close, or "Closed"."""
+    o, c = _times(day, od)
+    return f"{_short(o)}–{_short(c)}" if o else "Closed"
+
+
 def season_for(day: date, bh: BusinessHours) -> Optional[Season]:
     """The season covering ``day``; where seasons overlap, the latest-starting."""
     iso = day.isoformat()

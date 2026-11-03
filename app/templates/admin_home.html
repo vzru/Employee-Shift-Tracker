@@ -16,6 +16,19 @@
 </div>
 {% endif %}
 
+{% if overdue %}
+<div class="mt-4 rounded-lg border border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+  <strong>Scheduled but not clocked in:</strong>
+  <ul class="mt-1 list-disc pl-5">
+    {% for o in overdue %}
+    <li>{{ o.name }} — {{ o.role_title }}, due {{ o.start }}
+      ({% if o.no_show %}no-show, {% endif %}{{ o.minutes // 60 ~ 'h ' if o.minutes >= 60 }}{{ o.minutes % 60 }}m ago)</li>
+    {% endfor %}
+  </ul>
+  <a href="/admin/schedule/attendance" class="underline">See attendance</a> to record a forgotten clock-in.
+</div>
+{% endif %}
+
 {% if misaligned_weeks %}
 <div class="mt-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
   <strong>Data warning:</strong> {{ misaligned_weeks|length }} week folder(s) on disk don't match the

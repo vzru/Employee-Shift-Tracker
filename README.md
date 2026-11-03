@@ -83,6 +83,31 @@ payroll export.
   month views show how many places are filled, the day timeline shows people
   needed against people on shift, and one click adds open shifts for every
   unfilled place, ready to assign.
+- **Availability & time off** (Admin > Schedule > Availability): each person's
+  usual availability per weekday (any time, not available, or between set
+  times), the most hours they want a week, and their time off (whole or part
+  days; approved, pending or denied), all entered by an admin. A shift during
+  approved time off blocks publishing; pending time off, shifts outside
+  someone's availability and weeks over their max are warnings. Copy forward
+  and templates leave a shift open rather than assign someone on approved time
+  off.
+- **"Who can work it"**: the shift dialog lists everyone who holds the role,
+  best first: those free, with the fewest warnings (outside availability,
+  overtime, student 28h, max hours, rest rules), then the fewest hours that
+  week, then the lowest rate. One click picks them.
+- **Attendance** (Admin > Schedule > Attendance, admins only, never the kiosk):
+  each scheduled shift (as published) beside the shift actually clocked:
+  on time, late, left early, stayed late, no-show, or unscheduled, with
+  per-person totals of scheduled vs worked hours. A no-show can be recorded as
+  worked at its scheduled times (a forgotten clock-in), and an auto-closed
+  shift can take its scheduled end, each only when you click it. The late and
+  no-show thresholds (default 5 and 30 minutes) are set on that page. The
+  admin home page lists anyone scheduled who hasn't clocked in.
+- **Schedule in payroll and holiday pay**: the payroll preview adds a
+  "Scheduled hrs" column with the difference from hours worked (preview only;
+  the CSV is unchanged), and the Holiday pay page shows each person's last
+  scheduled day before and first after the holiday and whether they worked it,
+  for the "last and first" eligibility rule. You still decide eligibility.
 - **Shift scheduling** (Admin > Schedule): plan shifts weeks ahead, separate
   from the worked shifts payroll pays from. The **week view** lists employees
   by department with each day's shifts as chips (with a mini bar placing the
@@ -143,8 +168,9 @@ data/
 ```
 
 `schedule_templates.json` (in `data/`) holds saved week templates,
-`business_hours.json` the seasons and holiday/special-date hours, and
-`staffing.json` the staffing needs.
+`business_hours.json` the seasons and holiday/special-date hours,
+`staffing.json` the staffing needs, `availability.json` each person's usual
+availability and `time_off.json` their time off.
 
 `/data` is **git-ignored** — real employee names and hours are never pushed.
 

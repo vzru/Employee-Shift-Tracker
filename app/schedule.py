@@ -15,8 +15,10 @@ data/schedule_templates.json.
 
 CHECKS: a week is checked against the same Ontario rules payroll flags after
 the fact (payroll.rest_period_flags is shared), plus conflicts that block
-publishing: a double-booked employee, an inactive or unknown employee, or a
-role the employee doesn't hold.
+publishing: a double-booked employee, an inactive or unknown employee, a
+role the employee doesn't hold, or approved time off (app/availability.py).
+Pending time off, shifts outside someone's availability and weeks over their
+max hours are warnings.
 
 NEEDS: each day is laid out on that date's open hours (app/hours.py: regular
 week, season, or holiday/special date) and compared with the staffing needs
@@ -36,7 +38,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Callable, Optional
 
-from . import hours, paths, payroll, repo, staffing, storage
+from . import availability, hours, paths, payroll, repo, staffing, storage
 from .models import (
     Employee, Role, ScheduledShift, ScheduleTemplate, ScheduleWeek, Settings, TemplateShift,
 )
@@ -225,6 +227,12 @@ def week_status(week: ScheduleWeek) -> str:
     return "changed" if changed or removed else "published"
 
 
+def effective_shifts(week: ScheduleWeek) -> list[ScheduledShift]:
+    """What staff were told: the published version if there is one, else the
+    draft. Used to compare the schedule with the shifts actually worked."""
+    return week.published_shifts if week.published_shifts is not None else week.shifts
+
+
 def published_on(day: date, wsw: int) -> list[ScheduledShift]:
     """Published shifts that start on ``day``, earliest first (for the kiosk)."""
     shifts = load_week(week_start_for(day, wsw)).published_shifts or []
@@ -241,7 +249,7 @@ class FillReport:
     weeks: list[date] = field(default_factory=list)
     skipped_weeks: list[date] = field(default_factory=list)
     # Shifts whose employee couldn't be kept (inactive, no longer holds the
-    # role, or already busy then), saved as open shifts instead.
+    # role, already busy then, or on approved time off), saved as open shifts.
     opened: int = 0
 
     def message(self) -> str:
@@ -265,6 +273,7 @@ def _fill_week(target: date, planned: list[ScheduledShift], mode: str,
     if current.shifts and mode == "skip":
         report.skipped_weeks.append(target)
         return
+    time_off = [t for t in availability.load_time_off() if t.status == "approved"]
     busy: dict[str, list[ScheduledShift]] = {}
     if mode != "replace":
         for s in current.shifts:
@@ -277,7 +286,9 @@ def _fill_week(target: date, planned: list[ScheduledShift], mode: str,
         if not keep_employees:
             s.employee_id = None
         elif (emp is None or not emp.active or holds_role(emp, s.department, s.role_title) is None
-              or any(_overlaps(s, b) for b in busy.get(s.employee_id, []))):
+              or any(_overlaps(s, b) for b in busy.get(s.employee_id, []))
+              or availability.time_off_overlapping(
+                  s.employee_id, parse_iso(s.start), parse_iso(s.end), time_off)):
             s.employee_id = None
             report.opened += 1
         else:
@@ -678,6 +689,22 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
         p.cost = p.rate * (base + p.overtime_hours * ot.multiplier
                            + p.holiday_hours * hp.premium_multiplier)
 
+    # Time off and availability.
+    avail = availability.load_availability()
+    time_off = availability.load_time_off()
+    for p in this_week:
+        if p.is_open or p.employee is None:
+            continue
+        for t in availability.time_off_overlapping(p.shift.employee_id, p.start, p.end, time_off):
+            label = availability.time_off_label(t) + (f" ({t.reason})" if t.reason else "")
+            if t.status == "approved":
+                p.blocking.append(f"On approved time off: {label}")
+            else:
+                p.warnings.append(f"Time off requested (pending): {label}")
+        why = availability.outside_availability(avail.get(p.shift.employee_id), p.start, p.end)
+        if why:
+            p.warnings.append(why)
+
     # ESA warnings and notes on this week's shifts.
     intervals: dict[str, list[tuple[datetime, datetime, str]]] = {}
     for p in assigned:
@@ -735,6 +762,10 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
                 and any(p.week_start == week_start for p in items)):
             row.warnings.append(f"Student: {total:.1f}h in the pay week of "
                                 f"{pw_start:%b} {pw_start.day} (over 28h)")
+    for row in rows:
+        a = avail.get(row.employee.id)
+        if a and a.max_hours is not None and row.hours > a.max_hours + 0.005:
+            row.warnings.append(f"{row.hours:.1f}h is over their max of {a.max_hours:g}h a week")
     rows.sort(key=lambda r: (r.department.lower(), r.employee.name.lower()))
 
     # Days: open hours, staffing needs, drawing window, totals, coverage.
@@ -775,3 +806,99 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
         cost=sum(p.cost for p in this_week),
         overtime_hours=sum(p.overtime_hours for p in this_week),
     )
+
+
+# --- Who can take a shift ----------------------------------------------------
+
+@dataclass
+class Candidate:
+    """An employee who holds a shift's role, with what's in the way."""
+    employee: Employee
+    rate: float
+    week_hours: float               # paid hours already scheduled this week
+    blockers: list[str] = field(default_factory=list)   # can't take it
+    warnings: list[str] = field(default_factory=list)   # could, but check
+
+    def to_json(self) -> dict:
+        return {"id": self.employee.id, "name": self.employee.name,
+                "hours": round(self.week_hours, 2), "rate": self.rate,
+                "ok": not self.blockers, "blockers": self.blockers, "warnings": self.warnings}
+
+
+def _new_flags(before: dict[str, list[str]], after: dict[str, list[str]]) -> list[str]:
+    """Rest-rule texts in ``after`` that weren't already in ``before``."""
+    old = [t for texts in before.values() for t in texts]
+    new = []
+    for t in (t for texts in after.values() for t in texts):
+        if t in old:
+            old.remove(t)
+        else:
+            new.append(t)
+    return new
+
+
+def candidates(department: str, role_title: str, start: datetime, end: datetime,
+               break_minutes: int = 0, exclude_id: str = "",
+               settings: Optional[Settings] = None,
+               employees: Optional[list[Employee]] = None) -> list[Candidate]:
+    """Everyone active who holds the role, best first: those who can take the
+    shift, by fewest warnings, then fewest hours this week, then lowest rate;
+    then those who can't. ``exclude_id`` is the shift being edited."""
+    settings = settings or repo.load_settings()
+    employees = employees if employees is not None else repo.load_employees()
+    wsw = settings.overtime.week_start_weekday
+    ws = week_start_for(start, wsw)
+    ws_dt = datetime.combine(ws, time(0))
+    context = [s for k in range(-2, 3) for s in load_week(ws + timedelta(weeks=k)).shifts
+               if s.id != exclude_id and s.employee_id]
+    avail = availability.load_availability()
+    time_off = availability.load_time_off()
+    pw_start = pay_week_start_for(start, settings.pay_week.weekday,
+                                  parse_hhmm(settings.pay_week.start_time))
+    paid = max(0.0, (end - start).total_seconds() / 3600.0 - break_minutes / 60.0)
+    ot = settings.overtime
+
+    out = []
+    for e in employees:
+        role = holds_role(e, department, role_title) if e.active else None
+        if role is None:
+            continue
+        spans = [(parse_iso(s.start), parse_iso(s.end), s) for s in context if s.employee_id == e.id]
+        c = Candidate(employee=e, rate=role.hourly_rate, week_hours=0.0)
+        pay_week_hours = 0.0
+        for a, b, s in spans:
+            hrs = max(0.0, (b - a).total_seconds() / 3600.0 - s.break_minutes / 60.0)
+            if ws_dt <= a < ws_dt + timedelta(days=7):
+                c.week_hours += hrs
+            if pw_start <= a < pw_start + timedelta(days=7):
+                pay_week_hours += hrs
+            if a < end and start < b:
+                c.blockers.append(f"Already working {a:%a} {short_time(a)}–{short_time(b)}")
+        for t in availability.time_off_overlapping(e.id, start, end, time_off):
+            label = availability.time_off_label(t)
+            if t.status == "approved":
+                c.blockers.append(f"On time off: {label}")
+            else:
+                c.warnings.append(f"Time off requested: {label}")
+        why = availability.outside_availability(avail.get(e.id), start, end)
+        if why:
+            c.warnings.append(why)
+        if ot.enabled and pay_week_hours + paid > ot.weekly_threshold:
+            c.warnings.append(f"{pay_week_hours + paid - ot.weekly_threshold:.1f}h overtime")
+        if e.student and pay_week_hours + paid > payroll.STUDENT_WEEKLY_HOURS:
+            c.warnings.append(f"Student: {pay_week_hours + paid:.1f}h this week (over 28h)")
+        a = avail.get(e.id)
+        if a and a.max_hours is not None and c.week_hours + paid > a.max_hours:
+            c.warnings.append(f"Over their max of {a.max_hours:g}h a week")
+        if 0 < role.hourly_rate < settings.min_wage.rate_on(start.date(), student=e.student):
+            c.warnings.append("Rate below minimum wage")
+        intervals = [(a_, b_, s.id) for a_, b_, s in spans]
+        w0, w1 = ws_dt - timedelta(days=7), ws_dt + timedelta(days=14)
+        before = payroll.rest_period_flags({e.id: intervals}, w0, w1, settings, datetime.max)
+        after = payroll.rest_period_flags({e.id: intervals + [(start, end, "_new")]},
+                                          w0, w1, settings, datetime.max)
+        c.warnings.extend(_new_flags(before, after))
+        out.append(c)
+    out.sort(key=lambda c: (bool(c.blockers), len(c.warnings), c.week_hours, c.rate,
+                            c.employee.name.lower()))
+    return out

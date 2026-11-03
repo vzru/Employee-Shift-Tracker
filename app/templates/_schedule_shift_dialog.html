@@ -25,7 +25,7 @@
         </label>
         <label class="block">
           <span class="text-xs font-medium text-slate-500">Role</span>
-          <select name="role" x-model="f.role" required
+          <select name="role" x-model="f.role" required @change="loadCandidates()"
                   class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
             <option value="">Choose a role</option>
             <template x-for="r in roleChoices()" :key="r.value">
@@ -38,17 +38,17 @@
       <div class="grid gap-3 sm:grid-cols-3">
         <label class="block">
           <span class="text-xs font-medium text-slate-500">Date</span>
-          <input type="date" name="day" x-model="f.date" required
+          <input type="date" name="day" x-model="f.date" required @change="loadCandidates()"
                  class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
         </label>
         <label class="block">
           <span class="text-xs font-medium text-slate-500">Start</span>
-          <input type="time" name="start" step="900" x-model="f.start" @input="autoBreak()" required
+          <input type="time" name="start" step="900" x-model="f.start" @input="autoBreak(); loadCandidates()" required
                  class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
         </label>
         <label class="block">
           <span class="text-xs font-medium text-slate-500">End</span>
-          <input type="time" name="end" step="900" x-model="f.end" @input="autoBreak()" required
+          <input type="time" name="end" step="900" x-model="f.end" @input="autoBreak(); loadCandidates()" required
                  class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
         </label>
       </div>
@@ -56,6 +56,29 @@
         <span x-text="lengthLabel()"></span>
         <span x-show="endsNextDay()" class="font-medium text-indigo-700"> · ends the next morning</span>
       </p>
+
+      <div x-show="f.role && (cands.length || candLoading)" class="rounded-lg border border-slate-200">
+        <div class="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-500">
+          <span>Who can work it</span><span x-show="candLoading">Checking…</span>
+        </div>
+        <ul class="max-h-48 divide-y divide-slate-100 overflow-y-auto text-sm">
+          <template x-for="c in cands" :key="c.id">
+            <li class="flex items-start justify-between gap-3 px-3 py-1.5" :class="c.id === f.employee_id ? 'bg-indigo-50' : ''">
+              <div class="min-w-0">
+                <span class="font-medium" :class="c.ok ? 'text-slate-900' : 'text-slate-400'" x-text="c.name"></span>
+                <span class="text-xs text-slate-500" x-text="'· ' + c.hours + 'h this week'"></span>
+                <template x-for="b in c.blockers" :key="b"><span class="block text-xs text-red-700" x-text="b"></span></template>
+                <template x-for="w in c.warnings" :key="w"><span class="block text-xs text-amber-700" x-text="w"></span></template>
+                <span x-show="c.ok && !c.warnings.length" class="block text-xs text-emerald-700">No issues</span>
+              </div>
+              <button type="button" x-show="c.ok && c.id !== f.employee_id" @click="pick(c)"
+                      class="shrink-0 rounded-lg border border-indigo-300 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50">Pick</button>
+              <span x-show="c.id === f.employee_id" class="shrink-0 text-xs font-semibold text-indigo-700">Selected</span>
+            </li>
+          </template>
+        </ul>
+      </div>
+      <p x-show="f.role && !cands.length && !candLoading" class="-mt-2 text-xs text-slate-500">No active employee holds this role.</p>
 
       <div class="grid gap-3 sm:grid-cols-3">
         <label class="block">

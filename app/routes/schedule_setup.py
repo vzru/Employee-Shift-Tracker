@@ -1,7 +1,8 @@
 """
 Schedule set-up pages: staffing needs (standard shift slots and hourly
-minimums, see app/staffing.py) and open hours (regular week, seasons, holidays
-and special dates, see app/hours.py).
+minimums, see app/staffing.py), open hours (regular week, seasons, holidays
+and special dates, see app/hours.py), and employees' availability and time
+off (see app/availability.py).
 """
 
 from __future__ import annotations
@@ -12,12 +13,13 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Depends, Form, Request
 from pydantic import ValidationError
 
-from .. import audit, hours, payroll, repo, schedule, staffing
+from .. import audit, availability, hours, payroll, repo, schedule, staffing
 from ..deps import redirect, require_admin, templates
 from ..models import (
-    OpenHoursDay, OpenHoursSettings, Season, SpecialDay, StaffingMinimum, StaffingSlot,
+    Availability, AvailabilityDay, OpenHoursDay, OpenHoursSettings, Season, SpecialDay,
+    StaffingMinimum, StaffingSlot, TimeOff,
 )
-from ..timeutil import now_local, week_start_for
+from ..timeutil import now_local, to_iso, week_start_for
 from .schedule import _back, _parse_date
 
 router = APIRouter(prefix="/admin/schedule")
@@ -57,8 +59,8 @@ def _date_form(d: date, entry: SpecialDay | None, holiday: str | None) -> dict:
     return {"day": d.isoformat(), "label": f"{d:%A, %B} {d.day}, {d.year}",
             "name": e.name or (holiday or ""), "holiday": holiday or "",
             "mode": e.mode, "open": e.open, "close": e.close,
-            "hours_label": (hours.DayHours(d, *hours._times(d, OpenHoursDay(open=e.open, close=e.close)),
-                                           "", "", None, False, 0).label if e.mode == "custom" else ""),
+            "hours_label": (hours.hours_label(d, OpenHoursDay(open=e.open, close=e.close))
+                            if e.mode == "custom" else ""),
             "staff_like": "" if e.staff_like is None else str(e.staff_like),
             "exists": entry is not None}
 
@@ -330,3 +332,119 @@ def date_delete(request: Request, day: str = Form(...), _: bool = Depends(requir
     hours.save(bh)
     audit.log("hours_date_deleted", "admin", day=d.isoformat(), **gone.model_dump())
     return _hours_back(ok="Removed", year=str(d.year))
+
+
+# --- Availability and time off -----------------------------------------------
+
+@router.get("/availability")
+def availability_page(request: Request, all: str = "", ok: str | None = None,
+                      err: str | None = None, _: bool = Depends(require_admin)):
+    settings = repo.load_settings()
+    employees = sorted((e for e in repo.load_employees() if e.active and e.roles),
+                       key=lambda e: e.name.lower())
+    avail = availability.load_availability()
+    order = _week_order(settings)
+    rows = []
+    for e in employees:
+        a = avail.get(e.id) or Availability()
+        rows.append({
+            "employee": e, "a": a,
+            "labels": {wd: availability.day_label(a, wd) for wd in range(7)},
+            "form": {"employee_id": e.id, "name": e.name,
+                     "days": [d.model_dump() for d in a.days],
+                     "max_hours": "" if a.max_hours is None else a.max_hours, "note": a.note},
+        })
+    names = {e.id: e.name for e in repo.load_employees()}
+    cutoff = (now_local().date() - timedelta(days=30)).isoformat()
+    items = [t for t in availability.load_time_off() if all or t.end >= cutoff]
+    return templates.TemplateResponse(request, "admin_schedule_availability.html", {
+        "rows": rows, "order": order, "weekdays": WEEKDAYS,
+        "time_off": [{"t": t, "name": names.get(t.employee_id, "(unknown)"),
+                      "label": availability.time_off_label(t),
+                      "form": t.model_dump()} for t in items],
+        "show_all": bool(all),
+        "employees": [{"id": e.id, "name": e.name} for e in employees],
+        "ok": ok, "err": err,
+    })
+
+
+def _avail_back(ok: str = "", err: str = ""):
+    return _back("/admin/schedule/availability", ok=ok, err=err)
+
+
+@router.post("/availability/save")
+async def availability_save(request: Request, _: bool = Depends(require_admin)):
+    form = await request.form()
+    emp = repo.get_employee(form.get("employee_id") or "")
+    if emp is None:
+        return _avail_back(err="Choose an employee.")
+    try:
+        max_hours = form.get("max_hours") or ""
+        a = Availability(
+            days=[AvailabilityDay(mode=form.get(f"mode_{i}") or "any",
+                                  start=(form.get(f"start_{i}") or "")[:5],
+                                  end=(form.get(f"end_{i}") or "")[:5]) for i in range(7)],
+            max_hours=float(max_hours) if max_hours else None,
+            note=(form.get("note") or "").strip()[:120],
+        )
+    except (ValidationError, ValueError):
+        return _avail_back(err="Give each \"between\" day a start and an end time, and max hours as a number.")
+    if a.max_hours is not None and not 0 < a.max_hours <= 100:
+        return _avail_back(err="Max hours must be between 1 and 100.")
+    availability.save_availability(emp.id, a)
+    audit.log("availability_saved", "admin", employee_id=emp.id, **a.model_dump())
+    return _avail_back(ok=f"Saved {emp.name}'s availability")
+
+
+@router.post("/time-off/save")
+def time_off_save(
+    request: Request,
+    id: str = Form(""),
+    employee_id: str = Form(...),
+    start: str = Form(...),
+    end: str = Form(""),
+    start_time: str = Form(""),
+    end_time: str = Form(""),
+    reason: str = Form(""),
+    status: str = Form("approved"),
+    _: bool = Depends(require_admin),
+):
+    emp = repo.get_employee(employee_id)
+    if emp is None:
+        return _avail_back(err="Choose an employee.")
+    items = availability.load_time_off()
+    old = next((t for t in items if t.id == id), None)
+    try:
+        t = TimeOff(id=id or repo.new_id(), employee_id=emp.id, start=start, end=end or start,
+                    start_time=start_time[:5], end_time=end_time[:5], reason=reason.strip()[:80],
+                    status=status, created_at=old.created_at if old else to_iso(now_local()))
+    except (ValidationError, ValueError):
+        return _avail_back(err="Time off needs a start date, and must end after it starts.")
+    items = [x for x in items if x.id != t.id] + [t]
+    availability.save_time_off(items)
+    audit.log("time_off_saved", "admin", **t.model_dump())
+    return _avail_back(ok=f"Saved time off for {emp.name}")
+
+
+@router.post("/time-off/status")
+def time_off_status(request: Request, id: str = Form(...), status: str = Form(...),
+                    _: bool = Depends(require_admin)):
+    items = availability.load_time_off()
+    t = next((x for x in items if x.id == id), None)
+    if t is None or status not in ("approved", "pending", "denied"):
+        return _avail_back(err="That time off no longer exists.")
+    t.status = status
+    availability.save_time_off(items)
+    audit.log("time_off_status", "admin", id=id, employee_id=t.employee_id, status=status)
+    return _avail_back(ok=f"Time off {status}")
+
+
+@router.post("/time-off/delete")
+def time_off_delete(request: Request, id: str = Form(...), _: bool = Depends(require_admin)):
+    items = availability.load_time_off()
+    gone = [x for x in items if x.id == id]
+    if not gone:
+        return _avail_back(err="That time off no longer exists.")
+    availability.save_time_off([x for x in items if x.id != id])
+    audit.log("time_off_deleted", "admin", **gone[0].model_dump())
+    return _avail_back(ok="Time off removed")

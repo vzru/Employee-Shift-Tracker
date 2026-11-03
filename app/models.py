@@ -324,6 +324,15 @@ class ClockSafetySettings(BaseModel):
     buffer_minutes: int = 15
 
 
+class SchedulingSettings(BaseModel):
+    """Attendance thresholds (admin only): late after ``late_grace_minutes``,
+    a no-show once ``no_show_minutes`` pass with no clock-in, and "stayed
+    late" past ``stayed_late_minutes`` after the scheduled end."""
+    late_grace_minutes: int = 5
+    no_show_minutes: int = 30
+    stayed_late_minutes: int = 30
+
+
 class Settings(BaseModel):
     break_rules: BreakSettings = Field(default_factory=BreakSettings)
     overtime: OvertimeSettings = Field(default_factory=OvertimeSettings)
@@ -333,6 +342,7 @@ class Settings(BaseModel):
     clock_safety: ClockSafetySettings = Field(default_factory=ClockSafetySettings)
     pay_week: PayWeekSettings = Field(default_factory=PayWeekSettings)
     holiday_pay: HolidayPaySettings = Field(default_factory=HolidayPaySettings)
+    scheduling: SchedulingSettings = Field(default_factory=SchedulingSettings)
     # Master list of departments -> valid role titles within them, maintained
     # in Admin > Settings. Populates the department/title dropdowns when
     # assigning roles to an employee (app/templates/admin_employees.html), so
@@ -528,6 +538,70 @@ class StaffingPlan(BaseModel):
     minimums: list[StaffingMinimum] = Field(default_factory=list)
 
 
+# --- Availability and time off (see app/availability.py) ----------------------
+
+class AvailabilityDay(BaseModel):
+    """When an employee can work on one weekday: "any" time, "off" (not
+    available), or "between" start and end ("HH:MM"; an end at or before the
+    start means after midnight)."""
+    mode: str = "any"
+    start: str = ""
+    end: str = ""
+
+    @model_validator(mode="after")
+    def _check(self) -> "AvailabilityDay":
+        if self.mode not in ("any", "off", "between"):
+            raise ValueError("mode must be any, off or between")
+        if self.mode == "between":
+            if not (_HHMM.match(self.start) and _HHMM.match(self.end)) or self.start == self.end:
+                raise ValueError("give a start and an end time (different times)")
+        else:
+            self.start = self.end = ""
+        return self
+
+
+class Availability(BaseModel):
+    """An employee's usual availability, Monday=0 .. Sunday=6."""
+    days: list[AvailabilityDay] = Field(default_factory=lambda: [AvailabilityDay() for _ in range(7)])
+    max_hours: Optional[float] = None   # most hours they want in a week
+    note: str = ""
+
+    @field_validator("days")
+    @classmethod
+    def _seven_days(cls, v: list[AvailabilityDay]) -> list[AvailabilityDay]:
+        return (list(v) + [AvailabilityDay() for _ in range(7)])[:7]
+
+
+class TimeOff(BaseModel):
+    """Time off from ``start`` to ``end`` (dates, inclusive). Optional times
+    narrow the first and last day (e.g. leaving at 2 PM)."""
+    id: str
+    employee_id: str
+    start: str                      # YYYY-MM-DD
+    end: str                        # YYYY-MM-DD
+    start_time: str = ""            # "HH:MM" on the first day, or "" = all day
+    end_time: str = ""              # "HH:MM" on the last day, or "" = all day
+    reason: str = ""
+    status: str = "approved"        # approved | pending | denied
+    created_at: str = ""
+
+    @field_validator("start", "end")
+    @classmethod
+    def _check_date(cls, v: str) -> str:
+        return date.fromisoformat(v.strip()).isoformat()
+
+    @model_validator(mode="after")
+    def _check(self) -> "TimeOff":
+        if self.status not in ("approved", "pending", "denied"):
+            raise ValueError("status must be approved, pending or denied")
+        for t in (self.start_time, self.end_time):
+            if t and not _HHMM.match(t):
+                raise ValueError("times must be HH:MM")
+        if (self.end, self.end_time or "24:00") <= (self.start, self.start_time or "00:00"):
+            raise ValueError("time off must end after it starts")
+        return self
+
+
 # --- Per-shift break override -------------------------------------------------
 
 class BreakOverride(BaseModel):
@@ -538,3 +612,4 @@ class BreakOverride(BaseModel):
     employee did not take a break, so deduct nothing).
     """
     minutes: int = 0
+

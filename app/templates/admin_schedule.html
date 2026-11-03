@@ -233,7 +233,7 @@
         <td class="px-3 py-2 text-right tabular-nums">
           <span class="font-semibold {% if r.warnings or r.overtime_hours > 0.005 %}text-amber-700{% else %}text-slate-900{% endif %}">{{ '%.1f'|format(r.hours) }}</span>
           {% if r.overtime_hours > 0.005 %}<div class="text-xs text-amber-700">{{ '%.1f'|format(r.overtime_hours) }}h OT</div>{% endif %}
-          {% for w in r.warnings %}<div class="text-xs text-amber-700" title="{{ w }}">over 28h</div>{% endfor %}
+          {% for w in r.warnings %}<div class="text-xs text-amber-700" title="{{ w }}">{{ "over 28h" if w.startswith("Student") else "over max" }}</div>{% endfor %}
         </td>
       </tr>
       {% endfor %}

@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% block title %}Availability & time off{% endblock %}
+{% block content %}
+<div x-data="availabilityPage()">
+<h1 class="text-2xl font-bold text-slate-900">Availability &amp; time off</h1>
+{% set nav = "availability" %}{% include "_schedule_nav.html" %}
+<p class="mt-4 max-w-3xl text-sm text-slate-600">
+  When each person can usually work, and their time off. The schedule warns when a shift falls outside someone's
+  availability or over their max hours, and won't publish a shift during approved time off. The
+  "who can work it" list in the shift dialog ranks people by these too.
+</p>
+
+<!-- Usual availability -->
+<section class="mt-6">
+  <h2 class="text-lg font-semibold text-slate-900">Usual availability</h2>
+  <div class="mt-3 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+    <table class="w-full min-w-[900px] text-sm">
+      <thead>
+        <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+          <th class="px-3 py-2 font-medium">Employee</th>
+          {% for wd in order %}<th class="px-2 py-2 font-medium">{{ weekdays[wd][:3] }}</th>{% endfor %}
+          <th class="px-2 py-2 text-right font-medium">Max / week</th>
+          <th class="px-3 py-2"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr class="border-b border-slate-100 last:border-0">
+          <td class="px-3 py-2">
+            <div class="font-medium text-slate-900">{{ r.employee.name }}</div>
+            {% if r.a.note %}<div class="text-xs text-slate-500">{{ r.a.note }}</div>{% endif %}
+          </td>
+          {% for wd in order %}
+          {% set label = r.labels[wd] %}
+          <td class="whitespace-nowrap px-2 py-2 text-xs tabular-nums
+                     {% if label == 'Not available' %}font-medium text-red-700{% elif label == 'Any time' %}text-slate-400{% else %}font-medium text-slate-800{% endif %}">
+            {{ "Off" if label == "Not available" else ("Any" if label == "Any time" else label) }}
+          </td>
+          {% endfor %}
+          <td class="px-2 py-2 text-right tabular-nums {% if r.a.max_hours is none %}text-slate-400{% endif %}">
+            {{ '%gh'|format(r.a.max_hours) if r.a.max_hours is not none else ('28h (student)' if r.employee.student else '—') }}
+          </td>
+          <td class="px-3 py-2 text-right"><button type="button" @click='editAvail({{ r.form | tojson }})' class="text-indigo-600 hover:underline">Edit</button></td>
+        </tr>
+        {% else %}
+        <tr><td colspan="10" class="px-3 py-6 text-center text-slate-500">No active employees with a role yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="mt-1 text-xs text-slate-500">Everyone is available any time until you set otherwise. Students are always checked against the 28-hour limit.</p>
+</section>
+
+<!-- Time off -->
+<section class="mt-8">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 class="text-lg font-semibold text-slate-900">Time off</h2>
+    <div class="flex items-center gap-3 text-sm">
+      <a href="/admin/schedule/availability{{ '' if show_all else '?all=1' }}" class="text-indigo-600 hover:underline">{{ "Hide older" if show_all else "Show older" }}</a>
+      <button type="button" @click="addTimeOff()" class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">+ Add time off</button>
+    </div>
+  </div>
+  <div class="mt-3 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+    <table class="w-full min-w-[720px] text-sm">
+      <thead>
+        <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+          <th class="px-3 py-2 font-medium">Employee</th><th class="px-3 py-2 font-medium">When</th>
+          <th class="px-3 py-2 font-medium">Reason</th><th class="px-3 py-2 font-medium">Status</th><th class="px-3 py-2"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in time_off %}
+        {% set t = item.t %}
+        <tr class="border-b border-slate-100 last:border-0 {% if t.status == 'denied' %}text-slate-400{% endif %}">
+          <td class="px-3 py-2 font-medium {% if t.status != 'denied' %}text-slate-900{% endif %}">{{ item.name }}</td>
+          <td class="px-3 py-2">{{ item.label }}</td>
+          <td class="px-3 py-2">{{ t.reason }}</td>
+          <td class="px-3 py-2">
+            {% if t.status == "approved" %}<span class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">Approved</span>
+            {% elif t.status == "pending" %}<span class="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">Pending</span>
+            {% else %}<span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500">Denied</span>{% endif %}
+          </td>
+          <td class="whitespace-nowrap px-3 py-2 text-right">
+            {% if t.status == "pending" %}
+            {% for st, label, cls in [("approved", "Approve", "text-emerald-700"), ("denied", "Deny", "text-slate-600")] %}
+            <form method="post" action="/admin/schedule/time-off/status" class="inline">
+              <input type="hidden" name="id" value="{{ t.id }}"><input type="hidden" name="status" value="{{ st }}">
+              <button class="mr-2 font-medium {{ cls }} hover:underline">{{ label }}</button>
+            </form>
+            {% endfor %}
+            {% endif %}
+            <button type="button" @click='editTimeOff({{ item.form | tojson }})' class="text-indigo-600 hover:underline">Edit</button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="px-3 py-6 text-center text-slate-500">No time off{% if not show_all %} from the last 30 days on{% endif %}.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- Availability dialog -->
+<div x-show="availOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4" @keydown.escape.window="availOpen = false">
+  <div class="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" @click.outside="availOpen = false">
+    <h2 class="text-lg font-semibold text-slate-900" x-text="'Availability: ' + a.name"></h2>
+    <form method="post" action="/admin/schedule/availability/save" class="mt-4 space-y-3 text-sm">
+      <input type="hidden" name="employee_id" :value="a.employee_id">
+      {% for wd in order %}
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="w-24 font-medium text-slate-700">{{ weekdays[wd] }}</span>
+        <select name="mode_{{ wd }}" x-model="a.days[{{ wd }}].mode" class="rounded-lg border border-slate-300 px-2 py-1.5">
+          <option value="any">Any time</option>
+          <option value="off">Not available</option>
+          <option value="between">Between</option>
+        </select>
+        <template x-if="a.days[{{ wd }}].mode === 'between'">
+          <span class="flex items-center gap-1.5">
+            <input type="time" step="900" name="start_{{ wd }}" x-model="a.days[{{ wd }}].start" required class="rounded-lg border border-slate-300 px-2 py-1.5">
+            <span class="text-slate-400">to</span>
+            <input type="time" step="900" name="end_{{ wd }}" x-model="a.days[{{ wd }}].end" required class="rounded-lg border border-slate-300 px-2 py-1.5">
+          </span>
+        </template>
+      </div>
+      {% endfor %}
+      <p class="text-xs text-slate-500">An end at or before the start means after midnight.</p>
+      <div class="flex flex-wrap gap-3">
+        <label class="block">
+          <span class="text-xs font-medium text-slate-500">Max hours a week (optional)</span>
+          <input type="number" name="max_hours" min="1" max="100" step="0.5" x-model="a.max_hours" class="mt-1 block w-32 rounded-lg border border-slate-300 px-2 py-1.5">
+        </label>
+        <label class="block flex-1">
+          <span class="text-xs font-medium text-slate-500">Note (optional)</span>
+          <input type="text" name="note" maxlength="120" x-model="a.note" placeholder="e.g. School until June" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5">
+        </label>
+      </div>
+      <div class="flex justify-end gap-2 pt-1">
+        <button type="button" @click="availOpen = false" class="rounded-lg px-4 py-2 text-slate-600 hover:bg-slate-100">Cancel</button>
+        <button class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Save</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Time off dialog -->
+<div x-show="toOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4" @keydown.escape.window="toOpen = false">
+  <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" @click.outside="toOpen = false">
+    <h2 class="text-lg font-semibold text-slate-900" x-text="t.id ? 'Edit time off' : 'Add time off'"></h2>
+    <form method="post" action="/admin/schedule/time-off/save" class="mt-4 space-y-3 text-sm">
+      <input type="hidden" name="id" :value="t.id">
+      <label class="block">
+        <span class="text-xs font-medium text-slate-500">Employee</span>
+        <select name="employee_id" x-model="t.employee_id" required class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5">
+          <option value="">Choose…</option>
+          {% for e in employees %}<option value="{{ e.id }}">{{ e.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <div class="grid grid-cols-2 gap-3">
+        <label class="block"><span class="text-xs font-medium text-slate-500">From</span>
+          <input type="date" name="start" x-model="t.start" required class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5"></label>
+        <label class="block"><span class="text-xs font-medium text-slate-500">To (inclusive)</span>
+          <input type="date" name="end" x-model="t.end" :min="t.start" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5"></label>
+        <label class="block"><span class="text-xs font-medium text-slate-500">Starting at (optional)</span>
+          <input type="time" step="900" name="start_time" x-model="t.start_time" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5"></label>
+        <label class="block"><span class="text-xs font-medium text-slate-500">Back at (optional)</span>
+          <input type="time" step="900" name="end_time" x-model="t.end_time" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5"></label>
+      </div>
+      <p class="-mt-1 text-xs text-slate-500">Leave the times blank for whole days. "Starting at" applies to the first day, "Back at" to the last.</p>
+      <label class="block"><span class="text-xs font-medium text-slate-500">Reason (optional)</span>
+        <input type="text" name="reason" maxlength="80" x-model="t.reason" placeholder="e.g. Exam, vacation" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5"></label>
+      <fieldset>
+        <legend class="text-xs font-medium text-slate-500">Status</legend>
+        <div class="mt-1 flex gap-4">
+          <label class="flex items-center gap-1.5"><input type="radio" name="status" value="approved" x-model="t.status"> Approved</label>
+          <label class="flex items-center gap-1.5"><input type="radio" name="status" value="pending" x-model="t.status"> Pending</label>
+          <label class="flex items-center gap-1.5"><input type="radio" name="status" value="denied" x-model="t.status"> Denied</label>
+        </div>
+      </fieldset>
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <button type="submit" form="time-off-delete-form" x-show="t.id" class="rounded-lg px-3 py-2 text-red-600 hover:bg-red-50">Delete</button>
+        <div class="ml-auto flex gap-2">
+          <button type="button" @click="toOpen = false" class="rounded-lg px-4 py-2 text-slate-600 hover:bg-slate-100">Cancel</button>
+          <button class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Save</button>
+        </div>
+      </div>
+    </form>
+    <form id="time-off-delete-form" method="post" action="/admin/schedule/time-off/delete" class="hidden">
+      <input type="hidden" name="id" :value="t.id">
+    </form>
+  </div>
+</div>
+</div>
+
+<script>
+  function availabilityPage() {
+    const blankTo = { id: '', employee_id: '', start: '', end: '', start_time: '', end_time: '', reason: '', status: 'approved' };
+    return {
+      availOpen: false,
+      toOpen: false,
+      a: { employee_id: '', name: '', days: Array.from({ length: 7 }, () => ({ mode: 'any', start: '', end: '' })), max_hours: '', note: '' },
+      t: { ...blankTo },
+      editAvail(form) { this.a = JSON.parse(JSON.stringify(form)); this.availOpen = true; },
+      addTimeOff() { this.t = { ...blankTo }; this.toOpen = true; },
+      editTimeOff(form) { this.t = { ...blankTo, ...form }; this.toOpen = true; },
+    };
+  }
+</script>
+{% endblock %}

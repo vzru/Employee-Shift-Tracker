@@ -113,3 +113,12 @@ def business_hours_file() -> Path:
 def staffing_file() -> Path:
     """Staffing needs: standard shift slots and hourly minimums."""
     return data_dir() / "staffing.json"
+
+
+def availability_file() -> Path:
+    """Each employee's usual availability and max hours."""
+    return data_dir() / "availability.json"
+
+
+def time_off_file() -> Path:
+    return data_dir() / "time_off.json"

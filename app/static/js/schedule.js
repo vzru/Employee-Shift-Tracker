@@ -24,6 +24,9 @@ function scheduleEditor(cfg) {
     dept: '',
     drag: null,
     dragError: '',
+    cands: [],
+    candLoading: false,
+    candTimer: null,
 
     // --- Department filter (week roster) ---
     showRow(depts) { return !this.dept || depts.includes(this.dept); },
@@ -39,6 +42,7 @@ function scheduleEditor(cfg) {
       this.confirmDelete = false;
       this.autoBreak();
       this.dlg = true;
+      this.loadCandidates();
     },
     openEdit(id) {
       if (!this.shifts[id]) return;
@@ -46,7 +50,29 @@ function scheduleEditor(cfg) {
       this.breakTouched = true;
       this.confirmDelete = false;
       this.dlg = true;
+      this.loadCandidates();
     },
+    // Who can work the shift as it stands, best first (refetched as it changes).
+    loadCandidates() {
+      clearTimeout(this.candTimer);
+      this.candTimer = setTimeout(async () => {
+        const f = this.f;
+        if (!f.role || !f.date || !f.start || !f.end || f.start === f.end) { this.cands = []; return; }
+        this.candLoading = true;
+        try {
+          const q = new URLSearchParams({
+            role: f.role, day: f.date, start: f.start, end: f.end,
+            break_minutes: f.break_minutes || 0, shift_id: f.id,
+          });
+          const r = await fetch('/admin/schedule/candidates?' + q);
+          this.cands = r.ok ? (await r.json()).candidates : [];
+        } catch (e) {
+          this.cands = [];
+        }
+        this.candLoading = false;
+      }, 250);
+    },
+    pick(c) { this.f.employee_id = c.id; },
     roleChoices() {
       if (!this.f.employee_id) return this.roles;
       const emp = this.employees.find(e => e.id === this.f.employee_id);

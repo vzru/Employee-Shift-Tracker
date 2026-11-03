@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}Attendance — Week of {{ week_start.strftime('%b %d, %Y') }}{% endblock %}
+
+{% macro pill(status) -%}
+  {%- set styles = {
+    "on_time": ("On time", "bg-emerald-100 text-emerald-800"),
+    "late": ("Late", "bg-amber-100 text-amber-800"),
+    "upcoming": ("Upcoming", "bg-slate-100 text-slate-500"),
+    "due": ("Due now", "bg-slate-100 text-slate-700"),
+    "not_in": ("Not in yet", "bg-amber-100 text-amber-800"),
+    "no_show": ("No-show", "bg-red-100 text-red-700"),
+    "unscheduled": ("Unscheduled", "bg-indigo-100 text-indigo-800"),
+  } -%}
+  <span class="whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold {{ styles[status][1] }}">{{ styles[status][0] }}</span>
+{%- endmacro %}
+
+{% block content %}
+<h1 class="text-2xl font-bold text-slate-900">Attendance</h1>
+{% set nav = "attendance" %}{% include "_schedule_nav.html" %}
+
+<div class="mt-4 flex flex-wrap items-center gap-2 text-sm">
+  <a href="/admin/schedule/attendance?week={{ prev_week.isoformat() }}" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 hover:bg-slate-50">&larr;</a>
+  <span class="px-1 font-semibold text-slate-800">{{ week_start.strftime('%a %b') }} {{ week_start.day }} – {{ week_end.strftime('%a %b') }} {{ week_end.day }}, {{ week_end.year }}</span>
+  <a href="/admin/schedule/attendance?week={{ next_week.isoformat() }}" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 hover:bg-slate-50">&rarr;</a>
+  {% if week_start != this_week %}<a href="/admin/schedule/attendance" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 hover:bg-slate-50">This week</a>{% endif %}
+  <span class="ml-2 text-slate-500">
+    Compared with the {{ "published schedule" if published else "draft schedule (this week isn't published)" }}. Only admins see this page.
+  </span>
+</div>
+
+{% if summary %}
+<section class="mt-5 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+  <table class="w-full min-w-[760px] text-sm tabular-nums">
+    <thead>
+      <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
+        <th class="px-3 py-2 font-medium">Employee</th>
+        <th class="px-3 py-2 text-right font-medium">Scheduled</th>
+        <th class="px-3 py-2 text-right font-medium">Worked</th>
+        <th class="px-3 py-2 text-right font-medium">Difference</th>
+        <th class="px-3 py-2 text-right font-medium">Late</th>
+        <th class="px-3 py-2 text-right font-medium">No-shows</th>
+        <th class="px-3 py-2 text-right font-medium">Left early</th>
+        <th class="px-3 py-2 text-right font-medium">Unscheduled</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in summary %}
+      {% set diff = p.worked_hours - p.scheduled_hours %}
+      <tr class="border-b border-slate-100 last:border-0">
+        <td class="px-3 py-2 font-medium text-slate-900">{{ p.name }}</td>
+        <td class="px-3 py-2 text-right">{{ '%.1f'|format(p.scheduled_hours) }}h</td>
+        <td class="px-3 py-2 text-right">{{ '%.1f'|format(p.worked_hours) }}h</td>
+        <td class="px-3 py-2 text-right {% if diff > 0.05 %}text-indigo-700{% elif diff < -0.05 %}text-amber-700{% else %}text-slate-400{% endif %}">{{ '%+.1f'|format(diff) }}h</td>
+        <td class="px-3 py-2 text-right {% if p.late %}font-semibold text-amber-700{% else %}text-slate-300{% endif %}">{{ p.late or '–' }}</td>
+        <td class="px-3 py-2 text-right {% if p.no_show %}font-semibold text-red-700{% else %}text-slate-300{% endif %}">{{ p.no_show or '–' }}</td>
+        <td class="px-3 py-2 text-right {% if p.left_early %}font-semibold text-amber-700{% else %}text-slate-300{% endif %}">{{ p.left_early or '–' }}</td>
+        <td class="px-3 py-2 text-right {% if p.unscheduled %}font-semibold text-indigo-700{% else %}text-slate-300{% endif %}">{{ p.unscheduled or '–' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="border-t border-slate-100 px-3 py-2 text-xs text-slate-500">Scheduled hours are minus planned breaks; worked hours are raw clock times, like the Shifts page. Shifts still in progress count as 0 worked.</p>
+</section>
+{% endif %}
+
+<section class="mt-5 space-y-4">
+  {% for day, items in by_day %}
+  <div class="rounded-xl border border-slate-200 bg-white">
+    <div class="flex items-center justify-between border-b border-slate-200 px-4 py-2">
+      <a href="/admin/schedule/day?date={{ day.isoformat() }}" class="font-semibold text-slate-900 hover:underline">{{ day.strftime('%A, %B') }} {{ day.day }}</a>
+      <span class="text-xs text-slate-500">{{ items|length }} shift{{ 's' if items|length != 1 }}</span>
+    </div>
+    {% if items %}
+    <table class="w-full text-sm">
+      <tbody>
+        {% for it in items %}
+        <tr class="border-b border-slate-100 align-top last:border-0">
+          <td class="w-48 px-4 py-2">
+            <div class="font-medium text-slate-900">{{ it.name }}</div>
+            <div class="text-xs text-slate-500">{{ it.scheduled.role_title if it.scheduled else (it.worked.role_title or '') }}</div>
+          </td>
+          <td class="w-40 whitespace-nowrap px-2 py-2 tabular-nums">
+            <span class="text-xs text-slate-500">Scheduled</span>
+            <div class="text-slate-800">{% if it.scheduled %}{{ t(it.sched_start) }}–{{ t(it.sched_end) }}{% else %}<span class="text-slate-400">—</span>{% endif %}</div>
+          </td>
+          <td class="w-44 whitespace-nowrap px-2 py-2 tabular-nums">
+            <span class="text-xs text-slate-500">Worked</span>
+            <div class="text-slate-800">
+              {% if it.worked %}{{ t(it.clock_in) }}–{{ t(it.clock_out) if it.clock_out else 'now' }}{% else %}<span class="text-slate-400">—</span>{% endif %}
+            </div>
+          </td>
+          <td class="px-2 py-2">
+            {{ pill(it.status) }}
+            {% for f in it.flags %}<span class="ml-1 text-xs {% if f.startswith('Left') or f.startswith('Auto') or f.startswith('Scheduled as') %}text-amber-700{% else %}text-slate-600{% endif %}">· {{ f }}</span>{% endfor %}
+          </td>
+          <td class="whitespace-nowrap px-4 py-2 text-right">
+            {% if it.can_add_worked %}
+            <form method="post" action="/admin/schedule/attendance/add-worked" class="inline">
+              <input type="hidden" name="week" value="{{ week_start.isoformat() }}">
+              <input type="hidden" name="shift_id" value="{{ it.scheduled.id }}">
+              <input type="hidden" name="return_to" value="{{ return_to }}">
+              <button class="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      title="They worked but forgot to clock in: record the scheduled times as worked">Add as worked</button>
+            </form>
+            {% endif %}
+            {% if it.can_use_scheduled_end %}
+            <form method="post" action="/admin/schedule/attendance/use-scheduled-end" class="inline">
+              <input type="hidden" name="week" value="{{ it.worked_week.isoformat() }}">
+              <input type="hidden" name="shift_id" value="{{ it.worked.id }}">
+              <input type="hidden" name="end" value="{{ it.sched_end.strftime('%Y-%m-%dT%H:%M:%S') }}">
+              <input type="hidden" name="return_to" value="{{ return_to }}">
+              <button class="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      title="This shift was closed automatically; set its clock-out to the scheduled end">Use scheduled end ({{ t(it.sched_end) }})</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="px-4 py-3 text-sm text-slate-400">Nothing scheduled or worked.</p>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+
+<details class="mt-5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+  <summary class="cursor-pointer font-medium text-slate-700">Late and no-show thresholds</summary>
+  <form method="post" action="/admin/schedule/attendance/settings" class="mt-3 flex flex-wrap items-end gap-4">
+    <input type="hidden" name="return_to" value="{{ return_to }}">
+    <label class="block"><span class="text-xs font-medium text-slate-500">Late after (minutes)</span>
+      <input type="number" name="late_grace_minutes" min="0" max="120" value="{{ thresholds.late_grace_minutes }}" class="mt-1 block w-28 rounded-lg border border-slate-300 px-2 py-1.5"></label>
+    <label class="block"><span class="text-xs font-medium text-slate-500">No-show after (minutes)</span>
+      <input type="number" name="no_show_minutes" min="1" max="480" value="{{ thresholds.no_show_minutes }}" class="mt-1 block w-28 rounded-lg border border-slate-300 px-2 py-1.5"></label>
+    <label class="block"><span class="text-xs font-medium text-slate-500">Stayed late after (minutes)</span>
+      <input type="number" name="stayed_late_minutes" min="0" max="480" value="{{ thresholds.stayed_late_minutes }}" class="mt-1 block w-28 rounded-lg border border-slate-300 px-2 py-1.5"></label>
+    <button class="rounded-lg bg-slate-800 px-4 py-2 font-medium text-white hover:bg-slate-700">Save</button>
+  </form>
+  <p class="mt-2 text-xs text-slate-500">"Left early" uses the late time too. A scheduled shift is matched to the clock-in nearest it (within 3 hours) for the same person.</p>
+</details>
+{% endblock %}

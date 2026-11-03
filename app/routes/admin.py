@@ -13,7 +13,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
-from .. import audit, payroll, repo, schedule, security, shift_import
+from .. import attendance, audit, payroll, repo, schedule, security, shift_import
 from ..deps import redirect, require_admin, templates
 from pydantic import ValidationError
 
@@ -23,7 +23,7 @@ from ..models import (
     HolidayPaySettings, MinWageSettings, OvertimeSettings, PayWeekSettings, Role, Settings,
 )
 from ..timeutil import (
-    hours_between, now_local, parse_iso, to_iso, week_end_for, week_start_for,
+    format_ampm, hours_between, now_local, parse_iso, to_iso, week_end_for, week_start_for,
     TS_FORMAT_MINUTE,
 )
 
@@ -119,6 +119,14 @@ def admin_home(request: Request, _: bool = Depends(require_admin)):
 
     # Safety-net alert: shifts open 12h+ (a likely forgotten clock-out),
     # derived from the sweep's open map — no extra file reads.
+    # Scheduled in the last day but not clocked in (admin-only, never the kiosk).
+    overdue = [{
+        "name": it.name, "role_title": it.scheduled.role_title,
+        "start": f"{it.sched_start:%a} {format_ampm(it.sched_start)}",
+        "minutes": int((now_local() - it.sched_start).total_seconds() // 60),
+        "no_show": it.status == "no_show",
+    } for it in attendance.overdue_today(settings, employees)]
+
     long_open = []
     for item in repo.long_open_shifts(open_map, repo.LONG_OPEN_HOURS):
         long_open.append({
@@ -141,6 +149,7 @@ def admin_home(request: Request, _: bool = Depends(require_admin)):
             "misaligned_weeks": repo.find_misaligned_week_folders(),
             "long_open_shifts": long_open,
             "long_open_hours": repo.LONG_OPEN_HOURS,
+            "overdue": overdue,
             "next_week_status": schedule.week_status(schedule.load_week(
                 week_start_for(today, settings.overtime.week_start_weekday) + timedelta(weeks=1))),
         },
@@ -825,6 +834,8 @@ def settings_save(
         )
     except ValidationError:
         return redirect("/admin/settings?err=Enter+times+as+hours+and+minutes+(e.g.+6:00+AM)")
+    # Edited on Schedule > Attendance, not on this form.
+    settings.scheduling = repo.load_settings().scheduling
     repo.save_settings(settings)
     return redirect("/admin/settings?ok=Settings+saved")
 
@@ -940,8 +951,15 @@ def payroll_page(
     # JSON views of all three preview tables for client-side column sorting
     # (+ the flagged-shift detail popup on the main table).
     rlist = rows or []
+    scheduled = (attendance.scheduled_hours_by_employee(
+        *payroll.period_bounds(*period), settings.overtime.week_start_weekday) if period else {})
+    main = [payroll.row_to_dict(r) for r in rlist]
+    for d, r in zip(main, rlist):
+        d["scheduled_hours"] = round(scheduled.get(r.employee_id, 0.0), 2)
+        d["hours_variance"] = round(
+            r.regular_hours + r.overtime_hours + r.premium_hours - d["scheduled_hours"], 2)
     payroll_data = {
-        "main": [payroll.row_to_dict(r) for r in rlist],
+        "main": main,
         "weekly": [
             {"name": r.name, "week_start": wh.label, "hours": wh.hours}
             for r in rlist for wh in r.weekly_hours
@@ -974,6 +992,8 @@ def payroll_page(
             ] if period and settings.holiday_pay.enabled else [],
             "pay_week_text": payroll.pay_week_text(settings),
             "totals": _totals(rows) if rows else None,
+            "has_schedule": bool(scheduled),
+            "scheduled_total": round(sum(scheduled.values()), 2),
             "err": err,
         },
     )
@@ -1020,6 +1040,7 @@ def holiday_page(
 
     settings = repo.load_settings()
     ineligible = repo.load_holiday_ineligible(parsed) if rows is not None else set()
+    around = attendance.around_holiday(parsed, settings) if rows else {}
     eligible_rows = [r for r in rows or [] if r.employee_id not in ineligible]
 
     # Quick picks: last year's, this year's and next year's holidays.
@@ -1041,6 +1062,7 @@ def holiday_page(
             "policy": settings.holiday_pay,
             "ok": ok,
             "ineligible": ineligible,
+            "around": around,
             "totals": {
                 "regular_wages": round(sum(r.regular_wages for r in eligible_rows), 2),
                 "vacation_pay": round(sum(r.vacation_pay for r in eligible_rows), 2),
