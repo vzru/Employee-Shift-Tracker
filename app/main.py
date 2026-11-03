@@ -22,6 +22,7 @@ from . import backup, datainfo, paths, security, singleton, storage
 from .deps import _RedirectException, redirect
 from .routes import admin as admin_routes
 from .routes import kiosk as kiosk_routes
+from .routes import schedule as schedule_routes
 
 # Loopback only; the port is chosen at runtime (see run()).
 HOST = "127.0.0.1"
@@ -65,6 +66,7 @@ def create_app() -> FastAPI:
 
     app.include_router(kiosk_routes.router)
     app.include_router(admin_routes.router)
+    app.include_router(schedule_routes.router)
     return app
 
 

@@ -70,8 +70,25 @@ payroll export.
   before noon mean after midnight). Shifts still open are closed at exactly
   that time and flagged for review; the hours-based safety net remains.
 - **Open hours** (Settings): the business's open and close time per day, kept
-  separate from the clock-out time. Record only for now (groundwork for shift
-  scheduling); it doesn't affect clocking or payroll.
+  separate from the clock-out time. The schedule uses them to lay out each
+  day; they don't affect clocking or payroll.
+- **Shift scheduling** (Admin > Schedule): plan shifts weeks ahead, separate
+  from the worked shifts payroll pays from. The **week view** lists employees
+  by department with each day's shifts as chips (with a mini bar placing the
+  shift in the day's hours), weekly hours, overtime, and per-day coverage. Click
+  a day for its **timeline**: drag a shift to move it, or drag its ends to
+  change the times. The **month view** shows each day's hours and open shifts
+  and each week's status. Shifts can be **open** (no one assigned yet), can
+  **repeat weekly**, and a week can be **copied forward** or saved as a
+  **template** and applied to later weeks, every week or every 2nd/3rd/4th week
+  for rotations, either keeping the employees or as open shifts. Conflicts (a
+  double-booked employee, an inactive one, or a role they don't hold) block
+  publishing; Ontario ESA warnings (overtime, student 28h, rest periods, eating
+  period, three-hour rule, minimum wage) and estimated wages are shown before
+  the week is worked. **Publishing** a week shows it on the kiosk's
+  **Schedule** page (first name + last initial and times, never pay); later
+  edits stay private until published again. Each kiosk card also shows that
+  role's scheduled time today. The schedule never clocks anyone in or out.
 - **Public holiday policy** (Settings, on by default): Ontario's 9 holidays are
   built in. Payroll gives every eligible employee (full- or part-time) public
   holiday pay — (4 weeks' regular wages + vacation pay) / 20 — in the period
@@ -110,8 +127,11 @@ data/
 ├─ audit.log            # hidden append-only audit trail (JSON Lines); not shown in the app
 └─ <YYYY>/week-<YYYY-MM-DD>/   # work week keyed by its start date (configurable, default Sunday)
    ├─ shifts.json        # [{ id, employee_id, clock_in, clock_out, role_id, role_title, department, hourly_rate, hours, auto_clocked_out, voided }]
-   └─ adjustments.json   # optional per-shift break overrides { shift_id: {minutes} }
+   ├─ adjustments.json   # optional per-shift break overrides { shift_id: {minutes} }
+   └─ schedule.json      # optional planned shifts { published_at, shifts: [...], published_shifts: [...] | null }
 ```
+
+`schedule_templates.json` (in `data/`) holds saved week templates.
 
 `/data` is **git-ignored** — real employee names and hours are never pushed.
 

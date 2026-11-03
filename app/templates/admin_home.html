@@ -53,6 +53,11 @@
     <div class="font-semibold text-slate-900">Employees</div>
     <div class="text-sm text-slate-500">Add, edit, remove &amp; set pay rates</div>
   </a>
+  <a href="/admin/schedule" class="rounded-xl border border-slate-200 bg-white p-5 hover:border-indigo-300 hover:shadow-sm">
+    <div class="font-semibold text-slate-900">Schedule</div>
+    <div class="text-sm text-slate-500">Plan shifts weeks ahead &amp; publish to the kiosk</div>
+    {% if next_week_status %}<div class="mt-1 text-xs {% if next_week_status == 'published' %}text-emerald-700{% else %}text-amber-700{% endif %}">Next week: {{ {'empty': 'not started', 'draft': 'draft, not published', 'published': 'published', 'changed': 'published, with unpublished edits'}[next_week_status] }}</div>{% endif %}
+  </a>
   <a href="/admin/shifts" class="rounded-xl border border-slate-200 bg-white p-5 hover:border-indigo-300 hover:shadow-sm">
     <div class="font-semibold text-slate-900">Shifts</div>
     <div class="text-sm text-slate-500">View &amp; correct entries, flag open shifts</div>

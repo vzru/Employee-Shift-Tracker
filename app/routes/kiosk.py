@@ -7,22 +7,24 @@ card opens a confirm dialog (client-side, Alpine.js) pre-filled with the
 current time, which the employee may edit before confirming the clock in/out.
 The dialog also lists that employee's shifts so far in the current pay week
 (Settings.pay_week) — each shift only, no totals or pay, since the kiosk has no
-PIN and coworkers can see it.
+PIN and coworkers can see it. Each card also shows the role's published
+schedule for today, and /schedule shows the published weeks (see
+app/schedule.py): names, roles and times only, never pay.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
-from .. import audit, payroll, repo
+from .. import audit, payroll, repo, schedule
 from ..deps import templates
 from ..timeutil import (
     format_ampm, now_local, parse_hhmm, parse_iso, pay_week_start_for, to_iso,
-    TS_FORMAT_MINUTE,
+    week_start_for, TS_FORMAT_MINUTE,
 )
 
 router = APIRouter()
@@ -77,6 +79,14 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
     active_ids = {e.id for e in employees}
     week_shifts = {k: v for k, v in week_shifts.items() if k in active_ids}
 
+    # Today's published shifts, by (employee, department, role title).
+    scheduled: dict[tuple[str, str, str], list[str]] = {}
+    for sh in schedule.published_on(now_local().date(), settings.overtime.week_start_weekday):
+        if sh.employee_id:
+            key = (sh.employee_id, sh.department.casefold(), sh.role_title.casefold())
+            scheduled.setdefault(key, []).append(
+                f"{format_ampm(parse_iso(sh.start))} – {format_ampm(parse_iso(sh.end))}")
+
     cards = []
     for e in employees:
         open_shift = open_map.get(e.id)
@@ -94,6 +104,8 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
                 # A different role's shift is open, so this card can't clock in.
                 "blocked": open_shift is not None and not is_open_role,
                 "since": open_shift.clock_in if is_open_role else None,
+                "scheduled": ", ".join(scheduled.get(
+                    (e.id, role.department.casefold(), role.title.casefold()), [])),
             })
         if open_shift is not None and not matched_open_role:
             # The open shift's role was since edited/removed from the employee.
@@ -108,6 +120,7 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
                 "clocked_in": True,
                 "blocked": False,
                 "since": open_shift.clock_in,
+                "scheduled": "",
             })
 
     # Section by department (alphabetical); clocked-in cards first within a
@@ -135,6 +148,58 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
             "err": err,
         },
     )
+
+
+def _compact_time(dt: datetime) -> str:
+    """"4 PM" / "4:30 PM", short enough for a seven-column week."""
+    h = dt.hour % 12 or 12
+    m = f":{dt.minute:02d}" if dt.minute else ""
+    return f"{h}{m} {'AM' if dt.hour < 12 else 'PM'}"
+
+
+@router.get("/schedule")
+def staff_schedule(request: Request, week: str | None = None):
+    """The published schedule for a week, one column per day (no login, so
+    first name + last initial and times only). Draft weeks aren't shown."""
+    settings = repo.load_settings()
+    wsw = settings.overtime.week_start_weekday
+    today = now_local().date()
+    try:
+        ref = date.fromisoformat(week) if week else today
+    except ValueError:
+        ref = today
+    ws = week_start_for(ref, wsw)
+    published = schedule.load_week(ws).published_shifts
+    employees = repo.load_employees()
+    names = {e.id: e.short_name for e in employees}
+    holidays = dict(payroll.ontario_public_holidays(ws.year))
+    holidays.update(payroll.ontario_public_holidays((ws + timedelta(days=6)).year))
+
+    columns = []
+    for i in range(7):
+        d = ws + timedelta(days=i)
+        items = []
+        for sh in sorted(published or [], key=lambda s: (s.start, s.department.lower())):
+            st, en = parse_iso(sh.start), parse_iso(sh.end)
+            if st.date() != d:
+                continue
+            items.append({
+                "department": sh.department, "role_title": sh.role_title,
+                "time": f"{_compact_time(st)} – {_compact_time(en)}",
+                "name": names.get(sh.employee_id, "") if sh.employee_id else "",
+                "open": sh.employee_id is None, "note": sh.note,
+            })
+        columns.append({"day": d, "holiday": holidays.get(d), "shifts": items})
+
+    departments = sorted({sh.department for sh in published or []}, key=str.lower)
+    return templates.TemplateResponse(request, "kiosk_schedule.html", {
+        "week_start": ws, "week_end": ws + timedelta(days=6),
+        "prev_week": ws - timedelta(weeks=1), "next_week": ws + timedelta(weeks=1),
+        "this_week": week_start_for(today, wsw), "today": today,
+        "published": published is not None, "columns": columns,
+        "departments": departments,
+        "dept_color": schedule.department_colors(settings, employees, departments),
+    })
 
 
 @router.post("/clock")

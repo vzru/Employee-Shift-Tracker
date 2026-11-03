@@ -324,8 +324,6 @@ def _rest_period_reasons(start: datetime, end: datetime, settings: Settings) -> 
     Each flag goes on the shift that broke the rule (for a day or week, the
     last shift in it).
     """
-    pw_day, pw_time = settings.pay_week.weekday, parse_hhmm(settings.pay_week.start_time)
-    now = now_local()
     margin = timedelta(days=14)
     by_emp: dict[str, list[tuple[datetime, datetime, str]]] = {}
     for week_start in _week_keys_for_range(start - margin, end + margin,
@@ -336,7 +334,21 @@ def _rest_period_reasons(start: datetime, end: datetime, settings: Settings) -> 
             ci, co = parse_iso(s.clock_in), parse_iso(s.clock_out)
             if co > ci:
                 by_emp.setdefault(s.employee_id, []).append((ci, co, s.id))
+    return rest_period_flags(by_emp, start, end, settings, now_local())
 
+
+def rest_period_flags(
+    by_emp: dict[str, list[tuple[datetime, datetime, str]]],
+    start: datetime, end: datetime, settings: Settings, now: datetime,
+) -> dict[str, list[str]]:
+    """
+    The hours-of-rest rules over ``by_emp`` (employee -> (start, end, id) of
+    each shift, any order), for days and pay weeks touching [start, end).
+    Shared by payroll (worked shifts) and the scheduler (planned shifts).
+    ``now`` limits the two-week rest check: a later week only counts once
+    it's over, so a plan passes ``datetime.max`` to treat it all as decided.
+    """
+    pw_day, pw_time = settings.pay_week.weekday, parse_hhmm(settings.pay_week.start_time)
     reasons: dict[str, list[str]] = {}
 
     def flag(shift_id: str, text: str) -> None:
@@ -346,7 +358,7 @@ def _rest_period_reasons(start: datetime, end: datetime, settings: Settings) -> 
         return f"{d:%a %b} {d.day}"
 
     for shifts in by_emp.values():
-        shifts.sort()
+        shifts = sorted(shifts)
         busy = [(ci, co) for ci, co, _ in shifts]
 
         # 8 hours off between shifts, unless the two total 13 hours or less.

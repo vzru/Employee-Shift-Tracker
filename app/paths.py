@@ -94,3 +94,12 @@ def week_dir(week_start: date) -> Path:
 
 def shifts_file(week_start: date) -> Path:
     return week_dir(week_start) / "shifts.json"
+
+
+def schedule_file(week_start: date) -> Path:
+    """The week's planned shifts (see app/schedule.py), beside shifts.json."""
+    return week_dir(week_start) / "schedule.json"
+
+
+def schedule_templates_file() -> Path:
+    return data_dir() / "schedule_templates.json"

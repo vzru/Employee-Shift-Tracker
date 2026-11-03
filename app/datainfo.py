@@ -100,6 +100,32 @@ minimal. Keyed by shift id:
 `minutes` is the unpaid break to deduct for that one shift regardless of the
 automatic rule (0 = no break was taken).
 
+### <YYYY>/week-<YYYY-MM-DD>/schedule.json  (optional)
+The week's PLANNED shifts from Admin > Schedule. A plan only: payroll never
+reads it, and it never clocks anyone in or out. "shifts" is the draft being
+edited; "published_shifts" is the copy shown on the kiosk's Schedule page,
+frozen when the week was last published (null = not published). A shift
+with "employee_id": null is an OPEN shift (no one assigned yet). The role is
+named by department + title. "end" may be the next morning. Shifts made by
+"repeat weekly" share a "series_id".
+    {
+      "published_at": "2026-11-05T14:12:00",
+      "shifts": [
+        {
+          "id": "5c1e0b9a7d42", "employee_id": "a1b2c3d4e5f6",
+          "department": "Restaurant", "role_title": "Bartender",
+          "start": "2026-11-13T16:00:00", "end": "2026-11-14T01:00:00",
+          "break_minutes": 30, "note": "League night", "series_id": null
+        }
+      ],
+      "published_shifts": [ ...the same shape... ]
+    }
+
+### schedule_templates.json  (optional)
+Saved week templates: shifts by day of the week (0 = the week's first day)
+and "HH:MM" times (an end at or before the start is the next morning), with
+or without employees.
+
 ### audit.log
 An append-only audit trail, NOT shown anywhere in the app — one compact JSON
 object per line (JSON Lines), oldest first. Records employee adds/edits/

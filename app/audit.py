@@ -9,7 +9,10 @@ text editor if you need to review it.
 
 Logged actions: employee_added, employee_modified, employee_deactivated,
 employee_activated, shift_added, shift_edited, shift_voided, shift_unvoided,
-shift_auto_clocked_out, clock_in, clock_out.
+shift_auto_clocked_out, clock_in, clock_out, and for the schedule:
+schedule_shift_added, schedule_shift_edited, schedule_shift_deleted,
+schedule_published, schedule_unpublished, schedule_copied,
+schedule_template_saved, schedule_template_applied, schedule_template_deleted.
 """
 
 from __future__ import annotations

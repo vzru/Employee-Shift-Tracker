@@ -13,7 +13,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
-from .. import audit, payroll, repo, security, shift_import
+from .. import audit, payroll, repo, schedule, security, shift_import
 from ..deps import redirect, require_admin, templates
 from pydantic import ValidationError
 
@@ -141,6 +141,8 @@ def admin_home(request: Request, _: bool = Depends(require_admin)):
             "misaligned_weeks": repo.find_misaligned_week_folders(),
             "long_open_shifts": long_open,
             "long_open_hours": repo.LONG_OPEN_HOURS,
+            "next_week_status": schedule.week_status(schedule.load_week(
+                week_start_for(today, settings.overtime.week_start_weekday) + timedelta(weeks=1))),
         },
     )
 

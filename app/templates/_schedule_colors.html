@@ -1,0 +1,33 @@
+{#- Department colours for the schedule pages, by the index from
+    schedule.department_colors (stable by department name). Full class names
+    are spelled out so the Tailwind build keeps them. -#}
+{% set CHIP = [
+  "bg-indigo-50 text-indigo-900 border-indigo-200",
+  "bg-teal-50 text-teal-900 border-teal-200",
+  "bg-purple-50 text-purple-900 border-purple-200",
+  "bg-orange-50 text-orange-900 border-orange-200",
+  "bg-sky-50 text-sky-900 border-sky-200",
+  "bg-lime-50 text-lime-900 border-lime-200",
+  "bg-pink-50 text-pink-900 border-pink-200",
+  "bg-slate-100 text-slate-800 border-slate-300",
+] %}
+{% set BAR = [
+  "bg-indigo-500", "bg-teal-500", "bg-purple-500", "bg-orange-500",
+  "bg-sky-500", "bg-lime-600", "bg-pink-500", "bg-slate-500",
+] %}
+{% set EDGE = [
+  "border-l-indigo-500", "border-l-teal-500", "border-l-purple-500", "border-l-orange-500",
+  "border-l-sky-500", "border-l-lime-600", "border-l-pink-500", "border-l-slate-500",
+] %}
+
+{% macro status_pill(status) -%}
+  {%- if status == "published" -%}
+    <span class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">Published</span>
+  {%- elif status == "changed" -%}
+    <span class="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-semibold text-indigo-800" title="Edited since it was published; the kiosk still shows the published version">Published · edited</span>
+  {%- elif status == "draft" -%}
+    <span class="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">Draft</span>
+  {%- else -%}
+    <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-500">Not started</span>
+  {%- endif -%}
+{%- endmacro %}

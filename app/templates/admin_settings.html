@@ -168,14 +168,14 @@
             class="mt-2 text-sm font-medium text-indigo-600 hover:underline">+ Add a rate</button>
   </section>
 
-  <!-- Open hours (record only) -->
+  <!-- Open hours (used by the schedule) -->
   {% set open_hours = [] %}
   {% for day in s.open_hours.days %}{% set _ = open_hours.append({'open': day.open, 'close': day.close}) %}{% endfor %}
   <section class="rounded-xl border border-slate-200 bg-white p-5" x-data='{ hours: {{ open_hours | tojson }} }'>
     <h2 class="font-semibold text-slate-900">Open hours</h2>
     <p class="text-sm text-slate-500">
-      When the business is open to customers each day. For your records for now (groundwork for shift scheduling);
-      it doesn't affect clocking in or out, or payroll, and is separate from the automatic clock-out time below.
+      When the business is open to customers each day. The schedule uses these to lay out each day;
+      they don't affect clocking in or out, or payroll, and are separate from the automatic clock-out time below.
       Leave both times blank on a day you're closed. A closing time earlier than the opening time means after midnight.
     </p>
     <div class="mt-4 space-y-2">

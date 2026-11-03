@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% from "_schedule_colors.html" import EDGE %}
+{% block title %}Schedule{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+<div x-data="{ dept: '' }" class="space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900">Schedule</h1>
+      <p class="text-sm text-slate-500">
+        {{ week_start.strftime('%a %b') }} {{ week_start.day }} – {{ week_end.strftime('%a %b') }} {{ week_end.day }}, {{ week_end.year }}
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 text-sm">
+      <a href="/schedule?week={{ prev_week.isoformat() }}"
+         class="rounded-lg border border-slate-300 bg-white px-4 py-2 hover:bg-slate-50">&larr; Previous week</a>
+      {% if week_start != this_week %}
+      <a href="/schedule" class="rounded-lg border border-slate-300 bg-white px-4 py-2 hover:bg-slate-50">This week</a>
+      {% endif %}
+      <a href="/schedule?week={{ next_week.isoformat() }}"
+         class="rounded-lg border border-slate-300 bg-white px-4 py-2 hover:bg-slate-50">Next week &rarr;</a>
+      <a href="/" class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Clock in / out</a>
+    </div>
+  </div>
+
+  {% if published %}
+  {% if departments|length > 1 %}
+  <div class="flex flex-wrap gap-2 text-sm">
+    <button type="button" @click="dept = ''"
+            :class="dept === '' ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300'"
+            class="rounded-full border px-4 py-1.5">Everyone</button>
+    {% for d in departments %}
+    <button type="button" @click='dept = {{ d | tojson }}'
+            :class='dept === {{ d | tojson }} ? "bg-slate-800 text-white border-slate-800" : "bg-white text-slate-700 border-slate-300"'
+            class="rounded-full border px-4 py-1.5">{{ d }}</button>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="overflow-x-auto">
+    <div class="grid min-w-[980px] grid-cols-7 gap-2">
+      {% for col in columns %}
+      <div class="rounded-xl {% if col.day == today %}bg-indigo-50 ring-2 ring-indigo-300{% else %}bg-slate-50{% endif %} p-2">
+        <div class="px-1 pb-2">
+          <div class="font-semibold {% if col.day == today %}text-indigo-800{% else %}text-slate-900{% endif %}">
+            {{ col.day.strftime('%a') }} {{ col.day.strftime('%b') }} {{ col.day.day }}{% if col.day == today %} · Today{% endif %}
+          </div>
+          {% if col.holiday %}<div class="text-xs font-medium text-rose-600">{{ col.holiday }}</div>{% endif %}
+        </div>
+        <div class="space-y-1.5">
+          {% for sh in col.shifts %}
+          <div x-show='!dept || dept === {{ sh.department | tojson }}'
+               class="rounded-lg border border-l-4 bg-white px-2.5 py-2 text-sm shadow-sm
+                      {% if sh.open %}border-dashed border-red-300 border-l-red-500{% else %}border-slate-200 {{ EDGE[dept_color.get(sh.department, 7) % 8] }}{% endif %}">
+            <div class="text-xs text-slate-500">{{ sh.role_title }}</div>
+            <div class="font-semibold tabular-nums text-slate-900">{{ sh.time }}</div>
+            {% if sh.open %}
+            <div class="text-xs font-medium text-red-700">Open shift: ask a manager</div>
+            {% else %}
+            <div class="text-slate-700">{{ sh.name }}</div>
+            {% endif %}
+            {% if sh.note %}<div class="mt-0.5 text-xs italic text-slate-500">{{ sh.note }}</div>{% endif %}
+          </div>
+          {% else %}
+          <div class="px-1 text-xs text-slate-400">No shifts</div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% else %}
+  <div class="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-500">
+    The schedule for this week hasn't been posted yet.
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

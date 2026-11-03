@@ -297,9 +297,9 @@ class OpenHoursDay(BaseModel):
 
 class OpenHoursSettings(BaseModel):
     """
-    The business's open hours per weekday (Monday=0 .. Sunday=6). Record only
-    for now — nothing reads them yet; they're the base for future shift
-    scheduling. Deliberately separate from AutoClockoutSettings.schedule (when
+    The business's open hours per weekday (Monday=0 .. Sunday=6). The schedule
+    pages use them to lay out each day (app/schedule.py); they don't affect
+    clocking or payroll. Deliberately separate from AutoClockoutSettings.schedule (when
     still-open shifts are closed), which runs later than closing so closing
     and cleaning staff aren't cut off.
     """
@@ -359,6 +359,63 @@ class AdminData(BaseModel):
     # bcrypt hash of the admin password. None => not configured yet (first run).
     password_hash: Optional[str] = None
     settings: Settings = Field(default_factory=Settings)
+
+
+# --- Shift scheduling ---------------------------------------------------------
+
+class ScheduledShift(BaseModel):
+    """
+    A planned shift (see app/schedule.py) — never pay, only a plan; worked
+    shifts in shifts.json stay the record payroll uses. The role is named by
+    department + title (as in Settings.role_catalog) rather than an
+    employee's role id, so the same slot can be open or move between
+    employees who hold that role.
+    """
+    id: str
+    employee_id: Optional[str] = None   # None => open shift (no one assigned)
+    department: str
+    role_title: str
+    start: str                          # ISO 8601 local, like Shift.clock_in
+    end: str                            # after start; may be the next morning
+    break_minutes: int = 0              # planned unpaid break
+    note: str = ""
+    # Shared by the copies a "repeat weekly" created, so they can be edited or
+    # deleted together ("this and following").
+    series_id: Optional[str] = None
+
+
+class ScheduleWeek(BaseModel):
+    """One work week's schedule.json: the draft being edited and, once
+    published, the frozen copy the kiosk shows (None = never published or
+    unpublished)."""
+    published_at: Optional[str] = None
+    shifts: list[ScheduledShift] = Field(default_factory=list)
+    published_shifts: Optional[list[ScheduledShift]] = None
+
+
+class TemplateShift(BaseModel):
+    """A shift in a week template, by day of the week rather than date."""
+    day: int                            # 0 = the week's first day .. 6
+    start: str                          # "HH:MM"
+    end: str                            # "HH:MM"; at or before start = next day
+    department: str
+    role_title: str
+    employee_id: Optional[str] = None
+    break_minutes: int = 0
+    note: str = ""
+
+    @field_validator("start", "end")
+    @classmethod
+    def _check_time(cls, v: str) -> str:
+        if not _HHMM.match(v):
+            raise ValueError("template times must be HH:MM (24h)")
+        return v
+
+
+class ScheduleTemplate(BaseModel):
+    id: str
+    name: str
+    shifts: list[TemplateShift] = Field(default_factory=list)
 
 
 # --- Per-shift break override -------------------------------------------------

@@ -1,0 +1,374 @@
+{% extends "base.html" %}
+{% from "_schedule_colors.html" import CHIP, BAR, status_pill %}
+{% block title %}Schedule — Week of {{ wp.week_start.strftime('%b %d, %Y') }}{% endblock %}
+
+{#- One shift chip in a roster cell: time, optional role, and a mini bar
+    placed within the day's hours (Option B in miniature). -#}
+{% macro chip(p, dp, show_role) -%}
+{%- set left, width = dp.span(p) -%}
+{%- set color = dept_color.get(p.shift.department, 7) % 8 -%}
+<button type="button" @click.stop="openEdit('{{ p.id }}')"
+        title="{{ p.shift.role_title }} · {{ p.shift.department }}{% if p.shift.note %} · {{ p.shift.note }}{% endif %}{% for t in p.blocking + p.warnings + p.notes %}&#10;• {{ t }}{% endfor %}"
+        class="relative mb-1 block w-full rounded-md border px-1.5 py-1 text-left text-xs leading-tight hover:shadow
+               {% if p.is_open %}border-dashed border-red-400 bg-white text-red-700{% else %}{{ CHIP[color] }}{% endif %}
+               {% if p.blocking %}ring-2 ring-red-500{% elif p.warnings %}ring-2 ring-amber-400{% endif %}">
+  <span class="font-semibold tabular-nums">{{ p.label }}</span>
+  {%- if p.shift.series_id %}<span class="ml-0.5 opacity-60" title="Repeats weekly">↻</span>{% endif %}
+  {%- if show_role %}<span class="block truncate opacity-80">{{ p.shift.role_title }}</span>{% endif %}
+  <span class="mt-1 block h-1.5 rounded-full bg-white/80 ring-1 ring-black/5">
+    <span class="block h-1.5 rounded-full {% if p.is_open %}bg-red-400{% else %}{{ BAR[color] }}{% endif %}"
+          style="margin-left: {{ left }}%; width: {{ width }}%"></span>
+  </span>
+  {%- if p.changed %}<span class="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-indigo-500 ring-2 ring-white" title="Changed since published"></span>{% endif %}
+</button>
+{%- endmacro %}
+
+{% block content %}
+<div x-data='scheduleEditor({
+       employees: {{ dialog_employees | tojson }},
+       roles: {{ dialog_roles | tojson }},
+       breakRule: {{ break_rule | tojson }},
+       shifts: {{ shift_forms | tojson }},
+       issuesOpen: {{ (wp.blocking_count > 0) | tojson }}
+     })'>
+
+<div class="flex flex-wrap items-center justify-between gap-2">
+  <h1 class="text-2xl font-bold text-slate-900">Schedule</h1>
+  <div class="flex items-center gap-4 text-sm">
+    <a href="/admin/schedule/month?month={{ wp.week_start.strftime('%Y-%m') }}" class="text-indigo-600 hover:underline">Month view</a>
+    <a href="/schedule?week={{ wp.week_start.isoformat() }}" class="text-indigo-600 hover:underline">Staff view</a>
+    <a href="/admin" class="text-indigo-600 hover:underline">&larr; Back to admin</a>
+  </div>
+</div>
+
+<!-- Week navigation + week actions -->
+<div class="mt-4 flex flex-wrap items-center gap-2">
+  <a href="/admin/schedule?week={{ prev_week.isoformat() }}"
+     class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50">&larr;</a>
+  <span class="px-1 font-semibold text-slate-800">
+    {{ wp.week_start.strftime('%a %b') }} {{ wp.week_start.day }} – {{ wp.week_end.strftime('%a %b') }} {{ wp.week_end.day }}, {{ wp.week_end.year }}
+  </span>
+  <a href="/admin/schedule?week={{ next_week.isoformat() }}"
+     class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50">&rarr;</a>
+  {% if wp.week_start != this_week %}
+  <a href="/admin/schedule" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50">This week</a>
+  {% endif %}
+  <form method="get" action="/admin/schedule" class="flex items-center gap-1 text-sm">
+    <input type="date" name="week" value="{{ wp.week_start.isoformat() }}" aria-label="Jump to date"
+           class="rounded-lg border border-slate-300 px-2 py-1">
+    <button class="rounded-lg bg-slate-800 px-3 py-1.5 text-white hover:bg-slate-700">Go</button>
+  </form>
+
+  <div class="ml-auto flex flex-wrap items-center gap-2">
+    {{ status_pill(wp.status) }}
+    <button type="button" @click="copyOpen = true"
+            class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50">Copy forward…</button>
+    <button type="button" @click="tplOpen = true"
+            class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50">Templates…</button>
+    {% if wp.week.published_shifts is not none %}
+    <form method="post" action="/admin/schedule/unpublish">
+      <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
+      <button class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-50">Unpublish</button>
+    </form>
+    {% endif %}
+    {% if wp.status != "published" %}
+    <form method="post" action="/admin/schedule/publish">
+      <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
+      <button {% if wp.blocking_count or not wp.shifts %}disabled{% endif %}
+              title="{% if wp.blocking_count %}Fix the conflicts marked in red first{% elif not wp.shifts %}Add shifts first{% else %}Show this week on the kiosk{% endif %}"
+              class="rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40">
+        {{ "Publish changes" if wp.status == "changed" else "Publish" }}
+      </button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if wp.status == "changed" %}
+<p class="mt-2 text-sm text-indigo-700">
+  {{ wp.changed_count }} shift(s) added or edited{% if wp.removed_count %} and {{ wp.removed_count }} removed{% endif %}
+  since this week was published. The kiosk still shows the published version until you publish the changes.
+</p>
+{% endif %}
+
+<!-- Week summary -->
+<div class="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+  <span><strong class="tabular-nums text-slate-900">{{ '%.1f'|format(wp.hours) }}</strong> <span class="text-slate-500">paid hours</span></span>
+  <span><strong class="tabular-nums text-slate-900">${{ '{:,.0f}'.format(wp.cost) }}</strong> <span class="text-slate-500">est. wages</span></span>
+  {% if wp.overtime_hours > 0.005 %}<span class="text-amber-700"><strong class="tabular-nums">{{ '%.1f'|format(wp.overtime_hours) }}h</strong> overtime</span>{% endif %}
+  {% if wp.open_shifts %}<span class="text-red-700"><strong>{{ wp.open_shifts|length }}</strong> open shift(s)</span>{% endif %}
+  {% if wp.blocking_count or wp.warning_count %}
+  <button type="button" @click="issuesOpen = !issuesOpen" class="hover:underline">
+    {% if wp.blocking_count %}<span class="font-semibold text-red-700">{{ wp.blocking_count }} conflict(s)</span>{% endif %}
+    {% if wp.blocking_count and wp.warning_count %}·{% endif %}
+    {% if wp.warning_count %}<span class="font-semibold text-amber-700">{{ wp.warning_count }} warning(s)</span>{% endif %}
+    <span class="text-slate-400" x-text="issuesOpen ? 'hide' : 'show'"></span>
+  </button>
+  {% else %}
+  <span class="text-emerald-700">No conflicts or warnings</span>
+  {% endif %}
+  <span class="ml-auto text-xs text-slate-400">Estimate before vacation pay; open shifts priced at the role's lowest rate.</span>
+</div>
+
+{% if wp.issues %}
+<div x-show="issuesOpen" x-cloak class="mt-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+  <ul class="space-y-1">
+    {% for level, where, text in wp.issues %}
+    <li class="flex gap-2">
+      {% if level == "block" %}
+      <span class="shrink-0 rounded bg-red-100 px-1.5 text-xs font-semibold uppercase leading-5 text-red-700">Conflict</span>
+      {% else %}
+      <span class="shrink-0 rounded bg-amber-100 px-1.5 text-xs font-semibold uppercase leading-5 text-amber-800">Warning</span>
+      {% endif %}
+      <span><span class="text-slate-500">{{ where }}:</span> {{ text }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="mt-2 text-xs text-slate-400">Conflicts stop the week from being published. Warnings are Ontario ESA estimates for you to review; they never block.</p>
+</div>
+{% endif %}
+
+<!-- Department filter -->
+{% if wp.departments|length > 1 %}
+<div class="mt-4 flex flex-wrap gap-2 text-sm">
+  <button type="button" @click="dept = ''"
+          :class="dept === '' ? 'bg-slate-800 text-white border-slate-800' : 'bg-white text-slate-700 border-slate-300'"
+          class="rounded-full border px-3 py-1">All departments</button>
+  {% for d in wp.departments %}
+  <button type="button" @click='dept = {{ d | tojson }}'
+          :class='dept === {{ d | tojson }} ? "bg-slate-800 text-white border-slate-800" : "bg-white text-slate-700 border-slate-300"'
+          class="rounded-full border px-3 py-1">{{ d }}</button>
+  {% endfor %}
+</div>
+{% endif %}
+
+<!-- Roster: people down, days across -->
+<div class="mt-3 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+  <table class="w-full min-w-[1000px] table-fixed border-collapse text-sm">
+    <colgroup><col class="w-40">{% for _ in wp.days %}<col>{% endfor %}<col class="w-20"></colgroup>
+    <thead>
+      <tr class="border-b border-slate-200 align-top">
+        <th class="px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-slate-500">Employee</th>
+        {% for d in wp.days %}
+        <th class="border-l border-slate-100 px-2 py-2 text-left font-normal {% if d.day == today %}bg-indigo-50{% endif %}">
+          <a href="/admin/schedule/day?date={{ d.day.isoformat() }}" class="font-semibold text-slate-900 hover:text-indigo-700 hover:underline"
+             title="Open this day's timeline">{{ d.day.strftime('%a') }} {{ d.day.day }}</a>
+          <div class="text-xs text-slate-400">{{ d.open_label }}</div>
+          {% if d.holiday %}<div class="truncate text-xs font-medium text-rose-600" title="{{ d.holiday }}">{{ d.holiday }}</div>{% endif %}
+          <a href="/admin/schedule/day?date={{ d.day.isoformat() }}" class="mt-1 flex h-5 items-end gap-px"
+             title="People on shift each hour ({{ d.open_label }})">
+            {% for c in d.coverage %}
+            <span class="flex-1 rounded-sm {% if c %}bg-emerald-400{% else %}bg-slate-100{% endif %}"
+                  style="height: {{ [((c / max_cov) * 100)|round|int, 8]|max }}%"></span>
+            {% endfor %}
+          </a>
+        </th>
+        {% endfor %}
+        <th class="px-3 py-2 text-right text-xs font-medium uppercase tracking-wide text-slate-500">Hours</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for dept, rows in wp.rows|groupby('department') %}
+      {% set section_depts = rows|map(attribute='departments')|sum(start=[])|unique|list %}
+      <tr x-show='showRow({{ section_depts | tojson }})'>
+        <td colspan="9" class="border-y border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{{ dept }}</td>
+      </tr>
+      {% for r in rows %}
+      {% set multi = r.employee.roles|length > 1 %}
+      <tr x-show='showRow({{ r.departments | tojson }})' class="border-b border-slate-100 align-top">
+        <td class="px-3 py-2">
+          <div class="font-medium text-slate-900 {% if not r.employee.active %}line-through{% endif %}">{{ r.employee.name }}</div>
+          <div class="truncate text-xs text-slate-500" title="{{ r.employee.roles|map(attribute='title')|join(', ') }}">
+            {{ r.employee.roles|map(attribute='title')|join(', ') or '(no role)' }}{% if r.employee.student %} · student{% endif %}
+          </div>
+        </td>
+        {% for d in wp.days %}
+        <td class="group cursor-pointer border-l border-slate-100 p-1 hover:bg-slate-50 {% if d.day == today %}bg-indigo-50/40{% endif %}"
+            @click='openAdd({ employee_id: {{ r.employee.id | tojson }}, date: "{{ d.day.isoformat() }}" })'
+            title="Add a shift for {{ r.employee.name }} on {{ d.day.strftime('%a %b') }} {{ d.day.day }}">
+          {% for p in r.shifts_by_day[d.day] %}{{ chip(p, d, multi) }}{% endfor %}
+          <span class="block rounded text-center text-xs text-slate-300 opacity-0 group-hover:opacity-100">+ add</span>
+        </td>
+        {% endfor %}
+        <td class="px-3 py-2 text-right tabular-nums">
+          <span class="font-semibold {% if r.warnings or r.overtime_hours > 0.005 %}text-amber-700{% else %}text-slate-900{% endif %}">{{ '%.1f'|format(r.hours) }}</span>
+          {% if r.overtime_hours > 0.005 %}<div class="text-xs text-amber-700">{{ '%.1f'|format(r.overtime_hours) }}h OT</div>{% endif %}
+          {% for w in r.warnings %}<div class="text-xs text-amber-700" title="{{ w }}">over 28h</div>{% endfor %}
+        </td>
+      </tr>
+      {% endfor %}
+      {% endfor %}
+
+      <!-- Open shifts -->
+      <tr class="border-y border-slate-200">
+        <td colspan="9" class="bg-slate-50 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Open shifts</td>
+      </tr>
+      <tr class="align-top">
+        <td class="px-3 py-2">
+          <div class="font-medium text-red-700">Unassigned</div>
+          <div class="text-xs text-slate-500">Shown on the kiosk as open</div>
+        </td>
+        {% for d in wp.days %}
+        <td class="group cursor-pointer border-l border-slate-100 p-1 hover:bg-slate-50"
+            @click='openAdd({ date: "{{ d.day.isoformat() }}" })' title="Add an open shift">
+          {% for p in wp.open_shifts if p.start.date() == d.day %}
+          <div x-show='showRow([{{ p.shift.department | tojson }}])'>{{ chip(p, d, true) }}</div>
+          {% endfor %}
+          <span class="block rounded text-center text-xs text-slate-300 opacity-0 group-hover:opacity-100">+ add</span>
+        </td>
+        {% endfor %}
+        <td class="px-3 py-2 text-right font-semibold tabular-nums {% if wp.open_shifts %}text-red-700{% else %}text-slate-400{% endif %}">{{ wp.open_shifts|length }}</td>
+      </tr>
+    </tbody>
+    <tfoot class="border-t-2 border-slate-200 bg-slate-50 text-xs tabular-nums">
+      <tr>
+        <td class="px-3 py-1.5 font-semibold text-slate-700">Paid hours</td>
+        {% for d in wp.days %}<td class="border-l border-slate-100 px-2 py-1.5 font-semibold text-slate-700">{{ '%.1f'|format(d.hours) }}</td>{% endfor %}
+        <td class="px-3 py-1.5 text-right font-semibold text-slate-900">{{ '%.1f'|format(wp.hours) }}</td>
+      </tr>
+      <tr>
+        <td class="px-3 py-1.5 text-slate-500">Est. wages</td>
+        {% for d in wp.days %}<td class="border-l border-slate-100 px-2 py-1.5 text-slate-500">${{ '{:,.0f}'.format(d.cost) }}</td>{% endfor %}
+        <td class="px-3 py-1.5 text-right font-semibold text-slate-700">${{ '{:,.0f}'.format(wp.cost) }}</td>
+      </tr>
+    </tfoot>
+  </table>
+</div>
+
+<div class="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500">
+  <span>Click an empty cell to add a shift, or a shift to edit it. Click a day for its timeline.</span>
+  <span><span class="inline-block h-2.5 w-2.5 rounded-sm ring-2 ring-red-500"></span> conflict</span>
+  <span><span class="inline-block h-2.5 w-2.5 rounded-sm ring-2 ring-amber-400"></span> warning</span>
+  <span><span class="inline-block h-2.5 w-2.5 rounded-full bg-indigo-500"></span> changed since published</span>
+  <span>↻ repeats weekly</span>
+</div>
+
+{% include "_schedule_shift_dialog.html" %}
+
+<!-- Copy this week forward -->
+<div x-show="copyOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
+     @keydown.escape.window="copyOpen = false">
+  <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" @click.outside="copyOpen = false">
+    <h2 class="text-lg font-semibold text-slate-900">Copy this week forward</h2>
+    <p class="text-sm text-slate-500">Copies all {{ wp.shifts|length }} shift(s) from the week of {{ wp.week_start.strftime('%b') }} {{ wp.week_start.day }} into the following weeks, as drafts.</p>
+    <form method="post" action="/admin/schedule/copy" class="mt-4 space-y-3 text-sm">
+      <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
+      <label class="block">
+        <span class="text-xs font-medium text-slate-500">Into the next</span>
+        <select name="count" class="mt-1 rounded-lg border border-slate-300 px-2 py-1.5">
+          {% for n in range(1, 13) %}<option value="{{ n }}" {% if n == 4 %}selected{% endif %}>{{ n }} week{{ 's' if n > 1 }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="flex items-start gap-2">
+        <input type="checkbox" name="keep_employees" value="1" checked class="mt-0.5">
+        <span>Keep the same employees<br><span class="text-xs text-slate-500">Untick to copy only the shifts' times and roles, as open shifts, when staff rotate.</span></span>
+      </label>
+      <fieldset>
+        <legend class="text-xs font-medium text-slate-500">If a week already has shifts</legend>
+        <label class="mt-1 flex items-center gap-2"><input type="radio" name="mode" value="skip" checked> Leave that week alone</label>
+        <label class="flex items-center gap-2"><input type="radio" name="mode" value="add"> Add these alongside</label>
+        <label class="flex items-center gap-2"><input type="radio" name="mode" value="replace"> Replace its draft shifts</label>
+      </fieldset>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" @click="copyOpen = false" class="rounded-lg px-4 py-2 text-slate-600 hover:bg-slate-100">Cancel</button>
+        <button {% if not wp.shifts %}disabled{% endif %} class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500 disabled:opacity-40">Copy</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Week templates -->
+<div x-show="tplOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
+     @keydown.escape.window="tplOpen = false">
+  <div class="max-h-full w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" @click.outside="tplOpen = false">
+    <h2 class="text-lg font-semibold text-slate-900">Week templates</h2>
+
+    {% for t in templates_list %}
+    <div class="mt-4 rounded-xl border border-slate-200 p-4 text-sm" x-data="{ applying: false, deleting: false }">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <div class="font-semibold text-slate-900">{{ t.name }}</div>
+          <div class="text-xs text-slate-500">{{ t.shifts|length }} shift(s){% if t.shifts|selectattr('employee_id')|list %} · keeps employees{% else %} · open shifts only{% endif %}</div>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" @click="applying = !applying" class="rounded-lg bg-indigo-600 px-3 py-1.5 text-white hover:bg-indigo-500">Apply…</button>
+          <button type="button" @click="deleting = !deleting" class="rounded-lg px-3 py-1.5 text-red-600 hover:bg-red-50">Delete</button>
+        </div>
+      </div>
+      <form x-show="deleting" x-cloak method="post" action="/admin/schedule/template/delete" class="mt-3 flex items-center justify-end gap-2">
+        <input type="hidden" name="template_id" value="{{ t.id }}">
+        <input type="hidden" name="return_to" value="{{ return_to }}">
+        <span class="text-slate-600">Delete this template? Weeks already built from it stay as they are.</span>
+        <button class="rounded-lg bg-red-600 px-3 py-1.5 font-medium text-white hover:bg-red-500">Delete</button>
+      </form>
+      <form x-show="applying" x-cloak method="post" action="/admin/schedule/template/apply" class="mt-3 grid gap-3 sm:grid-cols-3">
+        <input type="hidden" name="template_id" value="{{ t.id }}">
+        <input type="hidden" name="return_to" value="{{ return_to }}">
+        <label class="block">
+          <span class="text-xs font-medium text-slate-500">Starting the week of</span>
+          <input type="date" name="week" value="{{ wp.week_start.isoformat() }}" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5">
+        </label>
+        <label class="block">
+          <span class="text-xs font-medium text-slate-500">For</span>
+          <select name="count" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5">
+            {% for n in range(1, 13) %}<option value="{{ n }}">{{ n }} week{{ 's' if n > 1 }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="block">
+          <span class="text-xs font-medium text-slate-500">Use it</span>
+          <select name="every" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5">
+            <option value="1">every week</option>
+            <option value="2">every 2nd week</option>
+            <option value="3">every 3rd week</option>
+            <option value="4">every 4th week</option>
+          </select>
+        </label>
+        <label class="flex items-start gap-2 sm:col-span-3">
+          <input type="checkbox" name="keep_employees" value="1" checked class="mt-0.5">
+          <span>Keep the template's employees <span class="text-xs text-slate-500">(untick to add every shift as open)</span></span>
+        </label>
+        <fieldset class="sm:col-span-2">
+          <legend class="text-xs font-medium text-slate-500">If a week already has shifts</legend>
+          <label class="mt-1 flex items-center gap-2"><input type="radio" name="mode" value="skip" checked> Leave that week alone</label>
+          <label class="flex items-center gap-2"><input type="radio" name="mode" value="add"> Add alongside</label>
+          <label class="flex items-center gap-2"><input type="radio" name="mode" value="replace"> Replace its draft shifts</label>
+        </fieldset>
+        <div class="flex items-end justify-end">
+          <button class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Apply</button>
+        </div>
+      </form>
+    </div>
+    {% else %}
+    <p class="mt-2 text-sm text-slate-500">No templates yet. Save a week you'll reuse, like your regular week, then apply it to future weeks. For an A/B rotation, save both weeks and apply each every 2nd week.</p>
+    {% endfor %}
+
+    <form method="post" action="/admin/schedule/template/save" class="mt-5 border-t border-slate-200 pt-4 text-sm">
+      <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
+      <div class="font-medium text-slate-700">Save this week as a template</div>
+      <div class="mt-2 flex flex-wrap items-end gap-3">
+        <label class="block">
+          <span class="text-xs font-medium text-slate-500">Name</span>
+          <input type="text" name="name" required maxlength="60" placeholder="e.g. Regular week"
+                 class="mt-1 block w-56 rounded-lg border border-slate-300 px-2 py-1.5">
+        </label>
+        <label class="flex items-center gap-2 pb-2">
+          <input type="checkbox" name="keep_employees" value="1" checked> Include employees
+        </label>
+        <button {% if not wp.shifts %}disabled title="This week has no shifts"{% endif %}
+                class="rounded-lg bg-slate-800 px-4 py-2 font-medium text-white hover:bg-slate-700 disabled:opacity-40">Save template</button>
+      </div>
+    </form>
+
+    <div class="mt-4 flex justify-end">
+      <button type="button" @click="tplOpen = false" class="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100">Close</button>
+    </div>
+  </div>
+</div>
+
+</div>
+<script src="/static/js/schedule.js"></script>
+{% endblock %}

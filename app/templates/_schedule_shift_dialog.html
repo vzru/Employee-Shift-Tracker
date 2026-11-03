@@ -1,0 +1,114 @@
+{#- Add / edit a scheduled shift. Used inside x-data="scheduleEditor(...)"
+    (static/js/schedule.js) on the week and day pages; expects return_to. -#}
+<div x-show="dlg" x-cloak
+     class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
+     @keydown.escape.window="dlg = false">
+  <div class="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" @click.outside="dlg = false">
+    <h2 class="text-lg font-semibold text-slate-900" x-text="f.id ? 'Edit shift' : 'Add shift'"></h2>
+    <p class="text-sm text-slate-500" x-show="f.id" x-text="f.name"></p>
+
+    <form method="post" action="/admin/schedule/shift/save" class="mt-4 space-y-4">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
+      <input type="hidden" name="shift_id" :value="f.id">
+      <input type="hidden" name="week" :value="f.week">
+
+      <div class="grid gap-3 sm:grid-cols-2">
+        <label class="block">
+          <span class="text-xs font-medium text-slate-500">Employee</span>
+          <select name="employee_id" x-model="f.employee_id" @change="onEmployeeChange()"
+                  class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+            <option value="">Open shift (no one yet)</option>
+            <template x-for="e in employees" :key="e.id">
+              <option :value="e.id" x-text="e.name" :selected="e.id === f.employee_id"></option>
+            </template>
+          </select>
+        </label>
+        <label class="block">
+          <span class="text-xs font-medium text-slate-500">Role</span>
+          <select name="role" x-model="f.role" required
+                  class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+            <option value="">Choose a role</option>
+            <template x-for="r in roleChoices()" :key="r.value">
+              <option :value="r.value" x-text="r.label" :selected="r.value === f.role"></option>
+            </template>
+          </select>
+        </label>
+      </div>
+
+      <div class="grid gap-3 sm:grid-cols-3">
+        <label class="block">
+          <span class="text-xs font-medium text-slate-500">Date</span>
+          <input type="date" name="day" x-model="f.date" required
+                 class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+        </label>
+        <label class="block">
+          <span class="text-xs font-medium text-slate-500">Start</span>
+          <input type="time" name="start" step="900" x-model="f.start" @input="autoBreak()" required
+                 class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+        </label>
+        <label class="block">
+          <span class="text-xs font-medium text-slate-500">End</span>
+          <input type="time" name="end" step="900" x-model="f.end" @input="autoBreak()" required
+                 class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+        </label>
+      </div>
+      <p class="-mt-2 text-xs text-slate-500">
+        <span x-text="lengthLabel()"></span>
+        <span x-show="endsNextDay()" class="font-medium text-indigo-700"> · ends the next morning</span>
+      </p>
+
+      <div class="grid gap-3 sm:grid-cols-3">
+        <label class="block">
+          <span class="text-xs font-medium text-slate-500">Unpaid break (min)</span>
+          <input type="number" name="break_minutes" min="0" step="5" x-model="f.break_minutes"
+                 @input="breakTouched = true"
+                 class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+        </label>
+        <label class="block sm:col-span-2">
+          <span class="text-xs font-medium text-slate-500">Note (optional)</span>
+          <input type="text" name="note" maxlength="80" x-model="f.note" placeholder="e.g. League night"
+                 class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+        </label>
+      </div>
+
+      <label class="block" x-show="!f.id">
+        <span class="text-xs font-medium text-slate-500">Repeat weekly until (optional)</span>
+        <input type="date" name="repeat_until" x-model="f.repeat_until" :min="f.date"
+               class="mt-1 block w-48 rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+      </label>
+
+      <fieldset x-show="f.id && f.series" class="rounded-lg border border-slate-200 px-3 py-2 text-sm">
+        <legend class="px-1 text-xs font-medium text-slate-500">This is a repeating shift</legend>
+        <label class="mr-4 inline-flex items-center gap-1.5">
+          <input type="radio" name="scope" value="one" x-model="f.scope"> This shift only
+        </label>
+        <label class="inline-flex items-center gap-1.5">
+          <input type="radio" name="scope" value="following" x-model="f.scope"> This and later repeats
+        </label>
+      </fieldset>
+
+      <div class="flex items-center justify-between gap-2 pt-1">
+        <div>
+          <button type="button" x-show="f.id && !confirmDelete" @click="confirmDelete = true"
+                  class="rounded-lg px-3 py-2 text-sm text-red-600 hover:bg-red-50">Delete…</button>
+          <button type="submit" form="schedule-delete-form" x-show="f.id && confirmDelete" x-cloak
+                  class="rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white hover:bg-red-500"
+                  x-text="f.series && f.scope === 'following' ? 'Delete this and later repeats' : 'Delete shift'"></button>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" @click="dlg = false"
+                  class="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100">Cancel</button>
+          <button type="submit"
+                  class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+                  x-text="f.id ? 'Save' : 'Add shift'"></button>
+        </div>
+      </div>
+    </form>
+    <form id="schedule-delete-form" method="post" action="/admin/schedule/shift/delete" class="hidden">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
+      <input type="hidden" name="shift_id" :value="f.id">
+      <input type="hidden" name="week" :value="f.week">
+      <input type="hidden" name="scope" :value="f.scope">
+    </form>
+  </div>
+</div>
