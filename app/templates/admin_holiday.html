@@ -1,27 +1,36 @@
 {% extends "base.html" %}
 {% block title %}Holiday pay{% endblock %}
+{% block flash_err %}{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between">
   <h1 class="text-2xl font-bold text-slate-900">Public holiday pay</h1>
-  <a href="/admin" class="text-sm text-indigo-600 hover:underline">&larr; Back to admin</a>
 </div>
 
 <div class="mt-3 rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 text-sm text-slate-600">
-  Ontario ESA formula: <strong>regular wages earned in the four work weeks before the work week with
-  the holiday, plus the vacation pay payable for those four weeks, divided by 20.</strong>
-  Work weeks are your pay weeks (Settings). Overtime pay is not regular wages, but vacation pay is
-  paid on all wages, overtime included, so it counts through the vacation pay.
-  In <strong>hours</strong>, the same formula is regular (non-overtime) hours &divide; 20, or including the vacation
-  share, regular hours &times; (1 + vacation %) &divide; 20 — hours to pay at the employee's regular rate.
-  These are estimates.
+  <p><strong>Holiday pay = (regular wages in the 4 work weeks before the holiday's week + vacation pay on them) &divide; 20.</strong>
+  These are estimates.</p>
   {% if policy.enabled %}
-  <br><strong>Your policy (Settings):</strong> every eligible employee gets this holiday pay in the payroll period
-  containing the holiday, and any hour worked on the holiday is paid at {{ '%g'|format(policy.premium_multiplier) }}&times;
-  on top (not counted toward overtime). Everyone is eligible unless you untick them below: someone who, without
-  reasonable cause, didn't work all of their last scheduled shift before the holiday or all of their first after it.
+  <p class="mt-1">Payroll adds it for everyone eligible, and pays hours worked on the holiday at
+  {{ '%g'|format(policy.premium_multiplier) }}&times; on top. Untick anyone below who isn't eligible.</p>
   {% else %}
-  <br>The public holiday policy is <strong>off</strong> in Settings, so payroll doesn't add holiday pay automatically.
+  <p class="mt-1">The public holiday policy is <strong>off</strong> in Settings, so payroll doesn't add holiday pay automatically.</p>
   {% endif %}
+  <details class="mt-2">
+    <summary class="cursor-pointer text-indigo-700 hover:underline">How it's calculated</summary>
+    <div class="mt-2 space-y-1">
+      <p>Ontario ESA formula: regular wages earned in the four work weeks before the work week with
+      the holiday, plus the vacation pay payable for those four weeks, divided by 20.
+      Work weeks are your pay weeks (Settings). Overtime pay is not regular wages, but vacation pay is
+      paid on all wages, overtime included, so it counts through the vacation pay.</p>
+      <p>In <strong>hours</strong>, the same formula is regular (non-overtime) hours &divide; 20, or including the vacation
+      share, regular hours &times; (1 + vacation %) &divide; 20 — hours to pay at the employee's regular rate.</p>
+      {% if policy.enabled %}
+      <p>Holiday pay lands in the payroll period containing the holiday; the {{ '%g'|format(policy.premium_multiplier) }}&times;
+      premium isn't counted toward overtime. Someone isn't eligible if, without reasonable cause, they didn't work
+      all of their last scheduled shift before the holiday or all of their first after it.</p>
+      {% endif %}
+    </div>
+  </details>
 </div>
 
 <form method="get" action="/admin/holiday" class="mt-4 rounded-xl border border-slate-200 bg-white p-5">
@@ -31,8 +40,12 @@
       <select name="holiday" class="mt-1 rounded-lg border border-slate-300 px-3 py-2"
               onchange="this.form.querySelector('[name=holiday_other]').value=''">
         <option value="">Choose…</option>
-        {% for p in picks %}
-        <option value="{{ p.date }}" {% if p.date == holiday %}selected{% endif %}>{{ p.label }}</option>
+        {% for past, group in picks|groupby("past")|reverse %}
+        <optgroup label="{{ 'Past' if past else 'Upcoming' }}">
+          {% for p in group %}
+          <option value="{{ p.date }}" {% if p.date == holiday %}selected{% endif %}>{{ p.label }}</option>
+          {% endfor %}
+        </optgroup>
         {% endfor %}
       </select>
     </label>

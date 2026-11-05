@@ -98,7 +98,7 @@ def week_attendance(week_start: date, settings: Optional[Settings] = None,
     settings = settings or repo.load_settings()
     employees = employees if employees is not None else repo.load_employees()
     now = now or now_local()
-    names = {e.id: e.name for e in employees}
+    names = repo.display_names(employees)
     sc = settings.scheduling
     grace = timedelta(minutes=sc.late_grace_minutes)
     w0 = datetime.combine(week_start, time(0))

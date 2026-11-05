@@ -1,6 +1,6 @@
 """
-Dated minimum wage (general + student), ESA hours-of-rest and eating-period
-flags in payroll.
+Dated minimum wage (general + student) and ESA hours-of-rest flags in
+payroll.
 """
 
 from __future__ import annotations
@@ -160,21 +160,11 @@ class TestRestPeriods:
 
 
 class TestEatingPeriod:
-    def test_over_5h_without_break_flagged(self, settings_writer, make_employee, make_shift):
+    def test_over_5h_without_break_not_flagged(self, settings_writer, make_employee, make_shift):
         settings_writer()                                          # break deduction off
         make_employee()
-        make_shift("2026-06-29T10:00:00", "2026-06-29T15:05:00")   # within the 10-min grace
         make_shift("2026-06-30T10:00:00", "2026-06-30T15:30:00")
-        row = _row(payroll.compute_payroll(*WEEK))
-        assert row.eating_period_count == 1
-        assert row.flagged_shifts[0].clock_in == "2026-06-30T10:00:00"
-        assert "Over 5h, no eating period recorded" in row.flagged_shifts[0].reasons
-
-    def test_break_deduction_counts_as_eating_period(self, settings_writer, make_employee, make_shift):
-        settings_writer(break_enabled=True, break_trigger=5.0)
-        make_employee()
-        make_shift("2026-06-30T10:00:00", "2026-06-30T15:30:00")
-        assert _row(payroll.compute_payroll(*WEEK)).eating_period_count == 0
+        assert _row(payroll.compute_payroll(*WEEK)).flagged_shifts == []
 
 
 class TestRoutes:

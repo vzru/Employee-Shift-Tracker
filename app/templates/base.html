@@ -30,20 +30,47 @@
         </nav>
       </div>
     </header>
+    {% if request.session.get('admin_authed') and request.url.path.startswith('/admin') %}
+    {#- Admin sections, so pages link to each other without going back to the
+        admin home first. A section is current for its own pages and any
+        page under it (/admin/schedule/day is in Schedule). -#}
+    {% set sections = [
+      ("/admin", "Home"),
+      ("/admin/employees", "Employees"),
+      ("/admin/schedule", "Schedule"),
+      ("/admin/shifts", "Shifts"),
+      ("/admin/payroll", "Payroll"),
+      ("/admin/holiday", "Holiday pay"),
+      ("/admin/settings", "Settings"),
+    ] %}
+    {% set path = request.url.path.rstrip('/') %}
+    <nav class="border-b border-slate-200 bg-white" aria-label="Admin sections">
+      <div class="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 text-sm">
+        {% for href, label in sections %}
+        {% set active = path == href or (href != "/admin" and path.startswith(href ~ "/")) %}
+        <a href="{{ href }}"
+           class="-mb-px whitespace-nowrap border-b-2 px-3 py-2.5 {% if active %}border-indigo-600 font-semibold text-indigo-700{% else %}border-transparent text-slate-600 hover:text-slate-900{% endif %}">{{ label }}</a>
+        {% endfor %}
+      </div>
+    </nav>
+    {% endif %}
     {% endblock %}
 
     <main class="mx-auto max-w-6xl px-4 py-6">
-      {# Flash messages via ?ok= / ?err= query params #}
+      {# Flash messages via ?ok= / ?err= query params. A page that shows the
+         error itself, next to its form, empties flash_err. #}
       {% if ok %}
         <div class="mb-4 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-emerald-800">
           {{ ok }}
         </div>
       {% endif %}
+      {% block flash_err %}
       {% if err %}
         <div class="mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-red-800">
           {{ err }}
         </div>
       {% endif %}
+      {% endblock %}
       {% block content %}{% endblock %}
     </main>
 

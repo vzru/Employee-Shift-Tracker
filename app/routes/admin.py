@@ -109,7 +109,7 @@ def admin_home(request: Request, _: bool = Depends(require_admin)):
     # One pass: auto-close stale shifts and get the current open map.
     _closed, open_map = repo.sweep_and_open_shifts(settings)
     employees = repo.load_employees()
-    names = {e.id: e.name for e in employees}
+    names = repo.display_names(employees)
     today = now_local().date()
     below = [
         e for e in employees
@@ -170,7 +170,9 @@ def employees_page(
     _: bool = Depends(require_admin),
 ):
     settings = repo.load_settings()
-    employees = repo.load_employees()
+    # Name order, as on the schedule, payroll and kiosk (file order is just
+    # the order people were added).
+    employees = sorted(repo.load_employees(), key=lambda e: (e.name.casefold(), not e.active))
     today = now_local().date()
     return templates.TemplateResponse(
         request,
@@ -392,12 +394,12 @@ def shifts_page(
     we = week_end_for(ws)
 
     all_employees = repo.load_employees()
-    names = {e.id: e.name for e in all_employees}
+    names = repo.display_names(all_employees)
     # Active employees + their roles, for the "Add shift" form dropdowns.
     add_employees = [
         {
             "id": e.id,
-            "name": e.name,
+            "name": names[e.id],
             "roles": [
                 {"id": r.id, "title": r.title, "department": r.department}
                 for r in e.roles
@@ -407,11 +409,14 @@ def shifts_page(
     ]
     overrides = repo.load_adjustments(ws)
     shifts = repo.load_week_shifts(ws)
+    now = now_local()
 
     view = []
     for s in shifts:
         # Duration text for closed shifts; open shifts are flagged.
         duration = round(hours_between(s.clock_in, s.clock_out), 2) if s.clock_out else None
+        ci = parse_iso(s.clock_in)
+        co = parse_iso(s.clock_out) if s.clock_out else None
         view.append({
             "id": s.id,
             "employee_id": s.employee_id,
@@ -419,6 +424,13 @@ def shifts_page(
             "clock_in": s.clock_in,
             "clock_out": s.clock_out,
             "open": s.clock_out is None,
+            # Open for less than LONG_OPEN_HOURS: they're on shift right now,
+            # not a forgotten clock-out (same cut-off as the admin home page).
+            "working": (s.clock_out is None and not s.voided
+                        and timedelta(0) <= now - ci < timedelta(hours=repo.LONG_OPEN_HOURS)),
+            "clock_in_label": _shift_time_label(ci),
+            "clock_out_label": (_shift_time_label(co) if co.date() != ci.date()
+                                else format_ampm(co)) if co else "",
             "duration": duration,
             # Ontario ESA three-hour rule: closed shifts under 3h may owe a
             # top-up (badge in the details popup; also flagged in payroll).
@@ -441,13 +453,22 @@ def shifts_page(
             "next_week_start": ws + timedelta(days=7),
             "shifts": view,
             "add_employees": add_employees,
-            "now_value": now_local().strftime(TS_FORMAT_MINUTE),
+            # "Add shift" defaults to the week on screen: today if it's in
+            # that week, else the week's first day.
+            "add_date": (now.date() if ws <= now.date() <= we else ws).isoformat(),
             "summary": _employee_summary(view),
-            # Open count excludes voided shifts (they're operationally "removed").
-            "open_count": sum(1 for v in view if v["open"] and not v["voided"]),
+            # Open shifts that need fixing (voided ones are operationally
+            # "removed"; people on shift right now are counted separately).
+            "open_count": sum(1 for v in view if v["open"] and not v["voided"] and not v["working"]),
+            "working_count": sum(1 for v in view if v["working"]),
             "ok": ok, "err": err,
         },
     )
+
+
+def _shift_time_label(dt: datetime) -> str:
+    """ "Mon Sep 14, 4:30 PM" for the shift details table."""
+    return f"{dt:%a %b} {dt.day}, {format_ampm(dt)}"
 
 
 def _to_input(iso: str) -> str:
@@ -469,13 +490,16 @@ def _employee_summary(view: list[dict]) -> list[dict]:
             "total_hours": 0.0,
             "shift_count": 0,
             "open_count": 0,
+            "working_count": 0,
             "voided_count": 0,
         })
         if v["voided"]:
             agg["voided_count"] += 1
             continue
         agg["shift_count"] += 1
-        if v["open"]:
+        if v["working"]:
+            agg["working_count"] += 1
+        elif v["open"]:
             agg["open_count"] += 1
         elif v["duration"] is not None:
             agg["total_hours"] += v["duration"]
@@ -983,9 +1007,11 @@ def payroll_page(
 
     # JSON views of all three preview tables for client-side column sorting
     # (+ the flagged-shift detail popup on the main table).
-    rlist = rows or []
     scheduled = (attendance.scheduled_hours_by_employee(
         *payroll.period_bounds(*period), settings.overtime.week_start_weekday) if period else {})
+    # Like the CSV, leave out people with nothing in the period: no shifts, no
+    # holiday pay and nothing scheduled (a no-show still gets a row).
+    rlist = [r for r in rows or [] if r.has_activity or scheduled.get(r.employee_id)]
     main = [payroll.row_to_dict(r) for r in rlist]
     for d, r in zip(main, rlist):
         d["scheduled_hours"] = round(scheduled.get(r.employee_id, 0.0), 2)
@@ -1076,14 +1102,17 @@ def holiday_page(
     around = attendance.around_holiday(parsed, settings) if rows else {}
     eligible_rows = [r for r in rows or [] if r.employee_id not in ineligible]
 
-    # Quick picks: last year's, this year's and next year's holidays.
+    # Quick picks: last year's, this year's and next year's holidays, the
+    # ones you'd usually want first: past holidays most recent first, then
+    # upcoming ones soonest first.
     today = now_local().date()
-    picks = [
+    picks = sorted((
         {"date": d.isoformat(), "label": f"{name} {d:%b} {d.day}, {d.year}",
          "past": d < today}
         for y in (today.year - 1, today.year, today.year + 1)
         for d, name in payroll.ontario_public_holidays(y)
-    ]
+    ), key=lambda p: p["date"])
+    picks = [p for p in reversed(picks) if p["past"]] + [p for p in picks if not p["past"]]
 
     return templates.TemplateResponse(
         request,

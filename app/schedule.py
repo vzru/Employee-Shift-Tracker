@@ -561,7 +561,7 @@ class DayPlan:
     day: date
     window_start: datetime          # the hours the day's bars are drawn across
     window_end: datetime
-    open_label: str                 # "11a–11p" or "Closed" (see app/hours.py)
+    open_label: str                 # "11a–11p", "Closed" or "Hours not set" (see app/hours.py)
     holiday: Optional[str]
     business: Optional["hours.DayHours"] = None   # the date's resolved open hours
     hours: float = 0.0
@@ -854,14 +854,14 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
         dh = day_hours[p.start.date()]
         if dh.closed_by_date:
             p.warnings.append(f"The business is closed {p.start:%a %b} {p.start.day} ({dh.source})")
+        elif dh.unset:
+            pass  # no open hours entered yet: nothing to compare with
         elif not dh.is_open:
             p.notes.append(f"Outside open hours ({dh.source}: closed that day)")
         elif p.start < dh.open - OUTSIDE_HOURS_SLACK or p.end > dh.close + OUTSIDE_HOURS_SLACK:
             p.notes.append(f"Over 2h outside open hours ({dh.label})")
         if p.is_open and (p.shift.department.casefold(), p.shift.role_title.casefold()) not in holders:
             p.warnings.append("No active employee holds this role")
-        if p.hours > payroll.EATING_PERIOD_HOURS and p.shift.break_minutes == 0:
-            p.warnings.append("Over 5h with no eating period planned")
         if p.employee is not None and not p.is_open:
             if p.rate > 0:
                 minimum = settings.min_wage.rate_on(p.start.date(), student=p.employee.student)

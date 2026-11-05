@@ -389,7 +389,7 @@ def availability_page(request: Request, all: str = "", ok: str | None = None,
                      "max_hours": "" if a.max_hours is None else a.max_hours,
                      "min_hours": "" if a.min_hours is None else a.min_hours, "note": a.note},
         })
-    names = {e.id: e.name for e in repo.load_employees()}
+    names = repo.display_names(repo.load_employees())
     cutoff = (now_local().date() - timedelta(days=30)).isoformat()
     items = [t for t in availability.load_time_off() if all or t.end >= cutoff]
     return templates.TemplateResponse(request, "admin_schedule_availability.html", {

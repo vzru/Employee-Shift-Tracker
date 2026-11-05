@@ -18,9 +18,10 @@ payroll export.
 
 - **Kiosk (no login):** dashboard is sectioned by department; each employee gets
   one tappable card per role they hold (a cashier who's also a bartender gets a
-  card in both Bowling and Restaurant). Clocked-in cards show first and green.
-  Tap a card → confirm dialog with an **editable** date+time (defaults to now)
-  → clock in or out.
+  card in both Bowling and Restaurant). Cards stay in name order; clocked-in
+  cards turn green. A live clock and a "Find your name" search sit on top.
+  Tap a card → confirm dialog with an **editable** date+time (defaults to the
+  exact time the dialog opened) → clock in or out.
 - **Roles per employee:** one employee can hold several roles, each with its
   own department and hourly rate. Each shift snapshots which role was worked so
   a later rate change never rewrites past pay.
@@ -58,9 +59,8 @@ payroll export.
   paid below the minimum wage on their date, and ESA rest rules: under 8 hours
   off between shifts (when the two total over 13 hours), no 11 hours off in a
   row in a day (days run from the pay-week start time), no 24 hours off in a
-  pay week (nor 48 over two weeks), and shifts over 5 hours with no unpaid
-  break deducted (no eating period; 10 minutes' grace). Flagged in the
-  preview, the CSV and the printable summary; nothing is changed automatically.
+  pay week (nor 48 over two weeks). Flagged in the preview, the CSV and the
+  printable summary; nothing is changed automatically.
 - **CSV payroll export** for any period, down to the minute (e.g. Saturday
   6:00 AM to Saturday 6:00 AM), with quick picks for this / last pay week.
 - **Pay week** (Settings): the weekday and time each pay week starts. Payroll
@@ -161,8 +161,8 @@ payroll export.
   **template** and applied to later weeks, every week or every 2nd/3rd/4th week
   for rotations, either keeping the employees or as open shifts. Conflicts (a
   double-booked employee, an inactive one, or a role they don't hold) block
-  publishing; Ontario ESA warnings (overtime, student 28h, rest periods, eating
-  period, three-hour rule, minimum wage) and estimated wages are shown before
+  publishing; Ontario ESA warnings (overtime, student 28h, rest periods,
+  three-hour rule, minimum wage) and estimated wages are shown before
   the week is worked. **Publishing** a week shows it on the kiosk's
   **Schedule** page (first name + last initial and times, never pay); later
   edits stay private until published again. Each kiosk card also shows that

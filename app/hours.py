@@ -42,6 +42,9 @@ class DayHours:
     holiday: Optional[str]          # the public holiday on this date, if any
     closed_by_date: bool            # this date is set to Closed: no staffing at all
     staff_like: int                 # weekday (Monday=0) whose staffing needs apply
+    # No hours because none were ever entered (blank regular week, no season or
+    # date setting), not because the business is closed.
+    unset: bool = False
 
     @property
     def is_open(self) -> bool:
@@ -49,7 +52,9 @@ class DayHours:
 
     @property
     def label(self) -> str:
-        return f"{_short(self.open)}–{_short(self.close)}" if self.open else "Closed"
+        if self.open:
+            return f"{_short(self.open)}–{_short(self.close)}"
+        return "Hours not set" if self.unset else "Closed"
 
 
 def _times(day: date, od: OpenHoursDay) -> tuple[Optional[datetime], Optional[datetime]]:
@@ -105,8 +110,16 @@ def day_hours(day: date, settings: Settings, bh: Optional[BusinessHours] = None,
             o, c = _times(day, OpenHoursDay(open=entry.open, close=entry.close))
         if entry.staff_like is not None:
             staff_like = entry.staff_like
+    unset = (o is None and season is None and not closed_by_date
+             and not regular_week_set(settings))
     return DayHours(day=day, open=o, close=c, kind=kind, source=source, holiday=holiday,
-                    closed_by_date=closed_by_date, staff_like=staff_like)
+                    closed_by_date=closed_by_date, staff_like=staff_like, unset=unset)
+
+
+def regular_week_set(settings: Settings) -> bool:
+    """True once any day of the regular week has open hours. Before that,
+    days with no hours read "Hours not set" rather than "Closed"."""
+    return any(d.is_open for d in settings.open_hours.days)
 
 
 def days_hours(days: list[date], settings: Settings) -> dict[date, DayHours]:

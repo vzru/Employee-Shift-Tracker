@@ -53,22 +53,17 @@ from .timeutil import (
 # rule has eligibility conditions only the operator can judge).
 SHORT_SHIFT_HOURS = 3.0
 
-# Ontario ESA hours-of-rest and eating-period rules, flagged for review (the
+# Ontario ESA hours-of-rest rules, flagged for review (the
 # ESA allows written agreements and exceptions only the operator can judge):
 #  * 11 consecutive hours off each day — a "day" here is the 24 hours from the
 #    pay-week start time (e.g. 6:00 AM to 6:00 AM);
 #  * 8 hours off between shifts, unless the two shifts total 13 hours or less;
-#  * 24 consecutive hours off each pay week, or 48 in two consecutive weeks;
-#  * an eating period of 30 minutes after at most 5 hours of work. Breaks
-#    aren't clocked, so a shift over 5 h with no unpaid break deducted is
-#    flagged (with a few minutes' grace for clock-in/out slack).
+#  * 24 consecutive hours off each pay week, or 48 in two consecutive weeks.
 DAILY_REST_HOURS = 11.0
 BETWEEN_SHIFTS_REST_HOURS = 8.0
 BETWEEN_SHIFTS_EXEMPT_TOTAL_HOURS = 13.0
 WEEKLY_REST_HOURS = 24.0
 BIWEEKLY_REST_HOURS = 48.0
-EATING_PERIOD_HOURS = 5.0
-EATING_PERIOD_GRACE_MINUTES = 10
 
 # Ontario's student minimum wage only applies to students under 18 working
 # 28 h/week or less during the school year (any hours on school breaks).
@@ -189,7 +184,6 @@ class PayrollRow:
     below_min_wage: bool = False       # a shift was paid (> $0) below the minimum wage on its date
     below_min_wage_count: int = 0      # ...how many
     rest_period_count: int = 0         # shifts breaking an ESA hours-of-rest rule
-    eating_period_count: int = 0       # shifts over 5 h with no unpaid break deducted
     student: bool = False              # paid at the student minimum wage (see Employee.student)
     # Pay weeks (labels, e.g. "Sep 27") a student paid at the student rate
     # worked over 28 h — the general minimum wage applies in the school year.
@@ -420,10 +414,11 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
     holiday_dates = ({d for y in range(start.year, end.year + 2)
                       for d, _ in ontario_public_holidays(y)} if hp.enabled else set())
     employees = {e.id: e for e in repo.load_employees()}
+    labels = repo.display_names(list(employees.values()))
     rows: dict[str, PayrollRow] = {
         e.id: PayrollRow(
             employee_id=e.id,
-            name=e.name,
+            name=labels[e.id],
             vacation_pay_percent=e.vacation_pay_percent,
             student=e.student,
         )
@@ -432,7 +427,6 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
     # Hours-of-rest checks look across neighbouring shifts; skip them in the
     # nested holiday-pay windows, which only need the money.
     rest_reasons = _rest_period_reasons(start, end, settings) if _depth == 0 else {}
-    eating_limit = EATING_PERIOD_HOURS + EATING_PERIOD_GRACE_MINUTES / 60.0
 
     wsw = settings.overtime.week_start_weekday
     for week_start in _week_keys_for_range(start, end, wsw):
@@ -488,7 +482,7 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
             # preview and CSV warn even when the Shifts page wasn't visited:
             # an uncorrected auto-clockout (bogus ~24h end time), a shift the
             # ESA three-hour rule may top up, pay below the minimum wage in
-            # effect that day, and the ESA rest / eating-period rules.
+            # effect that day, and the ESA hours-of-rest rules.
             reasons: list[str] = []
             if shift.auto_clocked_out:
                 row.auto_clocked_out_count += 1
@@ -505,9 +499,6 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
                     reasons.append(f"Below min wage (${minimum:.2f})")
                 if row.student and rate < settings.min_wage.rate_on(ci.date()):
                     row._student_rate_weeks.add(ws)
-            if duration > eating_limit and deduct == 0:
-                row.eating_period_count += 1
-                reasons.append("Over 5h, no eating period recorded")
             if shift.id in rest_reasons:
                 row.rest_period_count += 1
                 reasons.extend(rest_reasons[shift.id])
@@ -810,13 +801,12 @@ def row_to_dict(r: PayrollRow) -> dict:
         "below_min_wage": r.below_min_wage,
         "below_min_wage_count": r.below_min_wage_count,
         "rest_period_count": r.rest_period_count,
-        "eating_period_count": r.eating_period_count,
         "student": r.student,
         "student_over_hours_weeks": r.student_over_hours_weeks,
         # Total issues, for sorting the Flags column.
         "flag_count": (r.open_shift_count + r.auto_clocked_out_count
                        + r.short_shift_count + r.below_min_wage_count
-                       + r.rest_period_count + r.eating_period_count
+                       + r.rest_period_count
                        + len(r.student_over_hours_weeks)),
         "flagged_shifts": [
             {
@@ -848,8 +838,6 @@ def _row_flags(r: PayrollRow) -> str:
         flags.append(f"{r.below_min_wage_count} SHIFT(S) PAID BELOW MIN WAGE")
     if r.rest_period_count:
         flags.append(f"{r.rest_period_count} SHIFT(S) SHORT ON ESA REST TIME")
-    if r.eating_period_count:
-        flags.append(f"{r.eating_period_count} SHIFT(S) OVER 5H WITH NO EATING PERIOD")
     for wk in r.student_over_hours_weeks:
         flags.append(f"STUDENT OVER {STUDENT_WEEKLY_HOURS:g}H IN WEEK OF {wk.upper()} - "
                      "GENERAL MIN WAGE APPLIES IN THE SCHOOL YEAR")
@@ -1033,7 +1021,6 @@ def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSumm
         ("Shift(s) paid below the minimum wage", names(lambda r: r.below_min_wage)),
         ("Short on ESA rest time (11h a day / 8h between shifts / 24h a week)",
          names(lambda r: r.rest_period_count)),
-        ("Over 5h with no eating period recorded", names(lambda r: r.eating_period_count)),
     ):
         if who:
             attention.append(f"{label}: {', '.join(who)}")

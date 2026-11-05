@@ -24,7 +24,7 @@ from .. import audit, hours, payroll, repo, schedule
 from ..deps import templates
 from ..timeutil import (
     format_ampm, now_local, parse_hhmm, parse_iso, pay_week_start_for, to_iso,
-    week_start_for, TS_FORMAT_MINUTE,
+    week_start_for,
 )
 
 router = APIRouter()
@@ -137,13 +137,14 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
                 "scheduled": "",
             })
 
-    # Section by department (alphabetical); clocked-in cards first within a
-    # section, then by name/role.
+    # Section by department (alphabetical), then by name/role. Cards keep their
+    # place when someone clocks in, so staff always find themselves in the
+    # same spot; the card's colour shows who's in.
     by_department: dict[str, list[dict]] = {}
     for c in cards:
         by_department.setdefault(c["department"], []).append(c)
     for dept_cards in by_department.values():
-        dept_cards.sort(key=lambda c: (not c["clocked_in"], c["name"].lower(), c["role_title"].lower()))
+        dept_cards.sort(key=lambda c: (c["name"].lower(), c["role_title"].lower()))
     sections = [
         {"department": dept, "cards": by_department[dept]}
         for dept in sorted(by_department.keys(), key=str.lower)
@@ -157,8 +158,7 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
             "week_shifts": week_shifts,
             "upcoming": upcoming,
             "week_label": f"{week_start:%a %b} {week_start.day}, {format_ampm(week_start)}",
-            # Value for the datetime-local input default (minute precision).
-            "now_value": now_local().strftime(TS_FORMAT_MINUTE),
+            "clocked_in_count": sum(1 for e in employees if e.id in open_map),
             "ok": ok,
             "err": err,
         },
@@ -214,7 +214,8 @@ def staff_schedule(request: Request, week: str | None = None):
             })
         dh = open_hours[d]
         columns.append({"day": d, "shifts": items,
-                        "hours": "Closed" if not dh.is_open else f"{_compact_time(dh.open)} – {_compact_time(dh.close)}",
+                        "hours": (f"{_compact_time(dh.open)} – {_compact_time(dh.close)}" if dh.is_open
+                                  else "" if dh.unset else "Closed"),
                         "special": dh.source if dh.kind != "regular" else ""})
 
     departments = sorted({sh.department for sh in published or []}, key=str.lower)
@@ -324,14 +325,14 @@ def clock(
                     employee_id=employee_id, name=employee.name,
                     shift_id=open_shift.id, clock_in=open_shift.clock_in, timestamp=stamp,
                 )
-                msg = f"{employee.name}+clock-in+undone"
+                msg = f"{employee.short_name} clock-in undone"
             else:
                 shift = repo.clock_out(employee_id, stamp, located=found)
                 audit.log(
                     "clock_out", "kiosk", employee_id=employee_id, name=employee.name,
                     shift_id=shift.id, timestamp=stamp,
                 )
-                msg = f"{employee.name}+clocked+out"
+                msg = f"{employee.short_name} clocked out"
         else:
             if not role_id:
                 return RedirectResponse("/?err=Choose+a+role", status_code=303)
@@ -353,7 +354,7 @@ def clock(
                     employee_id=employee_id, name=employee.name,
                     shift_id=reopen_shift.id, role_id=role_id, timestamp=stamp,
                 )
-                msg = f"{employee.name}+clocked+in"
+                msg = f"{employee.short_name} clocked in"
             else:
                 shift = repo.clock_in(employee_id, stamp, role_id, wsw=wsw, employee=employee)
                 audit.log(
@@ -361,8 +362,8 @@ def clock(
                     shift_id=shift.id, role_id=role_id, role_title=shift.role_title,
                     department=shift.department, timestamp=stamp,
                 )
-                msg = f"{employee.name}+clocked+in"
+                msg = f"{employee.short_name} clocked in"
     except ValueError as exc:
         return RedirectResponse(f"/?err={str(exc).replace(' ', '+')}", status_code=303)
 
-    return RedirectResponse(f"/?ok={msg}", status_code=303)
+    return RedirectResponse(f"/?ok={quote_plus(msg)}", status_code=303)

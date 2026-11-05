@@ -11,7 +11,7 @@
   <a href="/admin/schedule?week={{ nw.week_start.isoformat() }}" class="rounded-xl border bg-white p-4 hover:shadow-sm {% if nw.status in ('empty', 'draft', 'changed') %}border-amber-300{% else %}border-slate-200{% endif %}">
     <div class="text-xs font-medium uppercase tracking-wide text-slate-500">Next week</div>
     <div class="mt-1">{{ status_pill(nw.status) }}</div>
-    <div class="mt-1 text-sm text-slate-600">{% if nw.status == 'published' %}Staff can see it.{% elif nw.status == 'changed' %}Has edits staff can't see yet.{% elif nw.status == 'draft' %}Not published yet.{% else %}Not started.{% endif %}</div>
+    <div class="mt-1 text-sm text-slate-600">{% if nw.status == 'published' %}Staff can see it.{% elif nw.status == 'changed' %}Has edits staff can't see yet.{% elif nw.status == 'draft' %}Not published yet.{% else %}No shifts yet. Start it from a template or copy this week.{% endif %}</div>
   </a>
   <a href="/admin/schedule/attendance" class="rounded-xl border bg-white p-4 hover:shadow-sm {% if no_shows %}border-red-300{% else %}border-slate-200{% endif %}">
     <div class="text-xs font-medium uppercase tracking-wide text-slate-500">This week so far</div>

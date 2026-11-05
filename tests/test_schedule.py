@@ -139,14 +139,14 @@ class TestAnalysis:
 
     def test_esa_warnings_and_notes(self, setup):
         schedule.add_shifts([
-            _shift("2026-11-09T09:00:00", "2026-11-09T15:00:00"),          # >5h, no break
+            _shift("2026-11-09T09:00:00", "2026-11-09T15:00:00"),          # >5h, no break: fine
             _shift("2026-11-10T14:00:00", "2026-11-10T23:00:00", brk=30),
             _shift("2026-11-11T05:00:00", "2026-11-11T12:00:00", brk=30),  # 6h off, 16h total
             _shift("2026-11-12T08:00:00", "2026-11-12T10:00:00"),          # under 3h
         ], WSW)
         wp = schedule.analyze_week(WEEK)
         first, second, third, fourth = wp.shifts
-        assert "Over 5h with no eating period planned" in first.warnings
+        assert not first.warnings
         assert not second.warnings
         assert "Only 6.0h off since the previous shift (8h required)" in third.warnings
         assert any("three-hour" in n for n in fourth.notes)

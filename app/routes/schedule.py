@@ -595,7 +595,7 @@ def history_page(request: Request, week: str | None = None, _: bool = Depends(re
     wsw = settings.overtime.week_start_weekday
     ws = week_start_for(_parse_date(week) or now_local().date(), wsw)
     w = schedule.load_week(ws)
-    names = {e.id: e.name for e in repo.load_employees()}
+    names = repo.display_names(repo.load_employees())
     versions = [(v["published_at"], [ScheduledShift(**s) for s in v["shifts"]]) for v in w.history]
     if w.published_shifts is not None:
         versions.append((w.published_at, w.published_shifts))
@@ -668,7 +668,7 @@ def overview_page(request: Request, _: bool = Depends(require_admin)):
     this_week = week_start_for(today, wsw)
     weeks = [schedule.analyze_week(this_week + timedelta(weeks=k), settings, employees)
              for k in range(8)]
-    names = {e.id: e.name for e in employees}
+    names = repo.display_names(employees)
     horizon = (this_week + timedelta(weeks=8)).isoformat()
     pending = [{"t": t, "name": names.get(t.employee_id, "(unknown)"),
                 "label": availability.time_off_label(t)}

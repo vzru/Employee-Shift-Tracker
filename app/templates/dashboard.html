@@ -4,25 +4,37 @@
 
 {% block content %}
 <div x-data="kiosk()" class="space-y-4">
-  <div class="flex items-center justify-between">
+  <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h1 class="text-2xl font-bold text-slate-900">Clock In / Out</h1>
       <p class="text-sm text-slate-500">Tap your name to clock in or out.</p>
     </div>
-    <div class="flex items-center gap-4 text-sm text-slate-500">
-      <span class="flex items-center gap-2"><span class="inline-block h-3 w-3 rounded-full bg-emerald-500"></span> Clocked in</span>
-      <a href="/schedule" class="rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium text-slate-700 hover:bg-slate-50">View schedule</a>
+    <div class="sm:text-right">
+      <div class="text-2xl font-semibold tabular-nums text-slate-900" x-text="clockTime()"></div>
+      <div class="text-sm text-slate-500" x-text="clockDate()"></div>
     </div>
+  </div>
+
+  <div class="flex flex-wrap items-center gap-3">
+    <div class="w-full sm:max-w-sm sm:flex-1">
+      <input type="search" x-model="q" placeholder="Find your name" aria-label="Find your name"
+             class="w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 focus:border-indigo-500 focus:ring-indigo-500">
+    </div>
+    <span class="flex items-center gap-2 text-sm text-slate-500">
+      <span class="inline-block h-3 w-3 rounded-full bg-emerald-500"></span>
+      {{ clocked_in_count }} clocked in
+    </span>
+    <a href="/schedule" class="ml-auto rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">View schedule</a>
   </div>
 
   {% if sections %}
   <div class="space-y-8">
     {% for section in sections %}
-    <div>
+    <div x-show='anyMatch({{ section.cards | map(attribute="name") | list | tojson }})'>
       <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">{{ section.department }}</h2>
       <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {% for card in section.cards %}
-        <button type="button"
+        <button type="button" x-show='matches({{ card.name | tojson }})'
           {% if card.blocked %}disabled title="Already clocked in elsewhere"{% endif %}
           @click='select({
             employee_id: {{ card.employee_id | tojson }},
@@ -64,6 +76,10 @@
       </div>
     </div>
     {% endfor %}
+    <p x-show='q.trim() && !anyMatch({{ sections | map(attribute="cards") | sum(start=[]) | map(attribute="name") | list | tojson }})' x-cloak
+       class="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center text-slate-500">
+      No one matches "<span x-text="q.trim()"></span>".
+    </p>
   </div>
   {% else %}
   <div class="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-500">
@@ -132,7 +148,9 @@
               {% for h in range(1, 13) %}<option value="{{ h }}">{{ h }}</option>{% endfor %}
             </select>
             <select x-model.number="minute" class="rounded-lg border border-slate-300 px-2 py-2 focus:border-indigo-500 focus:ring-indigo-500">
-              {% for m in range(0, 60, 5) %}<option value="{{ m }}">{{ '%02d'|format(m) }}</option>{% endfor %}
+              <template x-for="m in minuteOptions" :key="m">
+                <option :value="m" :selected="m === minute" x-text="String(m).padStart(2, '0')"></option>
+              </template>
             </select>
             <select x-model="ampm" class="rounded-lg border border-slate-300 px-2 py-2 focus:border-indigo-500 focus:ring-indigo-500">
               <option value="AM">AM</option>
@@ -181,6 +199,7 @@
       minute: 0,
       ampm: 'AM',
       acknowledgedSignature: '',
+      q: '',
       now: Date.now(),
       // employee_id -> this pay week's shifts (see kiosk._week_shifts).
       weekShifts: {{ week_shifts | tojson }},
@@ -188,9 +207,37 @@
       upcoming: {{ upcoming | tojson }},
 
       init() {
-        // Re-check the "over 12h" highlight each minute so a shift that crosses
-        // 12h while the kiosk sits idle turns yellow without needing a reload.
-        setInterval(() => { this.now = Date.now(); }, 60000);
+        // Tick the on-screen clock, and re-check the "over 12h" highlight so a
+        // shift that crosses 12h while the kiosk sits idle turns yellow
+        // without needing a reload.
+        setInterval(() => { this.now = Date.now(); }, 5000);
+      },
+
+      clockTime() {
+        return new Date(this.now).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+      },
+
+      clockDate() {
+        return new Date(this.now).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+      },
+
+      // Name search: every word typed must start a word of the card's name.
+      matches(name) {
+        const words = this.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const parts = name.toLowerCase().split(/\s+/);
+        return words.every(w => parts.some(p => p.startsWith(w)));
+      },
+
+      anyMatch(names) {
+        return names.some(n => this.matches(n));
+      },
+
+      // Five-minute steps, plus the exact minute currently chosen.
+      get minuteOptions() {
+        const opts = [];
+        for (let m = 0; m < 60; m += 5) opts.push(m);
+        if (!opts.includes(this.minute)) opts.push(this.minute);
+        return opts.sort((a, b) => a - b);
       },
 
       // True when a clocked-in shift has been running more than 12 hours.
@@ -204,22 +251,21 @@
 
       select(e) {
         this.emp = e;
-        // Reset the default time to "now" each time the dialog opens.
-        this.setFromValue('{{ now_value }}');
+        // Default to the exact current time, read when the dialog opens (the
+        // kiosk page can sit open for hours). The kiosk runs on the same PC
+        // as the server, so the browser's clock is the server's clock.
+        this.setFromDate(new Date());
         this.acknowledgedSignature = '';
         this.open = true;
       },
 
-      setFromValue(value) {
-        const [d, t] = value.split('T');
-        let [hh, mm] = t.split(':').map(Number);
-        // Round to the nearest 5-minute option the selector offers.
-        mm = Math.round(mm / 5) * 5;
-        if (mm === 60) { mm = 0; hh = (hh + 1) % 24; }
-        this.date = d;
+      setFromDate(d) {
+        this.now = d.getTime();
+        const hh = d.getHours();
+        this.date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         this.ampm = hh >= 12 ? 'PM' : 'AM';
         this.hour = hh % 12 === 0 ? 12 : hh % 12;
-        this.minute = mm;
+        this.minute = d.getMinutes();
       },
 
       // Combined "YYYY-MM-DDTHH:MM" (24h) timestamp for submission.

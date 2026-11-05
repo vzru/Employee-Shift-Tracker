@@ -183,10 +183,13 @@ def _parse_money(value: str) -> float | None:
 def _name_index(employees: list[Employee]) -> dict[str, set[str]]:
     """Normalized name -> employee ids. Each employee is reachable by their
     full legal name and, if set, by preferred name + last name. Inactive
-    employees are included: imported history may predate their leaving."""
+    employees are included: imported history may predate their leaving.
+    Namesakes are also reachable by the role-qualified name the payroll CSV
+    gives them (repo.display_names)."""
+    labels = repo.display_names(employees)
     index: dict[str, set[str]] = {}
     for e in employees:
-        keys = {_norm(e.name)}
+        keys = {_norm(e.name), _norm(labels[e.id])}
         if e.preferred_name.strip():
             keys.add(_norm(f"{e.preferred_name} {e.last_name}"))
         for k in keys:

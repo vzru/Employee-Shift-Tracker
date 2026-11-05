@@ -22,7 +22,7 @@
   <a href="/admin/schedule?week={{ wp.week_start.isoformat() }}"
      class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 hover:bg-slate-50">Week</a>
   {% set b = dp.business %}
-  <span class="text-slate-500">{% if dp.open_label == "Closed" %}Closed{% else %}Open {{ dp.open_label }}{% endif %}</span>
+  <span class="text-slate-500">{% if dp.open_label in ("Closed", "Hours not set") %}{{ dp.open_label }}{% else %}Open {{ dp.open_label }}{% endif %}</span>
   {% if b.kind != "regular" %}
   <a href="/admin/schedule/hours?month={{ day.strftime('%Y-%m') }}"
      class="rounded-full px-2.5 py-0.5 text-xs font-semibold {% if b.kind == 'holiday' %}bg-rose-100 text-rose-700{% elif b.kind == 'season' %}bg-sky-100 text-sky-800{% else %}bg-amber-100 text-amber-800{% endif %}">{{ b.source }}</a>

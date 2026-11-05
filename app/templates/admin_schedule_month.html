@@ -43,8 +43,8 @@
             {% if d.missing_total %}<div class="text-xs font-medium text-red-700">{{ d.missing_total }} need{{ 's' if d.missing_total != 1 }} unfilled</div>{% endif %}
             {% elif d.missing_total %}
             <div class="text-xs font-medium text-red-700">{{ d.missing_total }} need{{ 's' if d.missing_total != 1 }} unfilled</div>
-            {% elif d.open_label == "Closed" %}
-            <div class="text-xs text-slate-400">Closed</div>
+            {% elif d.open_label in ("Closed", "Hours not set") %}
+            <div class="text-xs text-slate-400">{{ d.open_label }}</div>
             {% else %}
             <div class="text-xs text-slate-300">—</div>
             {% endif %}

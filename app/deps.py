@@ -11,7 +11,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import paths, security
+from . import hours, paths, repo, security
 
 # Single templates instance, pointed at the bundled/dev templates directory.
 templates = Jinja2Templates(directory=str(paths.templates_dir()))
@@ -29,6 +29,14 @@ def _json_default(obj):
 
 
 templates.env.policies["json.dumps_kwargs"] = {"default": _json_default}
+
+
+def _open_hours_unset() -> bool:
+    """For the schedule pages' "set your open hours" prompt."""
+    return not hours.regular_week_set(repo.load_settings())
+
+
+templates.env.globals["open_hours_unset"] = _open_hours_unset
 
 
 def require_admin(request: Request):

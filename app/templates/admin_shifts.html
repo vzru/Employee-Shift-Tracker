@@ -4,7 +4,6 @@
 <div x-data="shiftsPage()">
 <div class="flex items-center justify-between">
   <h1 class="text-2xl font-bold text-slate-900">Shifts</h1>
-  <a href="/admin" class="text-sm text-indigo-600 hover:underline">&larr; Back to admin</a>
 </div>
 
 <!-- Week navigation -->
@@ -136,8 +135,14 @@
 
 {% if open_count %}
 <div class="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-  <strong>{{ open_count }}</strong> open shift(s) this week have no clock-out. Correct them in the shift details — open shifts are excluded from payroll.
+  <strong>{{ open_count }}</strong> shift(s) this week were never clocked out. Correct them in the shift details — open shifts are excluded from payroll.
 </div>
+{% endif %}
+{% if working_count %}
+<p class="mt-4 flex items-center gap-2 text-sm text-slate-600">
+  <span class="inline-block h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
+  {{ working_count }} {{ 'person is' if working_count == 1 else 'people are' }} clocked in right now.
+</p>
 {% endif %}
 
 <!-- Employee summary -->
@@ -159,7 +164,8 @@
         <td class="px-4 py-3 text-right text-slate-700">{{ '%.2f'|format(a.total_hours) }}</td>
         <td class="px-4 py-3 text-right text-slate-700">{{ a.shift_count }}</td>
         <td class="px-4 py-3 text-xs">
-          {% if a.open_count %}<span class="text-amber-700">{{ a.open_count }} open</span>{% endif %}
+          {% if a.working_count %}<span class="text-emerald-700">Clocked in now</span>{% endif %}
+          {% if a.open_count %}<span class="text-amber-700">{{ a.open_count }} not clocked out</span>{% endif %}
           {% if a.voided_count %}<span class="ml-1 text-slate-400">{{ a.voided_count }} voided</span>{% endif %}
         </td>
         <td class="px-4 py-3 text-right">
@@ -197,7 +203,7 @@
         </thead>
         <tbody class="divide-y divide-slate-100">
           <template x-for="s in selectedShifts" :key="s.id">
-            <tr :class="s.voided ? 'opacity-50' : (s.open ? 'bg-amber-50/60' : '')">
+            <tr :class="s.voided ? 'opacity-50' : (s.open && !s.working ? 'bg-amber-50/60' : '')">
               <template x-if="editingShiftId !== s.id">
                 <td class="px-3 py-2 text-slate-700" :class="s.voided ? 'line-through' : ''">
                   <span x-text="s.role_title"></span>
@@ -205,13 +211,14 @@
                 </td>
               </template>
               <template x-if="editingShiftId !== s.id">
-                <td class="px-3 py-2 text-slate-700" :class="s.voided ? 'line-through' : ''" x-text="s.clock_in.replace('T', ' ')"></td>
+                <td class="px-3 py-2 text-slate-700" :class="s.voided ? 'line-through' : ''" x-text="s.clock_in_label"></td>
               </template>
               <template x-if="editingShiftId !== s.id">
                 <td class="px-3 py-2">
                   <span x-show="s.voided" class="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-xs font-semibold text-slate-600">Voided</span>
-                  <span x-show="!s.voided && s.open" class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">OPEN — no clock-out</span>
-                  <span x-show="!s.voided && !s.open" class="text-slate-700" x-text="s.clock_out ? s.clock_out.replace('T', ' ') : ''"></span>
+                  <span x-show="!s.voided && s.working" class="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">Clocked in now</span>
+                  <span x-show="!s.voided && s.open && !s.working" class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">OPEN — no clock-out</span>
+                  <span x-show="!s.voided && !s.open" class="text-slate-700" x-text="s.clock_out_label"></span>
                   <span x-show="!s.voided && !s.open && s.auto_clocked_out"
                         class="ml-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800"
                         title="Closed automatically (at a scheduled closing time, or after being left open too long) — verify the real end time">Auto clock-out</span>
@@ -347,8 +354,8 @@
       addOpen: false,
       importOpen: false,
       addForm: { employee_id: '', role_id: '' },
-      addCi: { date: '{{ now_value.split("T")[0] }}', hour: 9, minute: 0, ampm: 'AM' },
-      addCo: { date: '{{ now_value.split("T")[0] }}', hour: 5, minute: 0, ampm: 'PM' },
+      addCi: { date: '{{ add_date }}', hour: 9, minute: 0, ampm: 'AM' },
+      addCo: { date: '{{ add_date }}', hour: 5, minute: 0, ampm: 'PM' },
       get addRoles() {
         const e = this.addEmployees.find(e => e.id === this.addForm.employee_id);
         return e ? e.roles : [];

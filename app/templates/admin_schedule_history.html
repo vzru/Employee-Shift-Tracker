@@ -18,12 +18,14 @@
   <span class="font-semibold text-slate-800">Week of {{ week_start.strftime('%a %b') }} {{ week_start.day }} – {{ week_end.strftime('%a %b') }} {{ week_end.day }}, {{ week_end.year }}</span>
 </div>
 
-{% if draft_diff %}
+{% if draft_diff and (draft_diff.added or draft_diff.changed or draft_diff.removed) %}
 <section class="mt-5 rounded-xl border border-indigo-200 bg-white px-4 py-3">
-  <h2 class="font-semibold text-slate-900">Draft, not yet published</h2>
+  <h2 class="font-semibold text-slate-900">Unpublished changes</h2>
   <p class="text-sm text-slate-500">What publishing now would change on the kiosk.</p>
   {{ diff_list(draft_diff) }}
 </section>
+{% elif draft_diff %}
+<p class="mt-5 text-sm text-slate-500">No unpublished changes: the kiosk shows this week as it is now.</p>
 {% endif %}
 
 <section class="mt-5 space-y-3">

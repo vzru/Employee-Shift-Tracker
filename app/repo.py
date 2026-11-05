@@ -80,6 +80,31 @@ def get_employee(employee_id: str) -> Optional[Employee]:
     return None
 
 
+def display_names(employees: list[Employee]) -> dict[str, str]:
+    """
+    employee_id -> name for admin lists, payroll and the CSV. Employees who
+    share a full name get their role titles added so the rows can be told
+    apart, e.g. "Jordan Pike (Cashier)" and "Jordan Pike (Cashier,
+    Outside Work)"; if their roles match too, the inactive one says so.
+    """
+    by_name: dict[str, list[Employee]] = {}
+    for e in employees:
+        by_name.setdefault(e.name.casefold(), []).append(e)
+    out: dict[str, str] = {}
+    for group in by_name.values():
+        if len(group) == 1:
+            out[group[0].id] = group[0].name
+            continue
+        roles = {e.id: ", ".join(dict.fromkeys(r.title for r in e.roles)) or "no role"
+                 for e in group}
+        for e in group:
+            label = roles[e.id]
+            if not e.active and list(roles.values()).count(label) > 1:
+                label += ", inactive"
+            out[e.id] = f"{e.name} ({label})"
+    return out
+
+
 # --- Admin / settings --------------------------------------------------------
 
 def load_admin() -> AdminData:
