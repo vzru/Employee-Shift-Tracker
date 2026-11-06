@@ -374,6 +374,9 @@ class Settings(BaseModel):
 class AdminData(BaseModel):
     # bcrypt hash of the admin password. None => not configured yet (first run).
     password_hash: Optional[str] = None
+    # bcrypt hash of the shared manager password (hours only, no pay). None =>
+    # manager access is off. Set by the admin in Settings.
+    manager_password_hash: Optional[str] = None
     settings: Settings = Field(default_factory=Settings)
 
 

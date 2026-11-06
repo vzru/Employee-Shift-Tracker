@@ -75,6 +75,7 @@
   {{ needs_table(minimums, "minimum") }}
 </section>
 
+{% if show_pay %}
 <section class="mt-8">
   <h2 class="text-lg font-semibold text-slate-900">Weekly labour budgets</h2>
   <p class="text-sm text-slate-500">Compared with each department's estimated full labour cost per week: wages, plus vacation pay, plus the employer costs below. The week view warns when a department is over. Leave blank for no budget.</p>
@@ -103,6 +104,7 @@
     <button class="rounded-lg bg-slate-800 px-4 py-2 font-medium text-white hover:bg-slate-700">Save</button>
   </form>
 </section>
+{% endif %}
 
 <section class="mt-8">
   <h2 class="text-lg font-semibold text-slate-900">People needed per hour, regular week</h2>

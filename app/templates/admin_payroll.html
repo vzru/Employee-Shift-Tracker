@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}Payroll export{% endblock %}
+{% block title %}{{ 'Payroll export' if show_pay else 'Payroll hours' }}{% endblock %}
 {% block flash_err %}{% endblock %}
 {% block content %}
 <div class="flex items-center justify-between">
-  <h1 class="text-2xl font-bold text-slate-900">Payroll export</h1>
+  <h1 class="text-2xl font-bold text-slate-900">{{ 'Payroll export' if show_pay else 'Payroll hours' }}</h1>
 </div>
 
 <div class="mt-3 rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 text-sm text-slate-600">
@@ -40,8 +40,10 @@
   </div>
   <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Preview</button>
   {% if rows %}
+  {% if show_pay %}
   <a href="/admin/payroll/export?start={{ start }}&end={{ end }}"
      class="rounded-lg bg-emerald-600 px-4 py-2 font-medium text-white hover:bg-emerald-500">Download CSV</a>
+  {% endif %}
   <a href="/admin/payroll/summary?start={{ start }}&end={{ end }}" target="_blank"
      class="rounded-lg border border-slate-300 bg-white px-4 py-2 font-medium text-slate-700 hover:bg-slate-50">Print summary</a>
   {% endif %}
@@ -76,13 +78,18 @@
           <th @click="sortBy('main','regular_hours')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700">Regular hrs<span x-text="ind('main','regular_hours')"></span></th>
           <th @click="sortBy('main','overtime_hours')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700">OT hrs<span x-text="ind('main','overtime_hours')"></span></th>
           {% if has_schedule %}<th @click="sortBy('main','scheduled_hours')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700" title="Paid hours on the published schedule (or draft), minus planned breaks">Scheduled hrs<span x-text="ind('main','scheduled_hours')"></span></th>{% endif %}
+          {% if show_pay %}
           <th @click="sortBy('main','regular_pay')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700">Regular pay<span x-text="ind('main','regular_pay')"></span></th>
           <th @click="sortBy('main','overtime_pay')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700">OT pay<span x-text="ind('main','overtime_pay')"></span></th>
-          {% if has_holiday %}
-          <th @click="sortBy('main','holiday_total')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700">Holiday<span x-text="ind('main','holiday_total')"></span></th>
           {% endif %}
+          {% if has_holiday %}
+          {% set hkey = 'holiday_total' if show_pay else 'premium_hours' %}
+          <th @click="sortBy('main','{{ hkey }}')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700">Holiday<span x-text="ind('main','{{ hkey }}')"></span></th>
+          {% endif %}
+          {% if show_pay %}
           <th @click="sortBy('main','total_pay')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700">Total wages<span x-text="ind('main','total_pay')"></span></th>
           <th @click="sortBy('main','vacation_pay')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700">Vacation pay<span x-text="ind('main','vacation_pay')"></span></th>
+          {% endif %}
           <th @click="sortBy('main','flag_count')" class="cursor-pointer select-none px-4 py-3 font-medium hover:text-slate-700">Flags<span x-text="ind('main','flag_count')"></span></th>
         </tr>
       </thead>
@@ -100,32 +107,42 @@
                     x-text="(r.hours_variance > 0 ? '+' : '') + fmt(r.hours_variance) + ' h worked'"></span>
             </td>
             {% endif %}
+            {% if show_pay %}
             <td class="px-4 py-3 text-right" x-text="'$' + fmt(r.regular_pay)"></td>
             <td class="px-4 py-3 text-right" x-text="'$' + fmt(r.overtime_pay)"></td>
+            {% endif %}
             {% if has_holiday %}
             <td class="px-4 py-3 text-right">
+              {% if show_pay %}
               <span x-text="'$' + fmt(r.holiday_total)"></span>
               <span x-show="r.premium_hours" class="block text-xs text-slate-400"
                     x-text="fmt(r.premium_hours) + ' h worked at premium'"></span>
+              {% else %}
+              <span x-text="r.premium_hours ? fmt(r.premium_hours) + ' h at premium' : '–'"></span>
+              {% endif %}
               <template x-for="h in r.holiday_details" :key="h">
                 <span class="block text-xs text-slate-400" x-text="h"></span>
               </template>
             </td>
             {% endif %}
+            {% if show_pay %}
             <td class="px-4 py-3 text-right font-semibold" x-text="'$' + fmt(r.total_pay)"></td>
             <td class="px-4 py-3 text-right">
               <span x-text="'$' + fmt(r.vacation_pay)"></span>
               <span class="text-xs text-slate-400" x-text="'(' + r.vacation_pay_percent + '%)'"></span>
             </td>
+            {% endif %}
             <td class="px-4 py-3 text-xs">
               <span x-show="r.open_shift_count" class="block text-amber-700" x-text="r.open_shift_count + ' open excluded'"></span>
               <span x-show="r.auto_clocked_out_count" class="block text-amber-700" x-text="r.auto_clocked_out_count + ' auto-closed — verify times'"></span>
               <span x-show="r.short_shift_count" class="block text-amber-700" x-text="r.short_shift_count + ' under 3h — 3-hour rule may apply'"></span>
-              <span x-show="r.below_min_wage_count" class="block text-red-600" x-text="r.below_min_wage_count + ' paid below min wage'"></span>
+              {% if show_pay %}<span x-show="r.below_min_wage_count" class="block text-red-600" x-text="r.below_min_wage_count + ' paid below min wage'"></span>{% endif %}
               <span x-show="r.rest_period_count" class="block text-amber-700" x-text="r.rest_period_count + ' short on ESA rest time'"></span>
+              {% if show_pay %}
               <template x-for="wk in r.student_over_hours_weeks" :key="wk">
                 <span class="block text-amber-700" x-text="'student over 28h, week of ' + wk + ' — general min wage applies in the school year'"></span>
               </template>
+              {% endif %}
               <button type="button" x-show="r.flagged_shifts.length" @click="showDetails(r)"
                       class="mt-1 font-medium text-indigo-600 hover:underline">
                 View <span x-text="r.flagged_shifts.length"></span> shift(s)
@@ -133,7 +150,7 @@
             </td>
           </tr>
         </template>
-        <tr x-show="sorted('main').length === 0"><td colspan="{{ (9 if has_holiday else 8) + (1 if has_schedule else 0) }}" class="px-4 py-6 text-center text-slate-400">No shifts in this range.</td></tr>
+        <tr x-show="sorted('main').length === 0"><td colspan="{{ (8 if show_pay else 4) + (1 if has_holiday else 0) + (1 if has_schedule else 0) }}" class="px-4 py-6 text-center text-slate-400">No shifts in this range.</td></tr>
       </tbody>
       {% if totals %}
       <tfoot class="bg-slate-50 font-semibold text-slate-800">
@@ -142,11 +159,15 @@
           <td class="px-4 py-3 text-right">{{ '%.2f'|format(totals.regular_hours) }}</td>
           <td class="px-4 py-3 text-right">{{ '%.2f'|format(totals.overtime_hours) }}</td>
           {% if has_schedule %}<td class="px-4 py-3 text-right">{{ '%.2f'|format(scheduled_total) }}</td>{% endif %}
+          {% if show_pay %}
           <td class="px-4 py-3"></td>
           <td class="px-4 py-3"></td>
           {% if has_holiday %}<td class="px-4 py-3 text-right">${{ '%.2f'|format(totals.holiday_total) }}</td>{% endif %}
           <td class="px-4 py-3 text-right">${{ '%.2f'|format(totals.total_pay) }}</td>
           <td class="px-4 py-3 text-right">${{ '%.2f'|format(totals.vacation_pay) }}</td>
+          {% elif has_holiday %}
+          <td class="px-4 py-3"></td>
+          {% endif %}
           <td class="px-4 py-3 text-xs">
             {% if totals.open_shifts %}{{ totals.open_shifts }} open shift(s) excluded<br>{% endif %}
             {% if totals.auto_closed %}{{ totals.auto_closed }} auto-closed shift(s) — verify times{% endif %}
@@ -183,7 +204,7 @@
 
   <!-- Pay by role -->
   <div class="mt-6 overflow-x-auto rounded-xl border border-slate-200 bg-white">
-    <h2 class="px-4 pt-4 text-lg font-semibold text-slate-900">Pay by role</h2>
+    <h2 class="px-4 pt-4 text-lg font-semibold text-slate-900">{{ 'Pay by role' if show_pay else 'Hours by role' }}</h2>
     <table class="min-w-full divide-y divide-slate-200 text-sm">
       <thead class="bg-slate-50 text-left text-slate-500">
         <tr>
@@ -191,7 +212,7 @@
           <th @click="sortBy('role','department',true)" class="cursor-pointer select-none px-4 py-3 font-medium hover:text-slate-700">Department<span x-text="ind('role','department')"></span></th>
           <th @click="sortBy('role','role_title',true)" class="cursor-pointer select-none px-4 py-3 font-medium hover:text-slate-700">Role<span x-text="ind('role','role_title')"></span></th>
           <th @click="sortBy('role','hours')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700">Hours<span x-text="ind('role','hours')"></span></th>
-          <th @click="sortBy('role','pay')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700">Pay<span x-text="ind('role','pay')"></span></th>
+          {% if show_pay %}<th @click="sortBy('role','pay')" class="cursor-pointer select-none px-4 py-3 text-right font-medium hover:text-slate-700">Pay<span x-text="ind('role','pay')"></span></th>{% endif %}
         </tr>
       </thead>
       <tbody class="divide-y divide-slate-100">
@@ -201,10 +222,10 @@
             <td class="px-4 py-3" x-text="rp.department"></td>
             <td class="px-4 py-3" x-text="rp.role_title"></td>
             <td class="px-4 py-3 text-right" x-text="fmt(rp.hours)"></td>
-            <td class="px-4 py-3 text-right" x-text="'$' + fmt(rp.pay)"></td>
+            {% if show_pay %}<td class="px-4 py-3 text-right" x-text="'$' + fmt(rp.pay)"></td>{% endif %}
           </tr>
         </template>
-        <tr x-show="sorted('role').length === 0"><td colspan="5" class="px-4 py-6 text-center text-slate-400">No shifts in this range.</td></tr>
+        <tr x-show="sorted('role').length === 0"><td colspan="{{ 5 if show_pay else 4 }}" class="px-4 py-6 text-center text-slate-400">No shifts in this range.</td></tr>
       </tbody>
     </table>
   </div>

@@ -10,11 +10,11 @@ import json
 from datetime import date, datetime, timedelta
 from urllib.parse import quote_plus
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
 from .. import attendance, audit, payroll, repo, schedule, schedule_changes, security, shift_import
-from ..deps import redirect, require_admin, templates
+from ..deps import can_see_pay, redirect, require_admin, require_staff, templates
 from pydantic import ValidationError
 
 from ..models import (
@@ -59,20 +59,26 @@ def setup_submit(
 
 
 @router.get("/login")
-def login_form(request: Request, err: str | None = None):
+def login_form(request: Request, err: str | None = None, as_: str = Query("", alias="as")):
     if not security.is_admin_configured():
         return redirect("/admin/setup")
     return templates.TemplateResponse(
-        request, "admin_login.html", {"err": err}
+        request, "admin_login.html",
+        {"err": err, "login_as": security.MANAGER if as_ == security.MANAGER else security.ADMIN},
     )
 
 
 @router.post("/login")
-def login_submit(request: Request, password: str = Form(...)):
+def login_submit(request: Request, password: str = Form(...), role: str = Form(security.ADMIN)):
     if not security.is_admin_configured():
         return redirect("/admin/setup")
+    if role == security.MANAGER:
+        if security.check_manager_password(password):
+            security.login_session(request.session, security.MANAGER)
+            return redirect("/admin")
+        return redirect("/admin/login?as=manager&err=Incorrect+password")
     if security.check_admin_password(password):
-        security.login_session(request.session)
+        security.login_session(request.session, security.ADMIN)
         return redirect("/admin")
     return redirect("/admin/login?err=Incorrect+password")
 
@@ -89,7 +95,7 @@ def change_password(
     current: str = Form(...),
     password: str = Form(...),
     confirm: str = Form(...),
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_admin),
 ):
     if not security.check_admin_password(current):
         return redirect("/admin/settings?err=Current+password+incorrect")
@@ -97,25 +103,61 @@ def change_password(
         return redirect("/admin/settings?err=New+password+too+short")
     if password != confirm:
         return redirect("/admin/settings?err=New+passwords+do+not+match")
+    if security.check_manager_password(password):
+        return redirect("/admin/settings?err=Use+a+different+password+from+the+manager+password")
     security.set_admin_password(password)
     return redirect("/admin/settings?ok=Password+changed")
+
+
+@router.post("/manager-password")
+def manager_password(
+    request: Request,
+    password: str = Form(""),
+    confirm: str = Form(""),
+    turn_off: str | None = Form(None),
+    _: str = Depends(require_admin),
+):
+    """Set, change or turn off the shared manager password. Either change
+    signs every manager out (see security.session_role)."""
+    if turn_off is not None:
+        if security.is_manager_configured():
+            security.clear_manager_password()
+            audit.log("manager_access_turned_off", "admin")
+        return redirect("/admin/settings?ok=Manager+access+turned+off")
+    if len(password) < 6:
+        return redirect("/admin/settings?err=Manager+password+must+be+at+least+6+characters")
+    if password != confirm:
+        return redirect("/admin/settings?err=Manager+passwords+do+not+match")
+    if security.check_admin_password(password):
+        return redirect("/admin/settings?err=The+manager+password+must+be+different+from+the+admin+password")
+    was_on = security.is_manager_configured()
+    security.set_manager_password(password)
+    audit.log("manager_password_changed" if was_on else "manager_access_turned_on", "admin")
+    msg = "Manager password changed; managers need to sign in again" if was_on else "Manager access turned on"
+    return redirect("/admin/settings?ok=" + quote_plus(msg))
 
 
 # --- Admin home --------------------------------------------------------------
 
 @router.get("")
-def admin_home(request: Request, _: bool = Depends(require_admin)):
+def admin_home(request: Request, ok: str | None = None, err: str | None = None,
+               role: str = Depends(require_staff)):
     settings = repo.load_settings()
     # One pass: auto-close stale shifts and get the current open map.
     _closed, open_map = repo.sweep_and_open_shifts(settings)
     employees = repo.load_employees()
     names = repo.display_names(employees)
     today = now_local().date()
+    show_pay = can_see_pay(role)
     below = [
         e for e in employees
         if e.active and any(0 < r.hourly_rate < _min_wage_today(settings, e, today)
                             for r in e.roles)
-    ]
+    ] if show_pay else []
+    # Roles with no rate yet: managers add employees and roles without one.
+    no_rate = [
+        e for e in employees if e.active and any(r.hourly_rate <= 0 for r in e.roles)
+    ] if show_pay else []
 
     # Safety-net alert: shifts open 12h+ (a likely forgotten clock-out),
     # derived from the sweep's open map — no extra file reads.
@@ -143,7 +185,9 @@ def admin_home(request: Request, _: bool = Depends(require_admin)):
             "employee_count": len([e for e in employees if e.active]),
             "clocked_in_count": len(open_map),
             "below_min_wage": below,
+            "no_rate": no_rate,
             "min_wage": settings.min_wage.rate_on(today),
+            "ok": ok, "err": err,
             # Week folders stored under a different week-start scheme than the
             # current setting — invisible to Shifts/payroll until migrated.
             "misaligned_weeks": repo.find_misaligned_week_folders(),
@@ -167,12 +211,19 @@ def _min_wage_today(settings, employee: Employee, today: date) -> float:
 @router.get("/employees")
 def employees_page(
     request: Request, ok: str | None = None, err: str | None = None,
-    _: bool = Depends(require_admin),
+    role: str = Depends(require_staff),
 ):
     settings = repo.load_settings()
     # Name order, as on the schedule, payroll and kiosk (file order is just
     # the order people were added).
     employees = sorted(repo.load_employees(), key=lambda e: (e.name.casefold(), not e.active))
+    if not can_see_pay(role):
+        # The roles editor's data goes into the page source: blank the rates
+        # (and vacation %) rather than relying on the template to hide them.
+        employees = [e.model_copy(update={
+            "vacation_pay_percent": 0.0,
+            "roles": [r.model_copy(update={"hourly_rate": 0.0}) for r in e.roles],
+        }) for e in employees]
     today = now_local().date()
     return templates.TemplateResponse(
         request,
@@ -228,6 +279,13 @@ def _parse_roles(raw: str) -> list[Role]:
     return roles
 
 
+def _keep_rates(roles: list[Role], old_roles: list[Role]) -> list[Role]:
+    """For a manager's edit: each role keeps the rate it already had (matched
+    by id within this employee); a new role has none until the admin sets it."""
+    old = {r.id: r.hourly_rate for r in old_roles}
+    return [r.model_copy(update={"hourly_rate": old.get(r.id, 0.0)}) for r in roles]
+
+
 @router.post("/employees/add")
 def employee_add(
     request: Request,
@@ -238,7 +296,7 @@ def employee_add(
     active: str | None = Form(None),
     vacation_pay_percent: float = Form(4.0),
     student: str | None = Form(None),
-    _: bool = Depends(require_admin),
+    role: str = Depends(require_staff),
 ):
     first_name = first_name.strip()
     last_name = last_name.strip()
@@ -247,6 +305,11 @@ def employee_add(
     roles = _parse_roles(roles_json)
     if not roles:
         return redirect("/admin/employees?err=At+least+one+role+is+required")
+    if not can_see_pay(role):
+        # Pay fields are the admin's: no rates, and the usual defaults.
+        roles = _keep_rates(roles, [])
+        vacation_pay_percent = Employee.model_fields["vacation_pay_percent"].default
+        student = None
 
     employees = repo.load_employees()
     new_employee = Employee(
@@ -283,7 +346,7 @@ def employee_edit(
     active: str | None = Form(None),
     vacation_pay_percent: float = Form(4.0),
     student: str | None = Form(None),
-    _: bool = Depends(require_admin),
+    role: str = Depends(require_staff),
 ):
     roles = _parse_roles(roles_json)
     if not roles:
@@ -294,6 +357,11 @@ def employee_edit(
     renamed_roles: list[tuple[tuple[str, str], tuple[str, str]]] = []
     for e in employees:
         if e.id == employee_id:
+            if not can_see_pay(role):
+                # A manager's form has no pay fields: keep the admin's.
+                roles = _keep_rates(roles, e.roles)
+                vacation_pay_percent = e.vacation_pay_percent
+                student = "on" if e.student else None
             new_by_id = {r.id: r for r in roles}
             for r in e.roles:
                 n = new_by_id.get(r.id)
@@ -346,7 +414,7 @@ def employee_set_active(
     request: Request,
     employee_id: str,
     active: str = Form(...),  # "true" | "false"
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_staff),
 ):
     """
     Soft delete / restore: flip an employee's active flag instead of removing
@@ -379,7 +447,7 @@ def shifts_page(
     week_start: str | None = None,
     ok: str | None = None,
     err: str | None = None,
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_staff),
 ):
     settings = repo.load_settings()
     repo.auto_close_stale_shifts(settings)
@@ -518,7 +586,7 @@ def shift_edit(
     clock_in: str = Form(...),
     clock_out: str | None = Form(None),
     break_override: str | None = Form(None),
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_staff),
 ):
     try:
         ws = date.fromisoformat(week_start)
@@ -579,7 +647,7 @@ def shift_add(
     role_id: str = Form(...),
     clock_in: str = Form(...),
     clock_out: str = Form(...),
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_staff),
 ):
     """Admin manual entry of a completed historical shift. No past-date bound
     (the admin is correcting the record); files into the week of the clock-in
@@ -614,7 +682,7 @@ def shift_void(
     week_start: str = Form(...),
     shift_id: str = Form(...),
     voided: str = Form(...),  # "true" | "false"
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_staff),
 ):
     """
     Soft delete / restore a shift. Voided shifts stay on disk (kept for the
@@ -645,7 +713,7 @@ def shift_import_preview(
     request: Request,
     week_start: str = Form(""),    # the week being viewed (to return to)
     file: UploadFile = File(...),
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_admin),
 ):
     """Step 1 of a CSV import: read the uploaded payroll CSV and show what
     would be added / skipped. Nothing is saved here."""
@@ -689,7 +757,7 @@ def shift_import_add_missing(
     emp_last: list[str] = Form([]),    # ...and last name
     emp_add: list[str] = Form([]),     # keys of the names ticked for adding
     role_add: list[str] = Form([]),    # missing-role keys ticked for adding
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_admin),
 ):
     """From the import preview: create the ticked employees (with the roles
     and rates the file shows for them) and add ticked roles to existing
@@ -738,7 +806,7 @@ def shift_import_confirm(
     request: Request,
     token: str = Form(...),
     week_start: str = Form(""),
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_admin),
 ):
     """Step 2: re-plan the stashed upload against the data as it is NOW (so
     anything recorded since the preview is still caught as a duplicate) and
@@ -774,12 +842,13 @@ def shift_import_confirm(
 @router.get("/settings")
 def settings_page(
     request: Request, ok: str | None = None, err: str | None = None,
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_admin),
 ):
     return templates.TemplateResponse(
         request,
         "admin_settings.html",
         {"s": repo.load_settings(), "today": now_local().date().isoformat(),
+         "manager_enabled": security.is_manager_configured(),
          "ok": ok, "err": err},
     )
 
@@ -848,7 +917,7 @@ def settings_save(
     # clock safety buffer (undo mis-taps)
     clock_safety_enabled: str | None = Form(None),
     clock_buffer_minutes: int = Form(15),
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_admin),
 ):
     try:
         # Open hours are edited on Schedule > Open hours; keep the saved ones
@@ -980,7 +1049,7 @@ def payroll_page(
     request: Request,
     start: str | None = None,
     end: str | None = None,
-    _: bool = Depends(require_admin),
+    role: str = Depends(require_staff),
 ):
     settings = repo.load_settings()
     rows = None
@@ -1012,7 +1081,8 @@ def payroll_page(
     # Like the CSV, leave out people with nothing in the period: no shifts, no
     # holiday pay and nothing scheduled (a no-show still gets a row).
     rlist = [r for r in rows or [] if r.has_activity or scheduled.get(r.employee_id)]
-    main = [payroll.row_to_dict(r) for r in rlist]
+    show_pay = can_see_pay(role)
+    main = [payroll.row_to_dict(r, show_pay) for r in rlist]
     for d, r in zip(main, rlist):
         d["scheduled_hours"] = round(scheduled.get(r.employee_id, 0.0), 2)
         d["hours_variance"] = round(
@@ -1025,7 +1095,7 @@ def payroll_page(
         ],
         "role": [
             {"name": r.name, "department": rp.department, "role_title": rp.role_title,
-             "hours": rp.hours, "pay": rp.pay}
+             "hours": rp.hours, **({"pay": rp.pay} if show_pay else {})}
             for r in rlist for rp in r.role_pay
         ],
     }
@@ -1076,7 +1146,7 @@ def holiday_page(
     holiday: str | None = None,
     holiday_other: str | None = None,   # free date, used instead of the list
     ok: str | None = None,
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_staff),
 ):
     """
     Ontario ESA public-holiday pay estimate for a chosen holiday date:
@@ -1148,7 +1218,7 @@ def holiday_eligibility(
     holiday: str = Form(...),
     employee_ids: list[str] = Form([]),   # everyone listed on the page
     eligible: list[str] = Form([]),       # the ones left ticked
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_staff),
 ):
     """Save who is NOT eligible for this holiday's pay (failed the "last and
     first" rule). Payroll pays holiday pay to everyone else."""
@@ -1172,7 +1242,7 @@ def payroll_export(
     request: Request,
     start: str = "",
     end: str = "",
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_admin),
 ):
     try:
         ps, pe = _parse_period(start, end)
@@ -1199,7 +1269,7 @@ def payroll_summary(
     request: Request,
     start: str = "",
     end: str = "",
-    _: bool = Depends(require_admin),
+    role: str = Depends(require_staff),
 ):
     """One-page printable payroll summary for the records (same numbers as the
     CSV export, condensed; printed from the browser)."""
@@ -1211,6 +1281,6 @@ def payroll_summary(
     return templates.TemplateResponse(
         request,
         "admin_payroll_summary.html",
-        {"s": payroll.build_summary(rows, ps, pe),
+        {"s": payroll.build_summary(rows, ps, pe, show_pay=can_see_pay(role)),
          "start": _period_param(ps), "end": _period_param(pe)},
     )

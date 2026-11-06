@@ -124,8 +124,10 @@
 <!-- Week summary -->
 <div class="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
   <span><strong class="tabular-nums text-slate-900">{{ '%.1f'|format(wp.hours) }}</strong> <span class="text-slate-500">paid hours</span></span>
+  {% if show_pay %}
   <span><strong class="tabular-nums text-slate-900">${{ '{:,.0f}'.format(wp.cost) }}</strong> <span class="text-slate-500">est. wages</span></span>
   <span title="Wages + vacation pay + employer costs (set on the Staffing needs page)"><strong class="tabular-nums text-slate-900">${{ '{:,.0f}'.format(wp.full_cost) }}</strong> <span class="text-slate-500">full labour cost</span></span>
+  {% endif %}
   {% if wp.overtime_hours > 0.005 %}<span class="text-amber-700"><strong class="tabular-nums">{{ '%.1f'|format(wp.overtime_hours) }}h</strong> overtime</span>{% endif %}
   {% if wp.needed_total %}
   {% set filled = wp.days|sum(attribute='filled_total') %}
@@ -142,8 +144,10 @@
   {% else %}
   <span class="text-emerald-700">No conflicts or warnings</span>
   {% endif %}
+  {% if show_pay %}
   <span class="ml-auto text-xs text-slate-400">Wages exclude vacation pay; full labour cost adds it and employer costs. Open shifts are priced at the role's lowest rate.</span>
-  {% if wp.budget_lines %}
+  {% endif %}
+  {% if show_pay and wp.budget_lines %}
   <div class="flex w-full flex-wrap gap-2 border-t border-slate-100 pt-2">
     {% for dept, cost, budget in wp.budget_lines %}
     {% set over = cost > budget + 0.005 %}
@@ -309,11 +313,13 @@
         {% for d in wp.days %}<td class="border-l border-slate-100 px-2 py-1.5 font-semibold text-slate-700">{{ '%.1f'|format(d.hours) }}</td>{% endfor %}
         <td class="px-3 py-1.5 text-right font-semibold text-slate-900">{{ '%.1f'|format(wp.hours) }}</td>
       </tr>
+      {% if show_pay %}
       <tr>
         <td class="px-3 py-1.5 text-slate-500">Est. wages</td>
         {% for d in wp.days %}<td class="border-l border-slate-100 px-2 py-1.5 text-slate-500">${{ '{:,.0f}'.format(d.cost) }}</td>{% endfor %}
         <td class="px-3 py-1.5 text-right font-semibold text-slate-700">${{ '{:,.0f}'.format(wp.cost) }}</td>
       </tr>
+      {% endif %}
     </tfoot>
   </table>
 </div>

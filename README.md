@@ -31,6 +31,14 @@ payroll export.
   simultaneous clock-ins can't corrupt a file.
 - **Admin panel (password-protected, bcrypt):** manage employees, roles &
   rates, view and correct shifts, flag open (no clock-out) shifts.
+- **Manager login (hours only):** the admin turns on one shared manager
+  password in Settings. Managers sign in on the same login page (choose
+  *Manager*) and can use Employees, Schedule, Shifts, Payroll hours and Holiday
+  hours, but never see pay rates, wages, labour costs or budgets, and can't
+  open Settings, import shifts or download the payroll CSV. Rates are stripped
+  on the server, not just hidden. Roles a manager adds have no rate until the
+  admin sets one (the admin home page lists them). Changing or turning off the
+  manager password signs managers out straight away.
 - **Soft deletes (nothing is lost):** employees are *deactivated* (hidden from
   the kiosk, kept for history) rather than deleted; shifts are *voided* (kept
   on disk, excluded from payroll, restorable) rather than removed. Both are
@@ -200,7 +208,7 @@ payroll export.
 data/
 ├─ README.md            # written on first run; documents the schema
 ├─ employees.json       # [{ id, first_name, last_name, active, roles: [{id, title, department, hourly_rate}] }]  <- names ONLY here
-├─ admin.json           # { password_hash (bcrypt), settings {...} }
+├─ admin.json           # { password_hash, manager_password_hash (bcrypt), settings {...} }
 ├─ secret.json          # per-machine session-cookie signing key
 ├─ audit.log            # hidden append-only audit trail (JSON Lines); not shown in the app
 └─ <YYYY>/week-<YYYY-MM-DD>/   # work week keyed by its start date (configurable, default Sunday)
@@ -281,6 +289,7 @@ Open a terminal (PowerShell) in the folder with the exe and run:
 ```
 
 This works **only** from a local terminal — there is no network/URL reset path.
+A forgotten manager password is simply set again by the admin in Settings.
 
 ---
 

@@ -20,25 +20,34 @@ time_off_saved, time_off_status, time_off_deleted, attendance_settings_saved,
 schedule_autofilled, schedule_autofill_undone, staffing_budgets_saved,
 schedule_shift_copied, schedule_shifts_swapped, schedule_bulk_change,
 schedule_draft_restored, schedule_shifts_released, schedule_template_edited,
-schedule_rotation_applied, attendance_absence_set.
+schedule_rotation_applied, attendance_absence_set; manager access:
+manager_access_turned_on, manager_password_changed, manager_access_turned_off.
+"actor" is "admin" or "manager" (whoever was signed in) or "kiosk".
 Shifts added or corrected from the Attendance page are logged as shift_added /
 shift_edited with a "source" field.
 """
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any
 
 from . import paths, storage
 from .timeutil import now_local, to_iso
 
+# Who is signed in for the current request: "admin" or "manager". Set by the
+# auth dependencies in deps.py; routes keep passing actor="admin" for "the
+# signed-in user", and log() records which of the two it actually was.
+signed_in_as: ContextVar[str] = ContextVar("signed_in_as", default="admin")
+
 
 def log(action: str, actor: str, **fields: Any) -> None:
-    """Append one audit entry. ``actor`` is "admin" or "kiosk" (self-service)."""
+    """Append one audit entry. ``actor`` is "admin" (the signed-in admin or
+    manager, recorded as which) or "kiosk" (self-service)."""
     entry = {
         "ts": to_iso(now_local()),
         "action": action,
-        "actor": actor,
+        "actor": signed_in_as.get() if actor == "admin" else actor,
         **fields,
     }
     storage.append_json_line(paths.data_dir() / "audit.log", entry)

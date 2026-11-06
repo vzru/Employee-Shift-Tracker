@@ -1,13 +1,25 @@
 {% extends "base.html" %}
-{% block title %}Admin Login{% endblock %}
+{% block title %}Log in{% endblock %}
 {% block flash_err %}{% endblock %}
 {% block content %}
-<div class="mx-auto max-w-md">
+<div class="mx-auto max-w-md" x-data='{ role: {{ login_as | tojson }} }'>
   <div class="rounded-2xl bg-white p-8 shadow-sm border border-slate-200">
-    <h1 class="text-xl font-bold text-slate-900">Admin login</h1>
-    <p class="mt-1 text-sm text-slate-500">Enter the admin password to continue.</p>
+    <h1 class="text-xl font-bold text-slate-900" x-text="role === 'manager' ? 'Manager login' : 'Admin login'">Admin login</h1>
+    <p class="mt-1 text-sm text-slate-500" x-text="role === 'manager'
+       ? 'Enter the manager password to continue. Managers see hours, not pay.'
+       : 'Enter the admin password to continue.'">Enter the admin password to continue.</p>
     {% if err %}<div class="mt-4 rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm text-red-800">{{ err }}</div>{% endif %}
     <form method="post" action="/admin/login" class="mt-6 space-y-4">
+      <div class="grid grid-cols-2 rounded-lg border border-slate-300 bg-slate-50 p-0.5 text-sm" role="radiogroup" aria-label="Log in as">
+        {% for value, label in [("admin", "Admin"), ("manager", "Manager")] %}
+        <label class="cursor-pointer rounded-md px-3 py-1.5 text-center font-medium"
+               :class="role === '{{ value }}' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-white'">
+          <input type="radio" name="role" value="{{ value }}" x-model="role" class="sr-only"
+                 {% if login_as == value %}checked{% endif %}>
+          {{ label }}
+        </label>
+        {% endfor %}
+      </div>
       <label class="block">
         <span class="text-sm font-medium text-slate-700">Password</span>
         <input type="password" name="password" required autofocus
@@ -21,7 +33,8 @@
       Forgot the password? Run this PC's EmployeeShiftTracker.exe --reset-admin
       in a terminal (see reset_admin.py / admin_reset.py). Deliberately not
       shown on this page (not even in page source) — this is an
-      unauthenticated, publicly-reachable page.
+      unauthenticated, publicly-reachable page. A forgotten manager password
+      is reset by the admin in Settings.
     #}
   </div>
 </div>

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import socket
 
 import pytest
 from pydantic import BaseModel
 
-from app import datainfo, main, paths
-from app.deps import _RedirectException, _json_default, redirect, require_admin
+from app import datainfo, main, paths, security
+from app.deps import _RedirectException, _json_default, redirect, require_admin, require_staff
 
 
 class TestDatainfo:
@@ -41,16 +42,30 @@ class TestDepsHelpers:
         assert r.status_code == 303
         assert r.headers["location"] == "/somewhere"
 
-    def test_require_admin_raises_when_logged_out(self):
+    def test_require_admin_raises_when_logged_out(self, data_dir):
         class Req:
             session: dict = {}
-        with pytest.raises(_RedirectException):
-            require_admin(Req())
+        with pytest.raises(_RedirectException) as exc:
+            asyncio.run(require_admin(Req()))
+        assert exc.value.url == "/admin/login"
 
-    def test_require_admin_passes_when_logged_in(self):
+    def test_require_admin_passes_when_logged_in(self, data_dir):
         class Req:
-            session = {"admin_authed": True}
-        assert require_admin(Req()) is True
+            session = {"role": "admin"}
+        assert asyncio.run(require_admin(Req())) == "admin"
+
+    def test_require_admin_sends_a_manager_home(self, data_dir):
+        security.set_manager_password("manager-pw-1")
+        session: dict = {}
+        security.login_session(session, security.MANAGER)
+
+        class Req:
+            pass
+        Req.session = session
+        with pytest.raises(_RedirectException) as exc:
+            asyncio.run(require_admin(Req()))
+        assert exc.value.url.startswith("/admin?err=")
+        assert asyncio.run(require_staff(Req())) == "manager"
 
 
 def _grab_port() -> tuple[socket.socket, int]:

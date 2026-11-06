@@ -28,7 +28,7 @@
      class="rounded-full px-2.5 py-0.5 text-xs font-semibold {% if b.kind == 'holiday' %}bg-rose-100 text-rose-700{% elif b.kind == 'season' %}bg-sky-100 text-sky-800{% else %}bg-amber-100 text-amber-800{% endif %}">{{ b.source }}</a>
   {% endif %}
   {% if b.staff_like != day.weekday() %}<span class="text-xs text-indigo-700">staffed like a {{ ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][b.staff_like] }}</span>{% endif %}
-  <span class="text-slate-500">· <strong class="tabular-nums text-slate-800">{{ '%.1f'|format(dp.hours) }}</strong> paid hours · est. <strong class="tabular-nums text-slate-800">${{ '{:,.0f}'.format(dp.cost) }}</strong></span>
+  <span class="text-slate-500">· <strong class="tabular-nums text-slate-800">{{ '%.1f'|format(dp.hours) }}</strong> paid hours{% if show_pay %} · est. <strong class="tabular-nums text-slate-800">${{ '{:,.0f}'.format(dp.cost) }}</strong>{% endif %}</span>
   <span class="ml-auto flex items-center gap-2">
     <span class="text-xs text-slate-500">Week:</span> {{ status_pill(wp.status) }}
     <button type="button" @click='openAdd({ date: "{{ day.isoformat() }}" })'

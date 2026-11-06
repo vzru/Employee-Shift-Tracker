@@ -12,7 +12,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, Form, Request
 
 from .. import attendance, audit, repo, schedule
-from ..deps import require_admin, templates
+from ..deps import require_staff, templates
 from ..timeutil import now_local, parse_iso, to_iso, week_start_for
 from .schedule import _back, _parse_date
 
@@ -21,7 +21,7 @@ router = APIRouter(prefix="/admin/schedule")
 
 @router.get("/attendance")
 def attendance_page(request: Request, week: str | None = None, ok: str | None = None,
-                    err: str | None = None, _: bool = Depends(require_admin)):
+                    err: str | None = None, _: str = Depends(require_staff)):
     settings = repo.load_settings()
     repo.auto_close_stale_shifts(settings)
     employees = repo.load_employees()
@@ -46,7 +46,7 @@ def attendance_page(request: Request, week: str | None = None, ok: str | None = 
 @router.post("/attendance/add-worked")
 def add_worked(request: Request, week: str = Form(...), shift_id: str = Form(...),
                return_to: str = Form("/admin/schedule/attendance"),
-               _: bool = Depends(require_admin)):
+               _: str = Depends(require_staff)):
     """Record a scheduled shift as worked, at its scheduled times — for
     someone who worked but forgot to clock in."""
     ws = _parse_date(week)
@@ -72,7 +72,7 @@ def add_worked(request: Request, week: str = Form(...), shift_id: str = Form(...
 @router.post("/attendance/use-scheduled-end")
 def use_scheduled_end(request: Request, week: str = Form(...), shift_id: str = Form(...),
                       end: str = Form(...), return_to: str = Form("/admin/schedule/attendance"),
-                      _: bool = Depends(require_admin)):
+                      _: str = Depends(require_staff)):
     """Set an auto-closed shift's clock-out to its scheduled end."""
     ws = _parse_date(week)
     sh = next((s for s in repo.load_week_shifts(ws) if s.id == shift_id), None) if ws else None
@@ -94,7 +94,7 @@ def use_scheduled_end(request: Request, week: str = Form(...), shift_id: str = F
 @router.post("/attendance/absence")
 def absence(request: Request, week: str = Form(...), shift_id: str = Form(...),
             reason: str = Form(""), note: str = Form(""),
-            return_to: str = Form("/admin/schedule/attendance"), _: bool = Depends(require_admin)):
+            return_to: str = Form("/admin/schedule/attendance"), _: str = Depends(require_staff)):
     """Mark why a scheduled shift wasn't worked (sick / excused), or clear it."""
     ws = _parse_date(week)
     if ws is None or reason not in ("", *attendance.ABSENCE_REASONS):
@@ -109,7 +109,7 @@ def absence(request: Request, week: str = Form(...), shift_id: str = Form(...),
 def attendance_settings(request: Request, late_grace_minutes: int = Form(5),
                         no_show_minutes: int = Form(30), stayed_late_minutes: int = Form(30),
                         return_to: str = Form("/admin/schedule/attendance"),
-                        _: bool = Depends(require_admin)):
+                        _: str = Depends(require_staff)):
     if not (0 <= late_grace_minutes <= 120 and late_grace_minutes < no_show_minutes <= 480
             and 0 <= stayed_late_minutes <= 480):
         return _back(return_to, err="Late must be under the no-show time, and all within 0–480 minutes.")

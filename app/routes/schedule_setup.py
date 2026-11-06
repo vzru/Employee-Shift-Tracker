@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Form, Request
 from pydantic import ValidationError
 
 from .. import audit, availability, hours, payroll, repo, schedule, staffing
-from ..deps import redirect, require_admin, templates
+from ..deps import redirect, require_admin, require_staff, templates
 from ..models import (
     Availability, AvailabilityDay, OpenHoursDay, OpenHoursSettings, Season, SpecialDay,
     StaffingMinimum, StaffingSlot, TimeOff,
@@ -75,7 +75,7 @@ def _days_from_form(form) -> list[OpenHoursDay]:
 
 @router.get("/needs")
 def needs_page(request: Request, ok: str | None = None, err: str | None = None,
-               _: bool = Depends(require_admin)):
+               _: str = Depends(require_staff)):
     settings = repo.load_settings()
     employees = repo.load_employees()
     plan = staffing.load()
@@ -115,7 +115,7 @@ def needs_page(request: Request, ok: str | None = None, err: str | None = None,
 
 
 @router.post("/needs/save")
-async def needs_save(request: Request, _: bool = Depends(require_admin)):
+async def needs_save(request: Request, _: str = Depends(require_staff)):
     form = await request.form()
     kind = form.get("kind", "slot")
     department, _sep, role_title = (form.get("role") or "").partition("||")
@@ -159,7 +159,7 @@ async def needs_save(request: Request, _: bool = Depends(require_admin)):
 
 @router.post("/needs/delete")
 def needs_delete(request: Request, kind: str = Form("slot"), id: str = Form(...),
-                 _: bool = Depends(require_admin)):
+                 _: str = Depends(require_staff)):
     plan = staffing.load()
     if kind == "slot":
         gone = [s for s in plan.slots if s.id == id]
@@ -176,7 +176,7 @@ def needs_delete(request: Request, kind: str = Form("slot"), id: str = Form(...)
 
 
 @router.post("/needs/budgets")
-async def needs_budgets(request: Request, _: bool = Depends(require_admin)):
+async def needs_budgets(request: Request, _: str = Depends(require_admin)):
     """Weekly wage budget per department (blank = none)."""
     form = await request.form()
     budgets = {}
@@ -207,7 +207,7 @@ async def needs_budgets(request: Request, _: bool = Depends(require_admin)):
 
 @router.post("/needs/fill")
 def needs_fill(request: Request, week: str = Form(...), day: str = Form(""),
-               return_to: str = Form("/admin/schedule"), _: bool = Depends(require_admin)):
+               return_to: str = Form("/admin/schedule"), _: str = Depends(require_staff)):
     """Create open shifts for the unfilled places in a week's (or a day's)
     staffing needs, to assign afterwards."""
     settings = repo.load_settings()
@@ -227,7 +227,7 @@ def needs_fill(request: Request, week: str = Form(...), day: str = Form(""),
 
 @router.get("/hours")
 def hours_page(request: Request, year: int | None = None, month: str | None = None,
-               ok: str | None = None, err: str | None = None, _: bool = Depends(require_admin)):
+               ok: str | None = None, err: str | None = None, _: str = Depends(require_staff)):
     settings = repo.load_settings()
     bh = hours.load()
     today = now_local().date()
@@ -276,7 +276,7 @@ def _hours_back(ok: str = "", err: str = "", year: str = "", month: str = ""):
 
 
 @router.post("/hours/regular")
-async def hours_regular(request: Request, _: bool = Depends(require_admin)):
+async def hours_regular(request: Request, _: str = Depends(require_staff)):
     form = await request.form()
     try:
         days = _days_from_form(form)
@@ -291,7 +291,7 @@ async def hours_regular(request: Request, _: bool = Depends(require_admin)):
 
 
 @router.post("/hours/season/save")
-async def season_save(request: Request, _: bool = Depends(require_admin)):
+async def season_save(request: Request, _: str = Depends(require_staff)):
     form = await request.form()
     try:
         season = Season(id=form.get("id") or repo.new_id(), name=(form.get("name") or "").strip()[:40],
@@ -309,7 +309,7 @@ async def season_save(request: Request, _: bool = Depends(require_admin)):
 
 
 @router.post("/hours/season/delete")
-def season_delete(request: Request, id: str = Form(...), _: bool = Depends(require_admin)):
+def season_delete(request: Request, id: str = Form(...), _: str = Depends(require_staff)):
     bh = hours.load()
     gone = [s for s in bh.seasons if s.id == id]
     if not gone:
@@ -329,7 +329,7 @@ def date_save(
     open: str = Form(""),
     close: str = Form(""),
     staff_like: str = Form(""),
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_staff),
 ):
     d = _parse_date(day)
     if d is None:
@@ -357,7 +357,7 @@ def date_save(
 
 
 @router.post("/hours/date/delete")
-def date_delete(request: Request, day: str = Form(...), _: bool = Depends(require_admin)):
+def date_delete(request: Request, day: str = Form(...), _: str = Depends(require_staff)):
     d = _parse_date(day)
     bh = hours.load()
     gone = bh.dates.pop(d.isoformat(), None) if d else None
@@ -372,7 +372,7 @@ def date_delete(request: Request, day: str = Form(...), _: bool = Depends(requir
 
 @router.get("/availability")
 def availability_page(request: Request, all: str = "", ok: str | None = None,
-                      err: str | None = None, _: bool = Depends(require_admin)):
+                      err: str | None = None, _: str = Depends(require_staff)):
     settings = repo.load_settings()
     employees = sorted((e for e in repo.load_employees() if e.active and e.roles),
                        key=lambda e: e.name.lower())
@@ -408,7 +408,7 @@ def _avail_back(ok: str = "", err: str = ""):
 
 
 @router.post("/availability/save")
-async def availability_save(request: Request, _: bool = Depends(require_admin)):
+async def availability_save(request: Request, _: str = Depends(require_staff)):
     form = await request.form()
     emp = repo.get_employee(form.get("employee_id") or "")
     if emp is None:
@@ -446,7 +446,7 @@ def time_off_save(
     end_time: str = Form(""),
     reason: str = Form(""),
     status: str = Form("approved"),
-    _: bool = Depends(require_admin),
+    _: str = Depends(require_staff),
 ):
     emp = repo.get_employee(employee_id)
     if emp is None:
@@ -467,7 +467,7 @@ def time_off_save(
 
 @router.post("/time-off/status")
 def time_off_status(request: Request, id: str = Form(...), status: str = Form(...),
-                    _: bool = Depends(require_admin)):
+                    _: str = Depends(require_staff)):
     items = availability.load_time_off()
     t = next((x for x in items if x.id == id), None)
     if t is None or status not in ("approved", "pending", "denied"):
@@ -479,7 +479,7 @@ def time_off_status(request: Request, id: str = Form(...), status: str = Form(..
 
 
 @router.post("/time-off/delete")
-def time_off_delete(request: Request, id: str = Form(...), _: bool = Depends(require_admin)):
+def time_off_delete(request: Request, id: str = Form(...), _: str = Depends(require_staff)):
     items = availability.load_time_off()
     gone = [x for x in items if x.id == id]
     if not gone:

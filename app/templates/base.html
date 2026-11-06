@@ -21,8 +21,8 @@
         </a>
         <nav class="flex items-center gap-4 text-sm">
           <a href="/" class="hover:text-emerald-300">Home</a>
-          {% if request.session.get('admin_authed') %}
-            <a href="/admin" class="hover:text-emerald-300">Admin</a>
+          {% if staff_role %}
+            <a href="/admin" class="hover:text-emerald-300">{{ 'Admin' if show_pay else 'Manager' }}</a>
             <a href="/admin/logout" class="rounded bg-slate-700 px-3 py-1 hover:bg-slate-600">Log out</a>
           {% else %}
             <a href="/admin" class="rounded bg-indigo-600 px-3 py-1 hover:bg-indigo-500">Admin</a>
@@ -30,19 +30,19 @@
         </nav>
       </div>
     </header>
-    {% if request.session.get('admin_authed') and request.url.path.startswith('/admin') %}
+    {% if staff_role and request.url.path.startswith('/admin') %}
     {#- Admin sections, so pages link to each other without going back to the
         admin home first. A section is current for its own pages and any
-        page under it (/admin/schedule/day is in Schedule). -#}
+        page under it (/admin/schedule/day is in Schedule). Managers get
+        the hours-only pages and no Settings. -#}
     {% set sections = [
       ("/admin", "Home"),
       ("/admin/employees", "Employees"),
       ("/admin/schedule", "Schedule"),
       ("/admin/shifts", "Shifts"),
-      ("/admin/payroll", "Payroll"),
-      ("/admin/holiday", "Holiday pay"),
-      ("/admin/settings", "Settings"),
-    ] %}
+      ("/admin/payroll", "Payroll" if show_pay else "Payroll hours"),
+      ("/admin/holiday", "Holiday pay" if show_pay else "Holiday hours"),
+    ] + ([("/admin/settings", "Settings")] if show_pay else []) %}
     {% set path = request.url.path.rstrip('/') %}
     <nav class="border-b border-slate-200 bg-white" aria-label="Admin sections">
       <div class="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-4 text-sm">

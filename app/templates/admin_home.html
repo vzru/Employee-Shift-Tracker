@@ -1,7 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Admin{% endblock %}
+{% block title %}{{ 'Admin' if show_pay else 'Manager' }}{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-bold text-slate-900">Admin panel</h1>
+<h1 class="text-2xl font-bold text-slate-900">{{ 'Admin' if show_pay else 'Manager' }} panel</h1>
+{% if not show_pay %}<p class="mt-1 text-sm text-slate-500">Signed in as a manager: hours and schedules, without pay rates or dollar amounts.</p>{% endif %}
 
 {% if long_open_shifts %}
 <div class="mt-4 rounded-lg border border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -48,12 +49,12 @@
   <strong>Data warning:</strong> {{ misaligned_weeks|length }} week folder(s) on disk don't match the
   current "Week starts on" setting, so their shifts are <strong>invisible</strong> to the Shifts page
   and payroll: {{ misaligned_weeks | join(', ') }}.
-  Either change the setting back (Admin &gt; Settings) or re-bucket the files with
+  Either change the setting back (Admin &gt; Settings{% if not show_pay %}, ask the admin{% endif %}) or re-bucket the files with
   <code class="rounded bg-red-100 px-1">tools/rebucket_weeks.py</code> (with the app closed).
 </div>
 {% endif %}
 
-<div class="mt-4 grid gap-4 sm:grid-cols-3">
+<div class="mt-4 grid gap-4 {{ 'sm:grid-cols-3' if show_pay else 'sm:grid-cols-2' }}">
   <div class="rounded-xl border border-slate-200 bg-white p-5">
     <div class="text-3xl font-bold text-slate-900">{{ employee_count }}</div>
     <div class="text-sm text-slate-500">Active employees</div>
@@ -62,10 +63,12 @@
     <div class="text-3xl font-bold text-emerald-600">{{ clocked_in_count }}</div>
     <div class="text-sm text-slate-500">Currently clocked in</div>
   </div>
+  {% if show_pay %}
   <div class="rounded-xl border border-slate-200 bg-white p-5">
     <div class="text-3xl font-bold {% if below_min_wage %}text-red-600{% else %}text-slate-900{% endif %}">{{ below_min_wage|length }}</div>
     <div class="text-sm text-slate-500">Below min wage (${{ '%.2f'|format(min_wage) }})</div>
   </div>
+  {% endif %}
 </div>
 
 {% if below_min_wage %}
@@ -75,10 +78,18 @@
 </div>
 {% endif %}
 
+{% if no_rate %}
+<div class="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+  <strong>No pay rate yet:</strong> {{ no_rate | map(attribute='name') | join(', ') }}
+  {{ 'has a role' if no_rate|length == 1 else 'have roles' }} with no rate, so those hours pay $0.
+  Set the rate on <a href="/admin/employees" class="underline">Employees</a> (a manager may have added it).
+</div>
+{% endif %}
+
 <div class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
   <a href="/admin/employees" class="rounded-xl border border-slate-200 bg-white p-5 hover:border-indigo-300 hover:shadow-sm">
     <div class="font-semibold text-slate-900">Employees</div>
-    <div class="text-sm text-slate-500">Add, edit, remove &amp; set pay rates</div>
+    <div class="text-sm text-slate-500">{{ 'Add, edit, remove & set pay rates' if show_pay else 'Add, edit & deactivate' }}</div>
   </a>
   <a href="/admin/schedule" class="rounded-xl border border-slate-200 bg-white p-5 hover:border-indigo-300 hover:shadow-sm">
     <div class="font-semibold text-slate-900">Schedule</div>
@@ -90,16 +101,18 @@
     <div class="text-sm text-slate-500">View &amp; correct entries, flag open shifts</div>
   </a>
   <a href="/admin/payroll" class="rounded-xl border border-slate-200 bg-white p-5 hover:border-indigo-300 hover:shadow-sm">
-    <div class="font-semibold text-slate-900">Payroll export</div>
-    <div class="text-sm text-slate-500">Hours &amp; pay CSV for a date range</div>
+    <div class="font-semibold text-slate-900">{{ 'Payroll export' if show_pay else 'Payroll hours' }}</div>
+    <div class="text-sm text-slate-500">{{ 'Hours & pay CSV for a date range' if show_pay else 'Regular, overtime & holiday hours for a date range' }}</div>
   </a>
   <a href="/admin/holiday" class="rounded-xl border border-slate-200 bg-white p-5 hover:border-indigo-300 hover:shadow-sm">
-    <div class="font-semibold text-slate-900">Holiday pay</div>
-    <div class="text-sm text-slate-500">ESA public-holiday pay estimate</div>
+    <div class="font-semibold text-slate-900">{{ 'Holiday pay' if show_pay else 'Holiday hours' }}</div>
+    <div class="text-sm text-slate-500">{{ 'ESA public-holiday pay estimate' if show_pay else 'Public-holiday hours & eligibility' }}</div>
   </a>
+  {% if show_pay %}
   <a href="/admin/settings" class="rounded-xl border border-slate-200 bg-white p-5 hover:border-indigo-300 hover:shadow-sm">
     <div class="font-semibold text-slate-900">Settings</div>
-    <div class="text-sm text-slate-500">Ontario payroll rules</div>
+    <div class="text-sm text-slate-500">Ontario payroll rules &amp; manager access</div>
   </a>
+  {% endif %}
 </div>
 {% endblock %}

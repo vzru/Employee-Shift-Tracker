@@ -7,7 +7,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Payroll summary {{ start }} to {{ end }}</title>
+  <title>{{ 'Payroll' if show_pay else 'Hours' }} summary {{ start }} to {{ end }}</title>
   <link rel="icon" href="/static/favicon.ico">
   <style id="page-size">@page { size: letter portrait; margin: 0.5in; }</style>
   <style>
@@ -130,7 +130,7 @@
     <header>
       <div>
         <div class="biz">Employee Shift Tracker</div>
-        <h1>Payroll Summary</h1>
+        <h1>{{ 'Payroll' if show_pay else 'Hours' }} Summary</h1>
       </div>
       <div class="period">
         <strong>{{ s.period_label }}</strong>
@@ -146,15 +146,17 @@
     <div class="warn"><strong>Note:</strong> {{ s.alignment_note }}</div>
     {% endif %}
 
-    <div class="stats">
+    <div class="stats"{% if not show_pay %} style="grid-template-columns: repeat(3, 1fr)"{% endif %}>
       <div class="stat"><div class="label">Employees</div><div class="value">{{ s.rows|length }}</div></div>
       <div class="stat"><div class="label">Shifts</div><div class="value">{{ s.shift_count }}</div></div>
       <div class="stat"><div class="label">Total hours</div>
         <div class="value">{{ '{:,.2f}'.format(s.regular_hours + s.overtime_hours + s.premium_hours) }}</div>
         {% if s.overtime_hours %}<div class="sub">incl. {{ '{:,.2f}'.format(s.overtime_hours) }} OT</div>{% endif %}</div>
+      {% if show_pay %}
       <div class="stat"><div class="label">Total wages</div><div class="value">${{ '{:,.2f}'.format(s.total_wages) }}</div></div>
       <div class="stat"><div class="label">Vacation pay</div><div class="value">${{ '{:,.2f}'.format(s.vacation_pay) }}</div></div>
       <div class="stat key"><div class="label">Total payable</div><div class="value">${{ '{:,.2f}'.format(s.total_payable) }}</div></div>
+      {% endif %}
     </div>
 
     <h2>Hours by day</h2>
@@ -208,16 +210,16 @@
       <div>
         <h2>By department</h2>
         <table>
-          <thead><tr><th>Department</th><th class="num">Hours</th><th class="num">Wages</th></tr></thead>
+          <thead><tr><th>Department</th><th class="num">Hours</th>{% if show_pay %}<th class="num">Wages</th>{% endif %}</tr></thead>
           <tbody>
             {% for d in s.departments %}
-            <tr><td>{{ d.department }}</td><td class="num">{{ '{:,.2f}'.format(d.hours) }}</td><td class="num">{{ '{:,.2f}'.format(d.pay) }}</td></tr>
+            <tr><td>{{ d.department }}</td><td class="num">{{ '{:,.2f}'.format(d.hours) }}</td>{% if show_pay %}<td class="num">{{ '{:,.2f}'.format(d.pay) }}</td>{% endif %}</tr>
             {% else %}
-            <tr><td colspan="3" class="muted">—</td></tr>
+            <tr><td colspan="{{ 3 if show_pay else 2 }}" class="muted">—</td></tr>
             {% endfor %}
           </tbody>
         </table>
-        {% if s.department_pay_total != s.total_wages %}
+        {% if show_pay and s.department_pay_total != s.total_wages %}
         <div class="muted" style="margin-top:3px">Department wages sum to ${{ '{:,.2f}'.format(s.department_pay_total) }}; differs from total wages by per-role cent rounding.</div>
         {% endif %}
       </div>
@@ -238,7 +240,8 @@
     </div>
 
     <footer class="extra">
-      Figures match the CSV export for the same range; see it for per-employee pay and itemized shifts.
+      {% if show_pay %}Figures match the CSV export for the same range; see it for per-employee pay and itemized shifts.
+      {% else %}Hours only; pay is prepared by the admin.{% endif %}
       Configurable estimates, not legal or payroll advice — verify against the current Ontario ESA.
     </footer>
   </div></div>

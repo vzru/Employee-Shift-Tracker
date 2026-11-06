@@ -777,9 +777,40 @@ def compute_holiday_pay(holiday: date, _depth: int = 0) -> tuple[list[HolidayPay
     return rows, start, end
 
 
-def row_to_dict(r: PayrollRow) -> dict:
+# Flag reasons that give away pay (a rate below the minimum wage).
+_PAY_REASON_PREFIX = "Below min wage"
+
+
+def row_to_dict(r: PayrollRow, show_pay: bool = True) -> dict:
     """Plain JSON-able view of a payroll row for the interactive preview
-    (client-side sorting + the flagged-shift detail popup)."""
+    (client-side sorting + the flagged-shift detail popup). ``show_pay``
+    False (a manager) leaves out every dollar amount, the vacation %, and the
+    minimum-wage flags, which give away a rate."""
+    if not show_pay:
+        flagged = []
+        for fs in r.flagged_shifts:
+            reasons = [x for x in fs.reasons if not x.startswith(_PAY_REASON_PREFIX)]
+            if reasons:
+                flagged.append({
+                    "reasons": reasons, "role_title": fs.role_title,
+                    "department": fs.department, "clock_in": fs.clock_in,
+                    "clock_out": fs.clock_out, "hours": fs.hours, "week_start": fs.week_start,
+                })
+        return {
+            "employee_id": r.employee_id,
+            "name": r.name,
+            "regular_hours": r.regular_hours,
+            "overtime_hours": r.overtime_hours,
+            "premium_hours": r.premium_hours,
+            "holiday_details": [n for n, _, _ in r.holiday_details],
+            "open_shift_count": r.open_shift_count,
+            "auto_clocked_out_count": r.auto_clocked_out_count,
+            "short_shift_count": r.short_shift_count,
+            "rest_period_count": r.rest_period_count,
+            "flag_count": (r.open_shift_count + r.auto_clocked_out_count
+                           + r.short_shift_count + r.rest_period_count),
+            "flagged_shifts": flagged,
+        }
     return {
         "employee_id": r.employee_id,
         "name": r.name,
@@ -981,8 +1012,12 @@ class PayrollSummary:
     attention: list[str]              # human-readable review items, with names
 
 
-def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSummary:
-    """Condense computed payroll rows into the one-page summary."""
+def build_summary(rows: list[PayrollRow], start: date, end: date,
+                  show_pay: bool = True) -> PayrollSummary:
+    """Condense computed payroll rows into the one-page summary. ``show_pay``
+    False (a manager's hours-only copy) leaves out the review items and the
+    department line that only make sense with pay; the template leaves out
+    the dollar figures."""
     settings = repo.load_settings()
     active = [r for r in rows if r.has_activity]
 
@@ -1004,7 +1039,7 @@ def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSumm
         key=lambda d: d.department.lower(),
     )
     holiday_total = dsum(r.holiday_pay for r in active)
-    if holiday_total:
+    if holiday_total and show_pay:
         # Not tied to a role, so its own line keeps departments summing to wages.
         departments.append(DepartmentTotal(
             department="Public holiday pay", hours=0.0, pay=_money(holiday_total)))
@@ -1018,13 +1053,14 @@ def build_summary(rows: list[PayrollRow], start: date, end: date) -> PayrollSumm
         ("Auto-closed shift(s) — verify times", names(lambda r: r.auto_clocked_out_count)),
         (f"Shift(s) under {SHORT_SHIFT_HOURS:g}h — 3-hour rule may apply",
          names(lambda r: r.short_shift_count)),
-        ("Shift(s) paid below the minimum wage", names(lambda r: r.below_min_wage)),
+        ("Shift(s) paid below the minimum wage",
+         names(lambda r: r.below_min_wage) if show_pay else []),
         ("Short on ESA rest time (11h a day / 8h between shifts / 24h a week)",
          names(lambda r: r.rest_period_count)),
     ):
         if who:
             attention.append(f"{label}: {', '.join(who)}")
-    for r in active:
+    for r in active if show_pay else []:
         if r.student_over_hours_weeks:
             attention.append(
                 f"{r.name} (student) worked over {STUDENT_WEEKLY_HOURS:g}h in the week of "

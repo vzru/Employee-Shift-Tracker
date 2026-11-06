@@ -687,6 +687,26 @@ class WeekPlan:
     def day_shifts(self, day: date) -> list[PlannedShift]:
         return [p for p in self.shifts if p.start.date() == day]
 
+    def hide_pay(self) -> None:
+        """Strip rates, costs, budgets and the warnings that quote them, for a
+        manager's view (hours only). Call it after the analysis is done."""
+        self.cost = self.full_cost = 0.0
+        self.budgets = {}
+        for p in self.shifts:
+            p.rate = p.cost = p.full_cost = 0.0
+            p.warnings = [t for t in p.warnings if not _quotes_pay(t)]
+            p.notes = [t for t in p.notes if not _quotes_pay(t)]
+        for r in self.rows:
+            r.warnings = [t for t in r.warnings if not _quotes_pay(t)]
+        for d in self.days:
+            d.cost = 0.0
+
+
+def _quotes_pay(text: str) -> bool:
+    """A warning or note about a pay rate ("Rate $15.00 is below minimum
+    wage", "No pay rate entered")."""
+    return "$" in text or text == "No pay rate entered"
+
 
 def _holidays_near(week_start: date) -> dict[date, str]:
     years = {(week_start - timedelta(days=21)).year, (week_start + timedelta(days=28)).year}

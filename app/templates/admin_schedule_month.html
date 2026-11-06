@@ -11,8 +11,8 @@
   <a href="/admin/schedule/month?month={{ next_month.strftime('%Y-%m') }}"
      class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 hover:bg-slate-50">{{ next_month.strftime('%b') }} &rarr;</a>
   <span class="ml-2 text-slate-500">
-    {{ first.strftime('%B') }}: <strong class="tabular-nums text-slate-800">{{ '%.1f'|format(month_hours) }}</strong> paid hours ·
-    est. <strong class="tabular-nums text-slate-800">${{ '{:,.0f}'.format(month_cost) }}</strong>
+    {{ first.strftime('%B') }}: <strong class="tabular-nums text-slate-800">{{ '%.1f'|format(month_hours) }}</strong> paid hours
+    {% if show_pay %}· est. <strong class="tabular-nums text-slate-800">${{ '{:,.0f}'.format(month_cost) }}</strong>{% endif %}
     {% if month_open %}· <strong class="text-red-700">{{ month_open }}</strong> open shift(s){% endif %}
   </span>
 </div>
@@ -57,7 +57,7 @@
           </a>
           <div class="mt-1">{{ status_pill(wp.status) }}</div>
           {% if wp.shifts %}
-          <div class="mt-1 text-xs tabular-nums text-slate-600">{{ '%.1f'|format(wp.hours) }}h · ${{ '{:,.0f}'.format(wp.cost) }}</div>
+          <div class="mt-1 text-xs tabular-nums text-slate-600">{{ '%.1f'|format(wp.hours) }}h{% if show_pay %} · ${{ '{:,.0f}'.format(wp.cost) }}{% endif %}</div>
           {% endif %}
           {% if wp.blocking_count %}<div class="text-xs font-medium text-red-700">{{ wp.blocking_count }} conflict(s)</div>{% endif %}
           {% if wp.warning_count %}<div class="text-xs text-amber-700">{{ wp.warning_count }} warning(s)</div>{% endif %}
@@ -70,5 +70,5 @@
     </tbody>
   </table>
 </div>
-<p class="mt-2 text-xs text-slate-500">Click a day for its timeline, or a week to edit and publish it. Hours and wages are estimates before vacation pay.</p>
+<p class="mt-2 text-xs text-slate-500">Click a day for its timeline, or a week to edit and publish it. {% if show_pay %}Hours and wages are estimates before vacation pay.{% else %}Hours are estimates.{% endif %}</p>
 {% endblock %}

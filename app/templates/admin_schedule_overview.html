@@ -45,7 +45,7 @@
       <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
         <th class="px-3 py-2 font-medium">Week</th><th class="px-3 py-2 font-medium">Status</th>
         <th class="px-3 py-2 text-right font-medium">Shifts</th><th class="px-3 py-2 text-right font-medium">Paid hours</th>
-        <th class="px-3 py-2 text-right font-medium">Labour cost</th><th class="px-3 py-2 text-right font-medium">Needs unfilled</th>
+        {% if show_pay %}<th class="px-3 py-2 text-right font-medium">Labour cost</th>{% endif %}<th class="px-3 py-2 text-right font-medium">Needs unfilled</th>
         <th class="px-3 py-2 text-right font-medium">Open shifts</th><th class="px-3 py-2 font-medium">Problems</th>
       </tr>
     </thead>
@@ -56,7 +56,7 @@
         <td class="px-3 py-2">{{ status_pill(wp.status) }}</td>
         <td class="px-3 py-2 text-right">{{ wp.shifts|length or '–' }}</td>
         <td class="px-3 py-2 text-right">{{ '%.1f'|format(wp.hours) if wp.shifts else '–' }}</td>
-        <td class="px-3 py-2 text-right">{{ '${:,.0f}'.format(wp.full_cost) if wp.shifts else '–' }}</td>
+        {% if show_pay %}<td class="px-3 py-2 text-right">{{ '${:,.0f}'.format(wp.full_cost) if wp.shifts else '–' }}</td>{% endif %}
         <td class="px-3 py-2 text-right {% if wp.missing_total %}font-semibold text-red-700{% else %}text-slate-300{% endif %}">{{ wp.missing_total or '–' }}</td>
         <td class="px-3 py-2 text-right {% if wp.open_shifts %}font-semibold text-red-700{% else %}text-slate-300{% endif %}">{{ wp.open_shifts|length or '–' }}</td>
         <td class="px-3 py-2 text-xs">
@@ -70,5 +70,5 @@
     </tbody>
   </table>
 </section>
-<p class="mt-2 text-xs text-slate-500">Labour cost is wages plus vacation pay and employer costs. Click a week to plan it.</p>
+<p class="mt-2 text-xs text-slate-500">{% if show_pay %}Labour cost is wages plus vacation pay and employer costs. {% endif %}Click a week to plan it.</p>
 {% endblock %}

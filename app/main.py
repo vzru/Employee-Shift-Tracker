@@ -64,7 +64,7 @@ def create_app() -> FastAPI:
     # Convert the auth guard's redirect signal into an actual redirect response.
     @app.exception_handler(_RedirectException)
     async def _on_redirect(request: Request, exc: _RedirectException):
-        return redirect("/admin/login")
+        return redirect(exc.url)
 
     app.include_router(kiosk_routes.router)
     app.include_router(admin_routes.router)
