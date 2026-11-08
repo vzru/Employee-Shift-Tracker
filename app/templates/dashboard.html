@@ -83,8 +83,8 @@
   </div>
   {% else %}
   <div class="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-slate-500">
-    No active employees with a role yet. An admin can add them in the
-    <a href="/admin" class="text-indigo-600 underline">Admin panel</a>.
+    No active employees with a role yet. A manager or the admin can add them after
+    <a href="/admin" class="text-indigo-600 underline">signing in</a>.
   </div>
   {% endif %}
 
@@ -112,7 +112,8 @@
             <li class="flex items-center justify-between gap-3 px-3 py-1.5">
               <span class="w-24 shrink-0 font-medium text-slate-700" x-text="sh.day"></span>
               <span class="flex-1 text-slate-600" x-text="sh.in + ' – ' + (sh.out || 'now')"></span>
-              <span class="text-xs text-slate-400" x-text="sh.out ? sh.hours.toFixed(2) + ' h' : 'clocked in'"></span>
+              <span class="text-xs text-slate-400"
+                    x-text="sh.out ? sh.hours.toFixed(2) + ' h' : (sh.earlier ? 'clocked in (started last pay week)' : 'clocked in')"></span>
             </li>
           </template>
           <li x-show="!(weekShifts[emp.employee_id] || []).length" class="px-3 py-2 text-slate-400">No shifts yet this week.</li>

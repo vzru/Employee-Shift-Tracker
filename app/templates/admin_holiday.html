@@ -8,17 +8,16 @@
 
 <div class="mt-3 rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 text-sm text-slate-600">
   {% if show_pay %}
-  <p><strong>Holiday pay = (regular wages in the 4 work weeks before the holiday's week + vacation pay on them) &divide; 20.</strong>
-  These are estimates.</p>
+  <p><strong>Holiday pay = (regular wages in the 4 work weeks before the holiday's week + vacation pay on them) &divide; 20.</strong></p>
   {% else %}
   <p><strong>Holiday hours = regular (non-overtime) hours in the 4 work weeks before the holiday's week &divide; 20.</strong>
-  These are estimates; the admin works out the pay.</p>
+  The admin works out the pay.</p>
   {% endif %}
   {% if policy.enabled %}
   <p class="mt-1">Payroll adds it for everyone eligible, and pays hours worked on the holiday at
   {{ '%g'|format(policy.premium_multiplier) }}&times; on top. Untick anyone below who isn't eligible.</p>
   {% else %}
-  <p class="mt-1">The public holiday policy is <strong>off</strong> in Settings, so payroll doesn't add holiday pay automatically.</p>
+  <p class="mt-1">The public holiday policy is <strong>off</strong>{{ ' in Settings' if show_pay else ' (the admin can turn it on)' }}, so payroll doesn't add holiday pay automatically.</p>
   {% endif %}
   {% if show_pay %}
   <details class="mt-2">
@@ -94,7 +93,7 @@
 
 <form method="post" action="/admin/holiday/eligibility">
 <input type="hidden" name="holiday" value="{{ holiday }}">
-<div class="mt-3 overflow-x-auto rounded-xl border border-slate-200 bg-white">
+<div class="table-scroll mt-3 rounded-xl border border-slate-200 bg-white">
   <table class="min-w-full divide-y divide-slate-200 text-sm">
     <thead class="bg-slate-50 text-left text-slate-500">
       <tr>

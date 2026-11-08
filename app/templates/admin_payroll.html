@@ -7,8 +7,8 @@
 </div>
 
 <div class="mt-3 rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 text-sm text-slate-600">
-  <strong>Disclaimer:</strong> configurable estimates, not legal or payroll advice. Overtime is weekly —
-  pay weeks start <strong>{{ pay_week_text }}</strong> (Settings), and the quick picks below line up with them.
+  Overtime is weekly — pay weeks start <strong>{{ pay_week_text }}</strong>
+  {{ '(Settings)' if show_pay else '(set by the admin)' }}, and the quick picks below line up with them.
   A shift counts in the period containing its clock-in. Open shifts (no clock-out) are flagged and excluded.
 </div>
 
@@ -67,10 +67,16 @@
 
 {% if rows is not none %}
 <div class="mt-6" x-data='payrollTables({{ payroll_data | tojson }})'>
-  <p class="mb-1 text-xs text-slate-400">Click any column heading to sort. In the Flags column, "View" lists the specific shifts.</p>
+  <!-- One table at a time: per employee, per pay week, per role -->
+  <div class="flex flex-wrap items-end gap-1 border-b border-slate-200 text-sm" role="tablist" aria-label="Payroll tables">
+    <button type="button" role="tab" @click="tab = 'main'" :aria-selected="tab === 'main'" class="-mb-px border-b-2 px-3 py-2" :class="tab === 'main' ? 'border-indigo-600 font-semibold text-indigo-700' : 'border-transparent text-slate-600 hover:text-slate-900'">By employee</button>
+    <button type="button" role="tab" @click="tab = 'weekly'" :aria-selected="tab === 'weekly'" class="-mb-px border-b-2 px-3 py-2" :class="tab === 'weekly' ? 'border-indigo-600 font-semibold text-indigo-700' : 'border-transparent text-slate-600 hover:text-slate-900'">By pay week</button>
+    <button type="button" role="tab" @click="tab = 'role'" :aria-selected="tab === 'role'" class="-mb-px border-b-2 px-3 py-2" :class="tab === 'role' ? 'border-indigo-600 font-semibold text-indigo-700' : 'border-transparent text-slate-600 hover:text-slate-900'">{{ 'Pay by role' if show_pay else 'Hours by role' }}</button>
+    <span class="mb-2 ml-auto text-xs text-slate-400">Click a column heading to sort.<span x-show="tab === 'main'"> In Flags, "View" lists the shifts.</span></span>
+  </div>
 
   <!-- Main payroll table -->
-  <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+  <div x-show="tab === 'main'" class="table-scroll mt-3 rounded-xl border border-slate-200 bg-white">
     <table class="min-w-full divide-y divide-slate-200 text-sm">
       <thead class="bg-slate-50 text-left text-slate-500">
         <tr>
@@ -179,8 +185,7 @@
   </div>
 
   <!-- Weekly hours by employee -->
-  <div class="mt-6 overflow-x-auto rounded-xl border border-slate-200 bg-white">
-    <h2 class="px-4 pt-4 text-lg font-semibold text-slate-900">Weekly hours by employee</h2>
+  <div x-show="tab === 'weekly'" x-cloak class="table-scroll mt-3 rounded-xl border border-slate-200 bg-white">
     <table class="min-w-full divide-y divide-slate-200 text-sm">
       <thead class="bg-slate-50 text-left text-slate-500">
         <tr>
@@ -203,8 +208,7 @@
   </div>
 
   <!-- Pay by role -->
-  <div class="mt-6 overflow-x-auto rounded-xl border border-slate-200 bg-white">
-    <h2 class="px-4 pt-4 text-lg font-semibold text-slate-900">{{ 'Pay by role' if show_pay else 'Hours by role' }}</h2>
+  <div x-show="tab === 'role'" x-cloak class="table-scroll mt-3 rounded-xl border border-slate-200 bg-white">
     <table class="min-w-full divide-y divide-slate-200 text-sm">
       <thead class="bg-slate-50 text-left text-slate-500">
         <tr>
@@ -298,6 +302,7 @@
   function payrollTables(data) {
     return {
       tables: data,        // { main: [...], weekly: [...], role: [...] }
+      tab: 'main',         // which of the three tables is showing
       sort: {
         main: { key: 'name', dir: 1 },     // 1 = ascending, -1 = descending
         weekly: { key: 'name', dir: 1 },

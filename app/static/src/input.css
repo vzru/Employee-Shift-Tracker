@@ -7,3 +7,23 @@
 [x-cloak] {
   display: none !important;
 }
+
+/* A long table in its own scroll box, with the header row kept in view.
+   (A sticky header needs the box itself to scroll vertically: the
+   overflow-x-auto wrappers would otherwise trap it.) */
+.table-scroll {
+  max-height: 75vh;
+  overflow: auto;
+}
+.table-scroll thead {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  box-shadow: 0 1px 0 #e2e8f0;
+}
+.table-scroll tfoot {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  box-shadow: 0 -1px 0 #e2e8f0;
+}

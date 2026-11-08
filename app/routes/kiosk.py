@@ -38,9 +38,13 @@ _MAX_FUTURE = timedelta(hours=24)
 _MAX_PAST = timedelta(days=7)
 
 
-def _week_shifts(settings, now: datetime) -> tuple[datetime, dict[str, list[dict]]]:
+def _week_shifts(settings, now: datetime,
+                 open_map: dict | None = None) -> tuple[datetime, dict[str, list[dict]]]:
     """(pay-week start, employee_id -> that employee's non-voided shifts
-    clocked in this pay week, oldest first, pre-formatted for the kiosk)."""
+    clocked in this pay week, oldest first, pre-formatted for the kiosk).
+    A shift still open (``open_map``: employee_id -> open Shift) is listed
+    even when it began before the pay week, so someone clocking out after an
+    overnight shift sees it rather than "No shifts yet this week"."""
     pw_time = parse_hhmm(settings.pay_week.start_time)
     start = pay_week_start_for(now, settings.pay_week.weekday, pw_time)
     end = start + timedelta(days=7)
@@ -63,6 +67,17 @@ def _week_shifts(settings, now: datetime) -> tuple[datetime, dict[str, list[dict
                 "hours": round((co - ci).total_seconds() / 3600, 2) if co else None,
                 "role": sh.role_title or "",
             }))
+    for emp_id, sh in (open_map or {}).items():
+        ci = parse_iso(sh.clock_in)
+        if ci < start:
+            by_emp.setdefault(emp_id, []).append((ci, {
+                "day": f"{ci:%a %b} {ci.day}",
+                "in": format_ampm(ci),
+                "out": "",
+                "hours": None,
+                "role": sh.role_title or "",
+                "earlier": True,                  # started in the previous pay week
+            }))
     return start, {e: [d for _, d in sorted(items, key=lambda t: t[0])]
                    for e, items in by_emp.items()}
 
@@ -74,7 +89,7 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
     # scanning the week files twice).
     _closed, open_map = repo.sweep_and_open_shifts(settings)
     employees = [e for e in repo.load_employees() if e.active]
-    week_start, week_shifts = _week_shifts(settings, now_local())
+    week_start, week_shifts = _week_shifts(settings, now_local(), open_map)
     # Only employees with a card on the kiosk (the page embeds this list).
     active_ids = {e.id for e in employees}
     week_shifts = {k: v for k, v in week_shifts.items() if k in active_ids}

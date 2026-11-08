@@ -54,6 +54,18 @@ class TestDashboard:
         make_employee(first="Ghost", last="Gone", active=False)
         assert "Ghost Gone" not in client.get("/").text
 
+    def test_dialog_lists_open_shift_from_last_pay_week(
+            self, client, make_employee, make_shift, settings_writer):
+        # Clocking out after an overnight shift that began before the pay
+        # week: the dialog lists it rather than "No shifts yet this week".
+        from app.routes import kiosk
+        settings_writer()
+        make_employee()
+        start, _ = kiosk._week_shifts(repo.load_settings(), timeutil.now_local())
+        make_shift((start - timedelta(hours=2)).strftime(timeutil.TS_FORMAT), None)
+        html = client.get("/").text
+        assert '"earlier": true' in html and '"out": ""' in html
+
     def test_dialog_gets_the_server_time_limits(self, client, settings_writer):
         # The clock dialog warns about future times and blocks the ones
         # clock() would refuse, using the server's own bounds.

@@ -1,20 +1,30 @@
-{#- Tabs across the schedule pages. Set `nav` to the current page's key. -#}
-{% set tabs = [
-  ("overview", "/admin/schedule/overview", "Overview"),
-  ("week", "/admin/schedule", "Week"),
-  ("month", "/admin/schedule/month", "Month"),
-  ("templates", "/admin/schedule/templates", "Templates"),
-  ("attendance", "/admin/schedule/attendance", "Attendance"),
-  ("availability", "/admin/schedule/availability", "Availability"),
-  ("needs", "/admin/schedule/needs", "Staffing needs"),
-  ("hours", "/admin/schedule/hours", "Open hours"),
-  ("staff", "/schedule", "Staff view"),
+{#- Tabs across the schedule pages. Set `nav` to the current page's key.
+    Grouped: the pages used day to day, then the set-up pages (changed now
+    and then), then the staff's own view of the schedule (the kiosk page). -#}
+{% set groups = [
+  [("overview", "/admin/schedule/overview", "Overview"),
+   ("week", "/admin/schedule", "Week"),
+   ("month", "/admin/schedule/month", "Month"),
+   ("attendance", "/admin/schedule/attendance", "Attendance")],
+  [("templates", "/admin/schedule/templates", "Templates"),
+   ("availability", "/admin/schedule/availability", "Availability"),
+   ("needs", "/admin/schedule/needs", "Staffing needs"),
+   ("hours", "/admin/schedule/hours", "Open hours")],
 ] %}
-<nav class="mt-3 flex flex-wrap gap-1 border-b border-slate-200 text-sm" aria-label="Schedule pages">
+<nav class="mt-3 flex flex-wrap items-end gap-1 border-b border-slate-200 text-sm" aria-label="Schedule pages">
+  {% for tabs in groups %}
+  {% if not loop.first %}
+  <span class="mx-2 mb-2 flex items-center gap-2 self-center text-xs font-medium uppercase tracking-wide text-slate-400" aria-hidden="true">
+    <span class="h-4 w-px bg-slate-300"></span>Set up
+  </span>
+  {% endif %}
   {% for key, href, label in tabs %}
   <a href="{{ href }}"
      class="-mb-px border-b-2 px-3 py-2 {% if key == nav %}border-indigo-600 font-semibold text-indigo-700{% else %}border-transparent text-slate-600 hover:text-slate-900{% endif %}">{{ label }}</a>
   {% endfor %}
+  {% endfor %}
+  <a href="/schedule" target="_blank" title="The schedule as staff see it on the kiosk (opens a new tab)"
+     class="-mb-px ml-auto border-b-2 border-transparent px-3 py-2 text-slate-500 hover:text-slate-900">Staff view &#8599;</a>
 </nav>
 {% if nav != "hours" and open_hours_unset() %}
 <div class="mt-4 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-900">
