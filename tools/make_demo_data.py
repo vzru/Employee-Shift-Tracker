@@ -7,8 +7,9 @@ staffing gaps without touching real data.
 
 Writes <folder>\\data and, when dist\\EmployeeShiftTracker.exe exists, copies the
 exe beside it, so double-clicking <folder>\\EmployeeShiftTracker.exe opens the
-demo. Admin password: demo1234. Dates are relative to today, so re-running it
-later gives the same picture around the new date.
+demo. Admin password: demo1234; manager password (hours only, no pay):
+manager1234. Dates are relative to today, so re-running it later gives the
+same picture around the new date.
 
 What's in it:
   * 22 made-up employees (one inactive, three students), several with more
@@ -57,6 +58,7 @@ from app.models import (  # noqa: E402
 from app.timeutil import now_local, parse_iso, to_iso, week_start_for  # noqa: E402
 
 PASSWORD = "demo1234"
+MANAGER_PASSWORD = "manager1234"
 WSW = 6                     # weeks start on Sunday
 SEED = 2026
 
@@ -115,7 +117,9 @@ def write_settings() -> None:
     s.auto_clockout.threshold_hours = 13.0
     s.open_hours.days = [OpenHoursDay(open=o, close=c) for o, c in REGULAR]
     s.role_catalog = ROLE_CATALOG
-    repo.save_admin(AdminData(password_hash=security.hash_password(PASSWORD), settings=s))
+    repo.save_admin(AdminData(password_hash=security.hash_password(PASSWORD),
+                              manager_password_hash=security.hash_password(MANAGER_PASSWORD),
+                              settings=s))
 
 
 def write_employees() -> dict[str, Employee]:
@@ -463,6 +467,7 @@ def main() -> None:
     for n in notes:
         print(f"  - {n}")
     print(f"Admin password: {PASSWORD}")
+    print(f"Manager password: {MANAGER_PASSWORD} (choose Manager on the login page)")
     if (out / exe.name).exists():
         print(f"Run: {out / exe.name}")
 
