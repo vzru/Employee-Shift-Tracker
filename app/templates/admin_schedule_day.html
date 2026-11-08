@@ -31,6 +31,15 @@
   <span class="text-slate-500">· <strong class="tabular-nums text-slate-800">{{ '%.1f'|format(dp.hours) }}</strong> paid hours{% if show_pay %} · est. <strong class="tabular-nums text-slate-800">${{ '{:,.0f}'.format(dp.cost) }}</strong>{% endif %}</span>
   <span class="ml-auto flex items-center gap-2">
     <span class="text-xs text-slate-500">Week:</span> {{ status_pill(wp.status) }}
+    {% if shifts|selectattr("shift.break_minutes")|list %}
+    <form method="post" action="/admin/schedule/breaks/plan">
+      <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">
+      <input type="hidden" name="day" value="{{ day.isoformat() }}">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
+      <button class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 hover:bg-slate-50"
+              title="Pick each break's time so roles stay at their staffing minimums (replaces this day's break times)">Plan breaks</button>
+    </form>
+    {% endif %}
     <button type="button" @click='openAdd({ date: "{{ day.isoformat() }}" })'
             class="rounded-lg bg-indigo-600 px-4 py-1.5 font-medium text-white hover:bg-indigo-500">+ Add shift</button>
   </span>
@@ -69,10 +78,15 @@
              class="absolute inset-y-1 flex cursor-grab items-center overflow-hidden rounded-md border px-2 text-xs active:cursor-grabbing
                     {% if p.is_open %}border-dashed border-red-400 bg-red-50 text-red-700{% else %}{{ CHIP[color] }}{% endif %}
                     {% if p.blocking %}ring-2 ring-red-500{% elif p.warnings %}ring-2 ring-amber-400{% endif %}">
+          {% if p.break_span %}{% set span_s = (p.end - p.start).total_seconds() %}
+          <span x-show="!drag || drag.id !== '{{ p.id }}'" title="{{ p.break_label }}"
+                class="pointer-events-none absolute inset-y-0 border-x border-black/20 bg-white/70"
+                style="left: {{ ((p.break_span[0] - p.start).total_seconds() / span_s * 100)|round(2) }}%; width: {{ (p.shift.break_minutes * 60 / span_s * 100)|round(2) }}%; background-image: repeating-linear-gradient(135deg, rgb(0 0 0 / 0.12) 0 3px, transparent 3px 7px)"></span>
+          {% endif %}
           <span class="absolute inset-y-0 left-0 w-2 cursor-ew-resize hover:bg-black/10" @pointerdown.stop="startDrag($event, '{{ p.id }}', 'start')"></span>
           <span class="whitespace-nowrap font-semibold tabular-nums" x-text="dragLabel('{{ p.id }}') || '{{ p.label }}'"></span>
           <span class="ml-2 whitespace-nowrap opacity-70">
-            {{ '%g'|format(p.paid_hours|round(2)) }}h paid{% if p.shift.break_minutes %} · {{ p.shift.break_minutes }}m break{% endif %}
+            {{ '%g'|format(p.paid_hours|round(2)) }}h paid{% if p.break_label %} · {{ p.break_label }}{% elif p.shift.break_minutes %} · {{ p.shift.break_minutes }}m break, time not set{% endif %}
             {% if p.shift.series_id %} · ↻{% endif %}{% if p.changed %} · edited{% endif %}
           </span>
           <span class="absolute inset-y-0 right-0 w-2 cursor-ew-resize hover:bg-black/10" @pointerdown.stop="startDrag($event, '{{ p.id }}', 'end')"></span>

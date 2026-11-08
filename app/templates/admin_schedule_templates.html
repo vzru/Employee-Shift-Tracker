@@ -109,7 +109,8 @@
     const row = s => ({
       key: ++n, day: s.day, start: s.start, end: s.end,
       role: s.department ? `${s.department}||${s.role_title}` : '',
-      employee_id: s.employee_id || '', break_minutes: s.break_minutes || 0, note: s.note || '',
+      employee_id: s.employee_id || '', break_minutes: s.break_minutes || 0,
+      break_at: s.break_at ?? null, note: s.note || '',
     });
     return {
       rows: shifts.map(row),

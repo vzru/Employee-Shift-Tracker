@@ -13,7 +13,8 @@ same picture around the new date.
 
 What's in it:
   * 22 made-up employees (one inactive, three students), several with more
-    than one role, with availability, max hours and time off.
+    than one role, with availability, max hours, time off, hire dates,
+    birthdays and a last day (so the employee-record reminders show).
   * Regular open hours, a "Holiday season" season and holiday/special dates:
     Christmas Eve short day, Christmas closed, Boxing Day and New Year's Day
     custom hours, a New Year's Eve party and a "Glow bowl tournament".
@@ -25,9 +26,11 @@ What's in it:
     one employee marked not eligible for its pay.
   * This week published and worked up to now (anyone mid-shift is clocked in).
   * Next week published, then edited (unpublished changes, history).
+  * Break times planned for each week (Plan breaks), except the holiday
+    weeks, which are left for you to plan.
   * The week after: a draft with open shifts, unmet minimums, a time-off
-    conflict, pending time off, a planned clopening and someone over their
-    max hours.
+    conflict, pending time off, a planned clopening, someone over their
+    max hours, someone over 48 hours and shifts after someone's last day.
   * The Christmas and New Year weeks: drafts with open shifts, a shift on the
     closed Christmas Day and time off around the holidays.
 
@@ -135,6 +138,44 @@ def write_employees() -> dict[str, Employee]:
                              student=student))
     repo.save_employees(emps)
     return {f"{e.first_name} {e.last_name}": e for e in emps}
+
+
+def write_employment(emps: dict[str, Employee], today: date) -> list[str]:
+    """Hire dates, birthdays, a last day and contact details, set so the
+    Employees page and admin home have reminders to show."""
+    rng = random.Random(SEED + 1)
+
+    def years_ago(y: float, days: int = 0) -> str:
+        return (today - timedelta(days=int(y * 365.25) + days)).isoformat()
+
+    for e in emps.values():
+        e.hire_date = years_ago(rng.uniform(0.3, 4.0))
+        e.phone = f"705-555-{rng.randint(100, 9999):04d}"
+    emps["Diane Kowalski"].hire_date = years_ago(7.2)              # 5 years passed, still 4%
+    emps["Diane Kowalski"].excess_hours_agreement = True
+    emps["Marcel Gagnon"].hire_date = years_ago(5, days=-12)        # reaches 5 years soon
+    emps["Rosa Martinez"].hire_date = years_ago(6)
+    emps["Rosa Martinez"].vacation_pay_percent = 6.0                # already moved up
+    emps["Tyler Boucher"].birth_date = years_ago(18, days=-10)      # turns 18 in 10 days
+    emps["Owen Mackenzie"].birth_date = years_ago(18, days=25)      # turned 18 last month
+    emps["Ava Thompson"].birth_date = years_ago(16.4)
+    emps["Brett Collins"].end_date = years_ago(0.3)
+    emps["Grace Kim"].email = "grace.kim@example.com"
+    emps["Diane Kowalski"].emergency_contact = "Tom Kowalski (husband) 705-555-0142"
+    repo.save_employees(list(emps.values()))
+    return ["Reminders: Diane past 5 years at 4%, Marcel reaching 5 years, Owen turned 18, "
+            "Tyler turning 18"]
+
+
+def push_over_48(ws: date, emp: Employee) -> None:
+    """Long manager days on their free days until the pay week is over 48h."""
+    for d in range(7):
+        row = next(r for r in schedule.analyze_week(ws).rows if r.employee.id == emp.id)
+        if row.hours > 50:
+            return
+        day = ws + timedelta(days=d)
+        if not shifts_of(ws, emp, day):
+            add(emp, "Manager", day, "08:00", "18:00", "Inventory")
 
 
 def write_business_hours(today: date) -> dict[str, date]:
@@ -376,6 +417,8 @@ def generate(out: Path) -> list[str]:
     xmas_ws = week_start_for(key["xmas"], WSW)
     holiday_weeks = [w for w in (xmas_ws, xmas_ws + timedelta(weeks=1)) if w > w2]
 
+    notes += write_employment(emps, today)
+
     for ws in past + [cur_ws, w1, w2] + holiday_weeks:
         build_week(ws, settings)
         if ws <= w1:
@@ -393,6 +436,11 @@ def generate(out: Path) -> list[str]:
     repo.set_holiday_ineligible(key["last_holiday"], {first_after.employee_id})
     notes.append(f"{by_id[first_after.employee_id].name} skipped {after:%a %b %d}, so is not "
                  f"eligible for {key['last_holiday']:%b %d} holiday pay")
+    # Break times planned for every week but the holiday ones (left for
+    # "Plan breaks" to do), without the "restore previous draft" they leave.
+    for ws in past + [cur_ws, w1, w2]:
+        schedule.place_breaks(ws, settings)
+        schedule._update_week(ws, lambda w: setattr(w, "previous_draft", None))
     for ws in past + [cur_ws, w1]:
         schedule.publish(ws)
     for ws in past + [cur_ws]:
@@ -426,8 +474,15 @@ def generate(out: Path) -> list[str]:
         if not shifts_of(w2, emps["Gord Belanger"], day):
             add(emps["Gord Belanger"], "Janitor", day, "08:00", "16:00", "Deep clean")
     add(None, "Server", w2 + timedelta(days=4), "17:00", "23:00", "Extra for the tournament")
+    push_over_48(w2, emps["Marcel Gagnon"])
+    # Grace gave notice after the draft was made: her shifts past her last day are conflicts.
+    grace = emps["Grace Kim"]
+    grace.end_date = (w2 + timedelta(days=3)).isoformat()
+    repo.save_employees(list(emps.values()))
+    notes.append(f"Grace Kim's last day is {grace.end_date}; her shifts after it are conflicts")
     notes.append(f"Draft week of {w2:%b %d}: open shifts, unmet Server/Cook minimums, "
-                 "Rosa on approved time off, Lucas on pending time off, Dave clopening, Gord over max")
+                 "Rosa on approved time off, Lucas on pending time off, Dave clopening, Gord over max, "
+                 "Marcel over 48h with no agreement, a few breaks not planned yet")
 
     # Holiday weeks: drafts with open shifts and a shift on closed Christmas Day.
     for ws in holiday_weeks:

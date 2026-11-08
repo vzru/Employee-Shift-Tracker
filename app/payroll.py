@@ -69,6 +69,10 @@ BIWEEKLY_REST_HOURS = 48.0
 # 28 h/week or less during the school year (any hours on school breaks).
 STUDENT_WEEKLY_HOURS = 28.0
 
+# ESA hours of work: over 48 in a work week needs the employee's written
+# agreement (Employee.excess_hours_agreement). Eating periods don't count.
+ESA_WEEKLY_HOURS = 48.0
+
 _CENT = Decimal("0.01")
 
 
@@ -188,6 +192,8 @@ class PayrollRow:
     # Pay weeks (labels, e.g. "Sep 27") a student paid at the student rate
     # worked over 28 h — the general minimum wage applies in the school year.
     student_over_hours_weeks: list[str] = field(default_factory=list)
+    # Pay weeks (labels) worked over 48 h with no excess hours agreement.
+    excess_hours_weeks: list[str] = field(default_factory=list)
     # Total worked hours per work-week, sorted by week_start ascending.
     weekly_hours: list[WeeklyHours] = field(default_factory=list)
     # Hours/pay broken out by role, sorted by (department, role_title).
@@ -562,6 +568,10 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
             f"{ws:%b} {ws.day}" for ws in sorted(row._student_rate_weeks)
             if row._week_hours.get(ws, 0.0) > STUDENT_WEEKLY_HOURS
         ]
+        emp = employees.get(row.employee_id)
+        if not (emp and emp.excess_hours_agreement):
+            row.excess_hours_weeks = [f"{ws:%b} {ws.day}" for ws, h in sorted(row._week_hours.items())
+                                      if h > ESA_WEEKLY_HOURS + 0.005]
 
         # Money accumulates in Decimal; only the final row fields are floats.
         reg_pay = Decimal(0)
@@ -833,11 +843,12 @@ def row_to_dict(r: PayrollRow, show_pay: bool = True) -> dict:
         "rest_period_count": r.rest_period_count,
         "student": r.student,
         "student_over_hours_weeks": r.student_over_hours_weeks,
+        "excess_hours_weeks": r.excess_hours_weeks,
         # Total issues, for sorting the Flags column.
         "flag_count": (r.open_shift_count + r.auto_clocked_out_count
                        + r.short_shift_count + r.below_min_wage_count
                        + r.rest_period_count
-                       + len(r.student_over_hours_weeks)),
+                       + len(r.student_over_hours_weeks) + len(r.excess_hours_weeks)),
         "flagged_shifts": [
             {
                 "reasons": fs.reasons,
@@ -871,6 +882,9 @@ def _row_flags(r: PayrollRow) -> str:
     for wk in r.student_over_hours_weeks:
         flags.append(f"STUDENT OVER {STUDENT_WEEKLY_HOURS:g}H IN WEEK OF {wk.upper()} - "
                      "GENERAL MIN WAGE APPLIES IN THE SCHOOL YEAR")
+    for wk in r.excess_hours_weeks:
+        flags.append(f"OVER {ESA_WEEKLY_HOURS:g}H IN WEEK OF {wk.upper()} - "
+                     "NEEDS A WRITTEN EXCESS HOURS AGREEMENT")
     for name, _, amount in r.holiday_details:
         flags.append(f"INCLUDES {name.upper()} HOLIDAY PAY ${amount:.2f}")
     return "; ".join(flags)
@@ -1059,6 +1073,11 @@ def build_summary(rows: list[PayrollRow], start: date, end: date,
     ):
         if who:
             attention.append(f"{label}: {', '.join(who)}")
+    for r in active:
+        if r.excess_hours_weeks:
+            attention.append(
+                f"{r.name} worked over {ESA_WEEKLY_HOURS:g}h in the week of "
+                f"{', '.join(r.excess_hours_weeks)} with no excess hours agreement on file")
     for r in active if show_pay else []:
         if r.student_over_hours_weeks:
             attention.append(

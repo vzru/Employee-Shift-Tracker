@@ -56,6 +56,30 @@ class Employee(BaseModel):
     # or less during the school year (any hours on school breaks). Untick at
     # 18. Payroll checks the student rate for them and flags weeks over 28 h.
     student: bool = False
+    # Employment details (all optional, "YYYY-MM-DD" dates). The hire date
+    # drives the 5-years-of-service reminder (6% vacation pay), the birth date
+    # the turning-18 reminder for students, and the last day the final-pay
+    # reminder and the scheduler's "after their last day" check.
+    hire_date: str = ""
+    end_date: str = ""
+    birth_date: str = ""
+    phone: str = ""
+    email: str = ""
+    emergency_contact: str = ""
+    # A signed agreement to work over 48 hours in a work week (ESA excess
+    # hours). Without one, weeks over 48 h are flagged.
+    excess_hours_agreement: bool = False
+
+    @field_validator("hire_date", "end_date", "birth_date")
+    @classmethod
+    def _check_date(cls, v: str) -> str:
+        v = (v or "").strip()
+        return date.fromisoformat(v).isoformat() if v else ""
+
+    def on_date(self, field_name: str) -> Optional[date]:
+        """``hire_date``/``end_date``/``birth_date`` as a date, or None."""
+        v = getattr(self, field_name)
+        return date.fromisoformat(v) if v else None
 
     @property
     def name(self) -> str:
@@ -400,6 +424,10 @@ class ScheduledShift(BaseModel):
     start: str                          # ISO 8601 local, like Shift.clock_in
     end: str                            # after start; may be the next morning
     break_minutes: int = 0              # planned unpaid break
+    # When the break starts, in minutes after the shift's start (None = not
+    # planned yet; see schedule.place_breaks). Relative, so it moves with the
+    # shift when it's dragged, copied forward or laid from a template.
+    break_at: Optional[int] = None
     note: str = ""
     # Shared by the copies a "repeat weekly" created, so they can be edited or
     # deleted together ("this and following").
@@ -436,6 +464,7 @@ class TemplateShift(BaseModel):
     role_title: str
     employee_id: Optional[str] = None
     break_minutes: int = 0
+    break_at: Optional[int] = None      # as ScheduledShift.break_at
     note: str = ""
 
     @field_validator("start", "end")

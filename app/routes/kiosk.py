@@ -99,8 +99,10 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
     for sh in schedule.published_on(now_local().date(), settings.overtime.week_start_weekday):
         if sh.employee_id:
             key = (sh.employee_id, sh.department.casefold(), sh.role_title.casefold())
+            b = schedule.break_window(sh)
             scheduled.setdefault(key, []).append(
-                f"{format_ampm(parse_iso(sh.start))} – {format_ampm(parse_iso(sh.end))}")
+                f"{format_ampm(parse_iso(sh.start))} – {format_ampm(parse_iso(sh.end))}"
+                + (f" (break {format_ampm(b[0])})" if b else ""))
 
     # Each employee's published shifts for the next 7 days (shown in the
     # clock dialog: times and roles only, as on the public schedule page).
@@ -113,7 +115,8 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
             if sh.employee_id in active_ids and en > now and st < now + timedelta(days=7):
                 upcoming.setdefault(sh.employee_id, []).append((st, {
                     "day": f"{st:%a %b} {st.day}", "time": f"{format_ampm(st)} – {format_ampm(en)}",
-                    "role": sh.role_title}))
+                    "role": sh.role_title,
+                    "break": f"break {format_ampm(b[0])}" if (b := schedule.break_window(sh)) else ""}))
     upcoming = {k: [d for _, d in sorted(v, key=lambda t: t[0])] for k, v in upcoming.items()}
 
     cards = []
@@ -225,6 +228,8 @@ def staff_schedule(request: Request, week: str | None = None):
             items.append({
                 "department": sh.department, "role_title": sh.role_title,
                 "time": f"{_compact_time(st)} – {_compact_time(en)}",
+                "break": (f"Break {_compact_time(b[0])} – {_compact_time(b[1])}"
+                          if (b := schedule.break_window(sh)) else ""),
                 "name": names.get(sh.employee_id, "") if sh.employee_id else "",
                 "employee_id": sh.employee_id or "",
                 "open": sh.employee_id is None, "note": sh.note,

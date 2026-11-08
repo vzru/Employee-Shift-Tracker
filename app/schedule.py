@@ -50,7 +50,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Callable, Optional
 
-from . import availability, hours, paths, payroll, repo, staffing, storage
+from . import availability, employment, hours, paths, payroll, repo, staffing, storage
 from .models import (
     Employee, Role, ScheduledShift, ScheduleTemplate, ScheduleWeek, Settings, TemplateShift,
 )
@@ -414,7 +414,7 @@ def save_template_from_week(name: str, week_start: date, keep_employees: bool) -
             start=start.strftime("%H:%M"), end=end.strftime("%H:%M"),
             department=s.department, role_title=s.role_title,
             employee_id=s.employee_id if keep_employees else None,
-            break_minutes=s.break_minutes, note=s.note,
+            break_minutes=s.break_minutes, break_at=s.break_at, note=s.note,
         ))
     template = ScheduleTemplate(id=repo.new_id(), name=name, shifts=shifts)
 
@@ -439,7 +439,7 @@ def _template_shifts(template: ScheduleTemplate, week: date) -> list[ScheduledSh
             id=repo.new_id(), employee_id=t.employee_id,
             department=t.department, role_title=t.role_title,
             start=to_iso(start), end=to_iso(end),
-            break_minutes=t.break_minutes, note=t.note,
+            break_minutes=t.break_minutes, break_at=t.break_at, note=t.note,
         ))
     return planned
 
@@ -497,6 +497,142 @@ def fill_needs(wp: "WeekPlan", settings: Settings, day: Optional[date] = None) -
     return len(new)
 
 
+# --- Breaks --------------------------------------------------------------------
+
+def break_window(s: ScheduledShift) -> Optional[tuple[datetime, datetime]]:
+    """When a shift's planned break is, or None if it isn't placed yet (or
+    no longer fits inside the shift after its times changed)."""
+    if not s.break_minutes or s.break_at is None or s.break_at < 0:
+        return None
+    b0 = parse_iso(s.start) + timedelta(minutes=s.break_at)
+    b1 = b0 + timedelta(minutes=s.break_minutes)
+    return (b0, b1) if b1 <= parse_iso(s.end) else None
+
+
+BREAK_STEP = timedelta(minutes=15)
+BREAK_EDGE_MINUTES = 60          # not in a shift's first or last hour
+BREAK_MAX_WORK_MINUTES = 300     # ESA: an eating period at least every 5 hours
+
+
+@dataclass
+class BreakReport:
+    placed: int = 0
+    # Breaks that couldn't avoid leaving a role under its staffing minimum.
+    short: list[str] = field(default_factory=list)
+
+    def message(self) -> str:
+        if not self.placed:
+            return "No breaks to plan: no shift with an unpaid break needs a time."
+        text = f"Planned {self.placed} break{'s' if self.placed != 1 else ''}"
+        if not self.short:
+            return text + " without leaving anyone short. Nothing is published until you publish the week."
+        text += "; these leave a role under its minimum whenever they go: " + "; ".join(self.short[:5])
+        if len(self.short) > 5:
+            text += f"; and {len(self.short) - 5} more"
+        return text + ". Add someone or shorten the minimum."
+
+
+def break_options(p: "PlannedShift") -> list[int]:
+    """Where a shift's break may start, in minutes after its start, on the
+    quarter hour: not in the first or last hour, and with no more than five
+    hours worked before or after it if the shift allows that. A shift too
+    short for both gets its middle."""
+    length = int((p.end - p.start).total_seconds() // 60)
+    free = length - p.shift.break_minutes
+    if free <= 0:
+        return []
+    lo = max(BREAK_EDGE_MINUTES, free - BREAK_MAX_WORK_MINUTES)
+    hi = min(BREAK_MAX_WORK_MINUTES, free - BREAK_EDGE_MINUTES)
+    if lo > hi:
+        lo = hi = free // 2
+    quarter = [m for m in range(lo, hi + 1) if (p.start + timedelta(minutes=m)).minute % 15 == 0]
+    return quarter or [lo]
+
+
+def place_breaks(week_start: date, settings: Optional[Settings] = None,
+                 day: Optional[date] = None, replace: bool = True) -> BreakReport:
+    """Plan when each shift's unpaid break starts (the week, or one day), so
+    roles stay at their staffing minimums. One shift at a time, those with
+    the fewest choices first, each break goes where it leaves the fewest
+    15-minute steps under a minimum, then overlaps the fewest same-role
+    breaks, then falls in the quietest time by the staffing slots, then sits
+    nearest the middle of the shift. ``replace`` False keeps breaks already
+    planned. A draft change; the week's previous draft is kept to restore."""
+    settings = settings or repo.load_settings()
+    employees = repo.load_employees()
+    wp = analyze_week(week_start, settings, employees)
+    plan = staffing.load()
+    emp_by_id = {e.id: e for e in employees}
+    role_rates = _lowest_role_rates(employees)
+    # Shifts from the weeks either side still count as on the floor.
+    nearby = list(wp.shifts) + [
+        _plan_shift(s, ws, emp_by_id, role_rates, settings)
+        for ws in (week_start - timedelta(weeks=1), week_start + timedelta(weeks=1))
+        for s in load_week(ws).shifts]
+
+    def role(p) -> tuple[str, str]:
+        return p.shift.department.casefold(), p.shift.role_title.casefold()
+
+    todo = [p for p in wp.shifts
+            if p.shift.break_minutes > 0 and (day is None or p.start.date() == day)
+            and (replace or p.break_span is None)]
+    for p in todo:
+        p.shift.break_at = None          # placed afresh below
+    by_day = {d.day: d for d in wp.days}
+    options = {p.id: break_options(p) for p in todo}
+    report = BreakReport()
+    for p in sorted(todo, key=lambda p: (len(options[p.id]), p.start)):
+        dp = by_day[p.start.date()]
+        mins = []
+        for m in plan.minimums:
+            times = staffing.need_times(m, dp.business) if m.counts[dp.business.staff_like] else None
+            if times and (m.department.casefold(), m.role_title.casefold()) == role(p):
+                mins.append((*times, m.counts[dp.business.staff_like]))
+        busy = [(n.start, n.end, n.count) for n in dp.needs
+                if (n.slot.department.casefold(), n.slot.role_title.casefold()) == role(p)]
+        peers = [q for q in nearby if q is not p and not q.is_open and role(q) == role(p)
+                 and q.start < p.end and p.start < q.end]
+
+        def score(m: int) -> tuple:
+            b0 = p.start + timedelta(minutes=m)
+            b1 = b0 + timedelta(minutes=p.shift.break_minutes)
+            short = overlap = rush = 0
+            t = b0
+            while t < b1:
+                t1 = min(t + BREAK_STEP, b1)
+                need = max((c for s, e, c in mins if s <= t < e), default=0)
+                others = sum(1 for q in peers if q.working(t, t1))
+                if not p.is_open and others < need:
+                    short += 1
+                overlap += sum(1 for q in peers if q.break_span
+                               and q.break_span[0] < t1 and t < q.break_span[1])
+                rush += sum(c for s, e, c in busy if s <= t < e)
+                t = t1
+            middle = abs(m - (int((p.end - p.start).total_seconds() // 60)
+                              - p.shift.break_minutes) / 2)
+            return short, overlap, rush, middle
+
+        if not options[p.id]:
+            continue
+        best = min(options[p.id], key=score)
+        p.shift.break_at = best
+        report.placed += 1
+        if score(best)[0]:
+            report.short.append(f"{p.name}, {p.shift.role_title} {p.start:%a} {p.label}")
+
+    if report.placed:
+        placed = {p.id: p.shift.break_at for p in todo}
+
+        def change(w: ScheduleWeek) -> None:
+            w.previous_draft = [s.model_copy() for s in w.shifts]
+            w.previous_label = "planning breaks"
+            for s in w.shifts:
+                if s.id in placed:
+                    s.break_at = placed[s.id]
+        _update_week(week_start, change)
+    return report
+
+
 # --- Week analysis (checks, hours, cost) -------------------------------------
 
 @dataclass
@@ -533,6 +669,24 @@ class PlannedShift:
     def label(self) -> str:
         return f"{short_time(self.start)}–{short_time(self.end)}"
 
+    @property
+    def break_span(self) -> Optional[tuple[datetime, datetime]]:
+        """See break_window."""
+        return break_window(self.shift)
+
+    @property
+    def break_label(self) -> str:
+        """"break 2:30p–3p", or "" when no break time is planned."""
+        b = self.break_span
+        return f"break {short_time(b[0])}–{short_time(b[1])}" if b else ""
+
+    def working(self, t0: datetime, t1: datetime) -> bool:
+        """On shift and not on break for the whole of [t0, t1)."""
+        if not (self.start <= t0 and self.end >= t1):
+            return False
+        b = self.break_span
+        return not (b and b[0] < t1 and t0 < b[1])
+
     def to_form(self) -> dict:
         """The fields the edit dialog needs."""
         s = self.shift
@@ -543,6 +697,7 @@ class PlannedShift:
             "date": self.start.date().isoformat(),
             "start": self.start.strftime("%H:%M"), "end": self.end.strftime("%H:%M"),
             "break_minutes": s.break_minutes, "note": s.note,
+            "break_time": self.break_span[0].strftime("%H:%M") if self.break_span else "",
             "series": bool(s.series_id), "name": self.name,
         }
 
@@ -664,6 +819,15 @@ class WeekPlan:
     @property
     def needed_total(self) -> int:
         return sum(d.needed_total for d in self.days)
+
+    @property
+    def has_breaks(self) -> bool:
+        return any(p.shift.break_minutes for p in self.shifts)
+
+    @property
+    def unplanned_breaks(self) -> int:
+        """Shifts with an unpaid break that has no time planned yet."""
+        return sum(1 for p in self.shifts if p.shift.break_minutes and p.break_span is None)
 
     @property
     def missing_total(self) -> int:
@@ -807,6 +971,9 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
             continue
         if not p.employee.active:
             p.blocking.append(f"{p.employee.name} is inactive")
+        why = employment.not_employed_on(p.employee, p.start.date())
+        if why:
+            (p.blocking if why.startswith("After") else p.warnings).append(why)
         if holds_role(p.employee, p.shift.department, p.shift.role_title) is None:
             p.blocking.append(f"{p.employee.name} doesn't hold the "
                               f"{p.shift.role_title} ({p.shift.department}) role")
@@ -896,6 +1063,8 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
         p.warnings.extend(rest.get(p.id, []))
         if 0 < p.hours < payroll.SHORT_SHIFT_HOURS:
             p.notes.append("Under 3h: costed as 3h (three-hour rule may apply)")
+        if p.shift.break_minutes and p.shift.break_at is not None and p.break_span is None:
+            p.notes.append("The planned break no longer fits the shift: plan breaks again")
         hday = holidays.get(p.start.date())
         if hday:
             p.notes.append(f"{hday}: public holiday" + (", premium pay" if hp.enabled else ""))
@@ -929,6 +1098,11 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
                 and any(p.week_start == week_start for p in items)):
             row.warnings.append(f"Student: {total:.1f}h in the pay week of "
                                 f"{pw_start:%b} {pw_start.day} (over 28h)")
+        if (row and not row.employee.excess_hours_agreement
+                and total > payroll.ESA_WEEKLY_HOURS + 0.005
+                and any(p.week_start == week_start for p in items)):
+            row.warnings.append(f"{total:.1f}h in the pay week of {pw_start:%b} {pw_start.day}: "
+                                "over 48h needs their written excess hours agreement")
     for row in rows:
         a = avail.get(row.employee.id)
         if a and a.max_hours is not None and row.hours > a.max_hours + 0.005:

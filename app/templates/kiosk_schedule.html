@@ -67,6 +67,7 @@
             {% if sh.badge %}<span class="absolute right-1.5 top-1.5 rounded px-1.5 text-[10px] font-bold uppercase {% if sh.badge == 'New' %}bg-emerald-100 text-emerald-800{% else %}bg-amber-100 text-amber-800{% endif %}">{{ sh.badge }}</span>{% endif %}
             <div class="text-xs text-slate-500">{{ sh.role_title }}</div>
             <div class="font-semibold tabular-nums text-slate-900">{{ sh.time }}</div>
+            {% if sh.break %}<div class="text-xs tabular-nums text-slate-500">{{ sh.break }}</div>{% endif %}
             {% if sh.open %}
             <div class="text-xs font-medium text-red-700">Open shift: ask a manager</div>
             {% else %}

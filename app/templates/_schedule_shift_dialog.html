@@ -80,14 +80,20 @@
       </div>
       <p x-show="f.role && !cands.length && !candLoading" class="-mt-2 text-xs text-slate-500">No active employee holds this role.</p>
 
-      <div class="grid gap-3 sm:grid-cols-3">
+      <div class="grid gap-3 sm:grid-cols-4">
         <label class="block">
           <span class="text-xs font-medium text-slate-500">Unpaid break (min)</span>
           <input type="number" name="break_minutes" min="0" step="5" x-model="f.break_minutes"
                  @input="breakTouched = true"
                  class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
         </label>
-        <label class="block sm:col-span-2">
+        <label class="block" x-show="Number(f.break_minutes) > 0">
+          <span class="text-xs font-medium text-slate-500">Break starts</span>
+          <input type="time" name="break_time" step="900" x-model="f.break_time"
+                 class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+          <span class="mt-0.5 block text-[11px] text-slate-400">Blank: Plan breaks picks it</span>
+        </label>
+        <label class="block" :class="Number(f.break_minutes) > 0 ? 'sm:col-span-2' : 'sm:col-span-3'">
           <span class="text-xs font-medium text-slate-500">Note (optional)</span>
           <input type="text" name="note" maxlength="80" x-model="f.note" placeholder="e.g. League night"
                  class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">

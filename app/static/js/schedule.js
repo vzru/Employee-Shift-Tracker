@@ -7,7 +7,7 @@
 function scheduleEditor(cfg) {
   const blank = {
     id: '', week: '', employee_id: '', role: '', date: '', start: '16:00', end: '22:00',
-    break_minutes: 0, note: '', repeat_until: '', scope: 'one', series: false, name: '',
+    break_minutes: 0, break_time: '', note: '', repeat_until: '', scope: 'one', series: false, name: '',
   };
   return {
     employees: cfg.employees,       // [{id, name, roles: ["Dept||Title", ...]}]
@@ -21,6 +21,7 @@ function scheduleEditor(cfg) {
     copyOpen: false,
     tplOpen: false,
     autoOpen: false,
+    breaksOpen: false,
     issuesOpen: cfg.issuesOpen || false,
     dept: '',
     drag: null,

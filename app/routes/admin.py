@@ -13,7 +13,9 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
-from .. import attendance, audit, payroll, repo, schedule, schedule_changes, security, shift_import
+from .. import (
+    attendance, audit, employment, payroll, repo, schedule, schedule_changes, security, shift_import,
+)
 from ..deps import can_see_pay, redirect, require_admin, require_staff, templates
 from pydantic import ValidationError
 
@@ -195,6 +197,8 @@ def admin_home(request: Request, ok: str | None = None, err: str | None = None,
             "long_open_hours": repo.LONG_OPEN_HOURS,
             "overdue": overdue,
             "published_conflicts": schedule_changes.published_conflicts(settings, employees),
+            "employment_reminders": [r for r in employment.reminders(employees, today)
+                                     if r.due and (show_pay or not r.pay)],
             "next_week_status": schedule.week_status(schedule.load_week(
                 week_start_for(today, settings.overtime.week_start_weekday) + timedelta(weeks=1))),
         },
@@ -225,11 +229,15 @@ def employees_page(
             "roles": [r.model_copy(update={"hourly_rate": 0.0}) for r in e.roles],
         }) for e in employees]
     today = now_local().date()
+    show_pay = can_see_pay(role)
     return templates.TemplateResponse(
         request,
         "admin_employees.html",
         {
             "employees": employees,
+            "service": {e.id: employment.service_label(e, today) for e in employees},
+            "reminders": [r for r in employment.reminders(employees, today)
+                          if show_pay or not r.pay],
             # Each employee's minimum wage today (student rate if flagged).
             "min_wages": {e.id: _min_wage_today(settings, e, today) for e in employees},
             "min_wage_today": settings.min_wage.in_effect(today),
@@ -286,6 +294,25 @@ def _keep_rates(roles: list[Role], old_roles: list[Role]) -> list[Role]:
     return [r.model_copy(update={"hourly_rate": old.get(r.id, 0.0)}) for r in roles]
 
 
+def _employment_details(hire_date: str, end_date: str, birth_date: str, phone: str,
+                        email: str, emergency_contact: str,
+                        excess_hours_agreement: str | None) -> dict:
+    """The employment-details fields of the employee forms, checked."""
+    out: dict = {"phone": phone.strip()[:40], "email": email.strip()[:120],
+                 "emergency_contact": emergency_contact.strip()[:200],
+                 "excess_hours_agreement": excess_hours_agreement is not None}
+    for key, label, value in (("hire_date", "Hire date", hire_date),
+                              ("end_date", "Last day", end_date),
+                              ("birth_date", "Date of birth", birth_date)):
+        try:
+            out[key] = date.fromisoformat(value.strip()).isoformat() if value.strip() else ""
+        except ValueError:
+            raise ValueError(f"{label} isn't a valid date.") from None
+    if out["hire_date"] and out["end_date"] and out["end_date"] < out["hire_date"]:
+        raise ValueError("The last day can't be before the hire date.")
+    return out
+
+
 @router.post("/employees/add")
 def employee_add(
     request: Request,
@@ -296,6 +323,13 @@ def employee_add(
     active: str | None = Form(None),
     vacation_pay_percent: float = Form(4.0),
     student: str | None = Form(None),
+    hire_date: str = Form(""),
+    end_date: str = Form(""),
+    birth_date: str = Form(""),
+    phone: str = Form(""),
+    email: str = Form(""),
+    emergency_contact: str = Form(""),
+    excess_hours_agreement: str | None = Form(None),
     role: str = Depends(require_staff),
 ):
     first_name = first_name.strip()
@@ -305,6 +339,11 @@ def employee_add(
     roles = _parse_roles(roles_json)
     if not roles:
         return redirect("/admin/employees?err=At+least+one+role+is+required")
+    try:
+        details = _employment_details(hire_date, end_date, birth_date, phone, email,
+                                      emergency_contact, excess_hours_agreement)
+    except ValueError as exc:
+        return redirect("/admin/employees?err=" + quote_plus(str(exc)))
     if not can_see_pay(role):
         # Pay fields are the admin's: no rates, and the usual defaults.
         roles = _keep_rates(roles, [])
@@ -321,6 +360,7 @@ def employee_add(
         roles=roles,
         vacation_pay_percent=max(0.0, vacation_pay_percent),
         student=student is not None,
+        **details,
     )
     employees.append(new_employee)
     repo.save_employees(employees)
@@ -330,7 +370,7 @@ def employee_add(
         preferred_name=new_employee.preferred_name,
         active=new_employee.active, roles=[r.model_dump() for r in roles],
         vacation_pay_percent=new_employee.vacation_pay_percent,
-        student=new_employee.student,
+        student=new_employee.student, **details,
     )
     return redirect("/admin/employees?ok=Employee+added")
 
@@ -346,11 +386,23 @@ def employee_edit(
     active: str | None = Form(None),
     vacation_pay_percent: float = Form(4.0),
     student: str | None = Form(None),
+    hire_date: str = Form(""),
+    end_date: str = Form(""),
+    birth_date: str = Form(""),
+    phone: str = Form(""),
+    email: str = Form(""),
+    emergency_contact: str = Form(""),
+    excess_hours_agreement: str | None = Form(None),
     role: str = Depends(require_staff),
 ):
     roles = _parse_roles(roles_json)
     if not roles:
         return redirect("/admin/employees?err=At+least+one+role+is+required")
+    try:
+        details = _employment_details(hire_date, end_date, birth_date, phone, email,
+                                      emergency_contact, excess_hours_agreement)
+    except ValueError as exc:
+        return redirect("/admin/employees?err=" + quote_plus(str(exc)))
 
     employees = repo.load_employees()
     changes: dict[str, list] = {}
@@ -389,6 +441,10 @@ def employee_edit(
             new_roles = [r.model_dump() for r in roles]
             if old_roles != new_roles:
                 changes["roles"] = [old_roles, new_roles]
+            for key, value in details.items():
+                if getattr(e, key) != value:
+                    changes[key] = [getattr(e, key), value]
+                    setattr(e, key, value)
             e.first_name = new_first
             e.last_name = new_last
             e.preferred_name = new_preferred

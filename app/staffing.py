@@ -137,8 +137,8 @@ def match(needs: list[DayNeed], shifts: list, used: Optional[set[str]] = None) -
 
 
 def minimum_gaps(dh: DayHours, plan: StaffingPlan, shifts: list) -> list[str]:
-    """Where fewer people than a minimum are on shift (assigned shifts only),
-    in 15-minute steps merged into ranges."""
+    """Where fewer people than a minimum are on shift (assigned shifts only,
+    and not on their planned break), in 15-minute steps merged into ranges."""
     gaps = []
     step = timedelta(minutes=15)
     for m in plan.minimums:
@@ -149,17 +149,27 @@ def minimum_gaps(dh: DayHours, plan: StaffingPlan, shifts: list) -> list[str]:
         role = [p for p in shifts if not p.is_open and _same_role(m.department, m.role_title, p)]
         start, end = times
         run_start, run_low, t = None, need, start
+        on_break: list[str] = []        # who is on break during the run, in order
         while True:
             done = t >= end
-            on = need if done else sum(
-                1 for p in role if p.start <= t and p.end >= min(t + step, end))
+            on = need
+            if not done:
+                t1 = min(t + step, end)
+                there = [p for p in role if p.start <= t and p.end >= t1]
+                working = [p for p in there if p.working(t, t1)]
+                on = len(working)
             if on < need:
                 run_start = run_start or t
                 run_low = min(run_low, on)
+                for p in there:
+                    if p not in working and p.employee and p.employee.name not in on_break:
+                        on_break.append(p.employee.name)
             elif run_start is not None:
-                gaps.append(f"{m.role_title}: only {run_low} of {need} on shift "
-                            f"{_short(run_start)}–{_short(min(t, end))}")
-                run_start, run_low = None, need
+                span = f"{_short(run_start)}–{_short(min(t, end))}"
+                gaps.append(f"{m.role_title}: only {run_low} of {need} working {span} "
+                            f"({', '.join(on_break)} on break)" if on_break else
+                            f"{m.role_title}: only {run_low} of {need} on shift {span}")
+                run_start, run_low, on_break = None, need, []
             if done:
                 break
             t += step

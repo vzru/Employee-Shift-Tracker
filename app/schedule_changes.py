@@ -32,11 +32,13 @@ def future_shifts(employee_id: str, since: datetime, wsw: int) -> list[tuple[dat
 
 def release_problem_shifts(employee: Employee, since: datetime, wsw: int) -> int:
     """Make the employee's future draft shifts that no longer work for them
-    open shifts: all of them if they're inactive, else those for a role they
-    no longer hold. Returns how many."""
+    open shifts: all of them if they're inactive, else those after their last
+    day or for a role they no longer hold. Returns how many."""
     def bad(s: ScheduledShift) -> bool:
         return (s.employee_id == employee.id and parse_iso(s.start) >= since
-                and (not employee.active or holds_role(employee, s.department, s.role_title) is None))
+                and (not employee.active
+                     or bool(employee.end_date and parse_iso(s.start).date().isoformat() > employee.end_date)
+                     or holds_role(employee, s.department, s.role_title) is None))
 
     weeks = {ws for ws, s in future_shifts(employee.id, since, wsw) if bad(s)}
     count = []
@@ -72,7 +74,8 @@ def rename_role(employee_id: str, old: tuple[str, str], new: tuple[str, str],
 
 def employee_problems(employees: list[Employee], since: datetime, wsw: int) -> dict[str, list[str]]:
     """Employee id -> why their future draft shifts need attention: they're
-    inactive, or the shift is for a role they no longer hold."""
+    inactive, the shift is after their last day, or it's for a role they no
+    longer hold."""
     by_id = {e.id: e for e in employees}
     out: dict[str, list[str]] = {}
     first = week_start_for(since, wsw)
@@ -85,6 +88,8 @@ def employee_problems(employees: list[Employee], since: datetime, wsw: int) -> d
                 continue
             if not e.active:
                 why = "inactive"
+            elif e.end_date and parse_iso(s.start).date().isoformat() > e.end_date:
+                why = "after their last day"
             elif holds_role(e, s.department, s.role_title) is None:
                 why = f"no longer holds {s.role_title} ({s.department})"
             else:

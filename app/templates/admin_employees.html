@@ -1,9 +1,65 @@
 {% extends "base.html" %}
 {% block title %}Employees{% endblock %}
+{#- Employment details, shared by the add and edit forms (e = none when adding). -#}
+{% macro details_fields(e=none) %}
+{% set inp = "mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" %}
+<details class="sm:col-span-5 rounded-lg border border-slate-200 px-3 py-2"{% if e and e.end_date %} open{% endif %}>
+  <summary class="cursor-pointer text-sm font-medium text-slate-700">Employment details
+    <span class="font-normal text-slate-400">· hire date, last day, contact (all optional)</span></summary>
+  <div class="mt-2 grid gap-3 sm:grid-cols-3">
+    <label class="block">
+      <span class="text-xs font-medium text-slate-500">Hire date</span>
+      <input type="date" name="hire_date" value="{{ e.hire_date if e else '' }}" class="{{ inp }}">
+      <span class="mt-1 block text-xs text-slate-400">Reminds you at 5 years (6% vacation pay).</span>
+    </label>
+    <label class="block">
+      <span class="text-xs font-medium text-slate-500">Last day</span>
+      <input type="date" name="end_date" value="{{ e.end_date if e else '' }}" class="{{ inp }}">
+      <span class="mt-1 block text-xs text-slate-400">No shifts can be scheduled after it; reminds you about final pay.</span>
+    </label>
+    <label class="block">
+      <span class="text-xs font-medium text-slate-500">Date of birth</span>
+      <input type="date" name="birth_date" value="{{ e.birth_date if e else '' }}" class="{{ inp }}">
+      <span class="mt-1 block text-xs text-slate-400">For students: reminds you when they turn 18.</span>
+    </label>
+    <label class="block">
+      <span class="text-xs font-medium text-slate-500">Phone</span>
+      <input type="tel" name="phone" value="{{ e.phone if e else '' }}" maxlength="40" class="{{ inp }}">
+    </label>
+    <label class="block">
+      <span class="text-xs font-medium text-slate-500">Email</span>
+      <input type="email" name="email" value="{{ e.email if e else '' }}" maxlength="120" class="{{ inp }}">
+    </label>
+    <label class="block">
+      <span class="text-xs font-medium text-slate-500">Emergency contact</span>
+      <input type="text" name="emergency_contact" value="{{ e.emergency_contact if e else '' }}" maxlength="200"
+             placeholder="Name, relationship, phone" class="{{ inp }}">
+    </label>
+    <label class="flex items-start gap-2 sm:col-span-3">
+      <input type="checkbox" name="excess_hours_agreement" {% if e and e.excess_hours_agreement %}checked{% endif %}
+             class="mt-0.5 rounded border-slate-300 text-indigo-600">
+      <span class="text-sm text-slate-700">Signed an agreement to work over 48 hours a week
+        <span class="block text-xs text-slate-400">Ontario requires a written agreement for more than 48 hours of work in a week. Without it, the schedule and payroll warn about weeks over 48 hours.</span></span>
+    </label>
+  </div>
+</details>
+{% endmacro %}
+
 {% block content %}
 <div class="flex items-center justify-between">
   <h1 class="text-2xl font-bold text-slate-900">Employees</h1>
 </div>
+
+{% if reminders %}
+<div class="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+  <strong>Employee records:</strong>
+  <ul class="mt-1 space-y-0.5">
+    {% for r in reminders %}
+    <li>{% if not r.due %}<span class="text-xs font-semibold uppercase text-amber-700">Coming up</span> {% endif %}{{ r.employee.name }}: {{ r.text }}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
 
 {% if schedule_problems %}
 <div class="mt-4 rounded-lg border border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -104,6 +160,8 @@
       <input type="hidden" name="roles_json" :value="rolesJson()">
     </div>
 
+    {{ details_fields() }}
+
     <div class="sm:col-span-5">
       <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Add</button>
     </div>
@@ -128,7 +186,11 @@
         <td class="px-4 py-3 font-medium text-slate-900 align-top" x-show="!editing">
           {{ e.name }}
           <span class="block text-xs font-normal text-slate-400">kiosk: {{ e.short_name }}</span>
+          {% if service[e.id] %}<span class="block text-xs font-normal text-slate-500">{{ service[e.id] }}{% if not service[e.id].startswith('starts') %} of service{% endif %}</span>{% endif %}
+          {% if e.phone %}<span class="block text-xs font-normal text-slate-500">{{ e.phone }}</span>{% endif %}
           {% if e.student %}<span class="mt-0.5 inline-block rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700">Student</span>{% endif %}
+          {% if e.end_date %}<span class="mt-0.5 inline-block rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">Last day {{ e.end_date }}</span>{% endif %}
+          {% if e.excess_hours_agreement %}<span class="mt-0.5 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600" title="Signed an agreement to work over 48 hours a week">48h+ agreement</span>{% endif %}
         </td>
         <td class="px-4 py-3" x-show="!editing">
           <ul class="space-y-0.5">
@@ -236,6 +298,8 @@
               </div>
               <input type="hidden" name="roles_json" :value="rolesJson()">
             </div>
+
+            {{ details_fields(e) }}
 
             <div class="sm:col-span-5 flex gap-2">
               <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Save</button>

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
-from . import availability, payroll, repo
+from . import availability, employment, payroll, repo
 from .models import Employee, ScheduleWeek, Settings
 from .schedule import (
     _update_week, analyze_week, fill_needs, holds_role, load_week, replace_shift, short_time,
@@ -105,6 +105,12 @@ def candidates(department: str, role_title: str, start: datetime, end: datetime,
             c.warnings.append(f"{pay_week_hours + paid - ot.weekly_threshold:.1f}h overtime")
         if e.student and pay_week_hours + paid > payroll.STUDENT_WEEKLY_HOURS:
             c.warnings.append(f"Student: {pay_week_hours + paid:.1f}h this week (over 28h)")
+        if not e.excess_hours_agreement and pay_week_hours + paid > payroll.ESA_WEEKLY_HOURS:
+            c.warnings.append(f"{pay_week_hours + paid:.1f}h this week: over 48h needs "
+                              "their written agreement")
+        why = employment.not_employed_on(e, start.date())
+        if why:
+            c.blockers.append(why)
         a = avail.get(e.id)
         c.target = a.min_hours if a else None
         if a and a.max_hours is not None and c.week_hours + paid > a.max_hours:

@@ -39,6 +39,14 @@ payroll export.
   on the server, not just hidden. Roles a manager adds have no rate until the
   admin sets one (the admin home page lists them). Changing or turning off the
   manager password signs managers out straight away.
+- **Employment details** (Employees > Edit > Employment details, all
+  optional): hire date, last day, date of birth, phone, email, emergency
+  contact, and whether they signed an agreement to work over 48 hours a week.
+  The list shows length of service. The Employees page and the admin home list
+  reminders: 5 years of service with vacation pay still under 6%, a student
+  who turned 18, and a last day coming up or passed (final pay is due within 7
+  days or on the next pay day). No shift can be scheduled or assigned after
+  someone's last day; ones already there show as conflicts.
 - **Soft deletes (nothing is lost):** employees are *deactivated* (hidden from
   the kiosk, kept for history) rather than deleted; shifts are *voided* (kept
   on disk, excluded from payroll, restorable) rather than removed. Both are
@@ -67,8 +75,10 @@ payroll export.
   paid below the minimum wage on their date, and ESA rest rules: under 8 hours
   off between shifts (when the two total over 13 hours), no 11 hours off in a
   row in a day (days run from the pay-week start time), no 24 hours off in a
-  pay week (nor 48 over two weeks). Flagged in the preview, the CSV and the
-  printable summary; nothing is changed automatically.
+  pay week (nor 48 over two weeks), and over 48 hours in a pay week for
+  someone without a signed excess-hours agreement. Flagged in the preview, the
+  CSV and the printable summary; nothing is changed automatically. The 48-hour
+  check also warns on the schedule and in "who can work it".
 - **CSV payroll export** for any period, down to the minute (e.g. Saturday
   6:00 AM to Saturday 6:00 AM), with quick picks for this / last pay week.
 - **Business name** (Settings): shown in the page header, the payroll summary
@@ -111,6 +121,18 @@ payroll export.
   with no warnings and leaves the rest open for you; it can be told to accept
   warnings. It's a draft (nothing is published) and **Undo auto-fill** makes
   those shifts open again.
+- **Break times** (Plan breaks, on the week and day views): picks when each
+  scheduled break is taken, in quarter hours, not in the first or last hour of
+  the shift and with at most 5 hours worked before it. Breaks in the same role
+  are staggered so the hourly minimums stay met, and go in the quietest part
+  of the shift. If a role only has one person on, their break leaves it short
+  whatever time it goes; Plan breaks lists those so you can add someone or
+  shorten the minimum. The staffing check counts people on break as off the
+  floor and names them. A break time can also be set in the shift dialog; it
+  moves with the shift, is kept by templates and copy forward, shows on the day
+  timeline and the printed schedule, and staff see it on the kiosk. "Keep
+  times already set" only fills in the missing ones, and Restore previous draft
+  undoes a run.
 - **Weekly labour budgets** (Staffing needs page): a budget per department,
   compared with the estimated full labour cost (wages, plus vacation pay, plus
   an employer-costs % for CPP/EI/EHT); the week view warns when over and the

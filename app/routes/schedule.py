@@ -9,7 +9,7 @@ templates and rotations, restoring the previous draft, and publishing.
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Depends, Form, Request
@@ -191,6 +191,7 @@ def shift_save(
     start: str = Form(...),
     end: str = Form(...),
     break_minutes: str = Form("0"),
+    break_time: str = Form(""),
     note: str = Form(""),
     repeat_until: str = Form(""),
     scope: str = Form("one"),
@@ -220,6 +221,17 @@ def shift_save(
         return _back(return_to, err="Break must be a whole number of minutes.")
     if brk < 0 or brk >= length_min:
         return _back(return_to, err="The break must be shorter than the shift.")
+    break_at = None
+    if brk and break_time:
+        try:
+            bt = datetime.combine(shift_day, parse_hhmm(break_time))
+        except ValueError:
+            return _back(return_to, err="Enter the break time as HH:MM.")
+        if bt < st:
+            bt += timedelta(days=1)          # a break after midnight
+        break_at = int((bt - st).total_seconds() // 60)
+        if break_at + brk > (en - st).total_seconds() / 60:
+            return _back(return_to, err="The break has to fit inside the shift.")
 
     emp_id = employee_id or None
     if emp_id:
@@ -230,7 +242,7 @@ def shift_save(
             return _back(return_to, err=f"{emp.name} doesn't hold the {role_title} role.")
 
     fields = {"employee_id": emp_id, "department": department, "role_title": role_title,
-              "break_minutes": brk, "note": note.strip()}
+              "break_minutes": brk, "break_at": break_at, "note": note.strip()}
 
     if not shift_id:
         until = _parse_date(repeat_until)
@@ -277,6 +289,18 @@ def shift_save(
     return _back(return_to, ok="Shift updated")
 
 
+def _moved_break(old: ScheduledShift, st: datetime, en: datetime) -> int | None:
+    """A dragged shift's break: moved with it when the whole shift moves,
+    kept at the same clock time when an end is dragged, and dropped (to plan
+    again) if it no longer fits."""
+    if old.break_at is None:
+        return None
+    o_st, o_en = parse_iso(old.start), parse_iso(old.end)
+    at = old.break_at if en - st == o_en - o_st else old.break_at + int((o_st - st).total_seconds() // 60)
+    fits = 0 <= at and at + old.break_minutes <= (en - st).total_seconds() / 60
+    return at if fits else None
+
+
 @router.post("/shift/move")
 def shift_move(
     request: Request,
@@ -299,7 +323,8 @@ def shift_move(
     minutes = elapsed_hours(st, en) * 60
     if minutes <= old.break_minutes or minutes > schedule.MAX_SHIFT_HOURS * 60:
         return JSONResponse({"error": "That shift length isn't allowed."}, status_code=400)
-    updated = old.model_copy(update={"start": to_iso(st), "end": to_iso(en)})
+    updated = old.model_copy(update={"start": to_iso(st), "end": to_iso(en),
+                                     "break_at": _moved_break(old, st, en)})
     schedule.replace_shift(old_week, updated, wsw)
     audit.log("schedule_shift_edited", "admin", shift_id=shift_id,
               before={"start": old.start, "end": old.end},
@@ -373,6 +398,21 @@ def autofill(request: Request, week: str = Form(...), allow_warnings: str = Form
               allow_warnings=bool(allow_warnings), include_needs=bool(include_needs),
               assigned=len(report.assigned), left_open=len(report.left_open),
               needs_added=report.needs_added)
+    return _back(return_to, ok=report.message())
+
+
+@router.post("/breaks/plan")
+def breaks_plan(request: Request, week: str = Form(...), day: str = Form(""),
+                keep: str = Form(""), return_to: str = Form("/admin/schedule"),
+                _: str = Depends(require_staff)):
+    """Plan when each shift's break starts so roles stay at their minimums."""
+    settings = repo.load_settings()
+    ws = _week_from_form(week, settings.overtime.week_start_weekday)
+    if ws is None:
+        return _back(return_to, err="Invalid week.")
+    report = schedule.place_breaks(ws, settings, day=_parse_date(day), replace=not keep)
+    audit.log("schedule_breaks_planned", "admin", week=ws.isoformat(), day=day or None,
+              placed=report.placed, short=len(report.short))
     return _back(return_to, ok=report.message())
 
 
@@ -645,6 +685,9 @@ def print_week(request: Request, week: str | None = None, version: str = "",
     for s in sorted(shifts, key=lambda s: s.start):
         st, en = parse_iso(s.start), parse_iso(s.end)
         label = f"{schedule.short_time(st)}–{schedule.short_time(en)}"
+        b = schedule.break_window(s)
+        if b:
+            label += f" (break {schedule.short_time(b[0])})"
         if not s.employee_id:
             open_by_day[st.date()].append(f"{label} {s.role_title}")
             continue
@@ -742,6 +785,7 @@ def template_update(request: Request, template_id: str = Form(...), name: str = 
                 day=int(r["day"]), start=r["start"], end=r["end"], department=department,
                 role_title=title, employee_id=r.get("employee_id") or None,
                 break_minutes=max(0, int(r.get("break_minutes") or 0)),
+                break_at=r.get("break_at") if r.get("break_minutes") else None,
                 note=(r.get("note") or "").strip()[:80]))
     except (ValueError, KeyError, TypeError, ValidationError):
         return _back(back, err="Each shift needs a role and different start and end times.")

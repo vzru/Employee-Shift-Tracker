@@ -44,6 +44,16 @@
 </div>
 {% endif %}
 
+{% if employment_reminders %}
+<div class="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+  <strong>Employee records:</strong>
+  <ul class="mt-1 list-disc pl-5">
+    {% for r in employment_reminders %}<li>{{ r.employee.name }}: {{ r.text }}</li>{% endfor %}
+  </ul>
+  <a href="/admin/employees" class="underline">Go to Employees</a>
+</div>
+{% endif %}
+
 {% if misaligned_weeks %}
 <div class="mt-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800">
   <strong>Data warning:</strong> {{ misaligned_weeks|length }} week folder(s) on disk don't match the
