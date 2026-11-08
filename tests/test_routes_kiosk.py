@@ -54,6 +54,14 @@ class TestDashboard:
         make_employee(first="Ghost", last="Gone", active=False)
         assert "Ghost Gone" not in client.get("/").text
 
+    def test_dialog_gets_the_server_time_limits(self, client, settings_writer):
+        # The clock dialog warns about future times and blocks the ones
+        # clock() would refuse, using the server's own bounds.
+        settings_writer()
+        html = client.get("/").text
+        assert "const MAX_FUTURE_HOURS = 24.0;" in html
+        assert "const MAX_PAST_HOURS = 168.0;" in html
+
 
 class TestClockAction:
     def test_clock_in_then_out(self, client, make_employee, settings_writer):

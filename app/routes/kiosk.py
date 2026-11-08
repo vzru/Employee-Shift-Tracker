@@ -159,6 +159,9 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
             "upcoming": upcoming,
             "week_label": f"{week_start:%a %b} {week_start.day}, {format_ampm(week_start)}",
             "clocked_in_count": sum(1 for e in employees if e.id in open_map),
+            # The same bounds clock() enforces, so the dialog can say so first.
+            "max_future_hours": _MAX_FUTURE.total_seconds() / 3600,
+            "max_past_hours": _MAX_PAST.total_seconds() / 3600,
             "ok": ok,
             "err": err,
         },

@@ -190,6 +190,12 @@
 </div>
 
 <script>
+  // Server limits on the entered time, and how far ahead a time can be set
+  // without a warning (a minute or two of clock drift is normal).
+  const MAX_FUTURE_HOURS = {{ max_future_hours | tojson }};
+  const MAX_PAST_HOURS = {{ max_past_hours | tojson }};
+  const FUTURE_GRACE_MINUTES = 5;
+
   function kiosk() {
     return {
       open: false,
@@ -288,9 +294,24 @@
         return (enteredMs - sinceMs) / 3600000;
       },
 
+      // Hours from now to the entered time (negative = in the past). Uses the
+      // ticking `now`, so it stays current while the dialog sits open.
+      get hoursFromNow() {
+        if (!this.date) return null;
+        const enteredMs = new Date(this.timestamp).getTime();
+        return isNaN(enteredMs) ? null : (enteredMs - this.now) / 3600000;
+      },
+
       get errorMessage() {
         const d = this.durationHours;
         if (d !== null && d < 0) return 'Clock-out time cannot be before the clock-in time.';
+        // The server refuses these (kiosk._MAX_FUTURE / _MAX_PAST); say so
+        // here rather than after Confirm.
+        const ahead = this.hoursFromNow;
+        if (ahead !== null && ahead > MAX_FUTURE_HOURS)
+          return 'That time is more than 24 hours from now — check the date.';
+        if (ahead !== null && -ahead > MAX_PAST_HOURS)
+          return 'That time is more than 7 days ago — check the date, or ask a manager to add the shift.';
         return '';
       },
 
@@ -301,12 +322,13 @@
           if (d > 24) warnings.push(`This shift would be ${d.toFixed(1)} hours long — more than 24 hours.`);
           else if (d < 3) warnings.push(`This shift would be only ${d.toFixed(1)} hour(s) long.`);
         }
-        if (this.date) {
-          const enteredMs = new Date(this.timestamp).getTime();
-          if (!isNaN(enteredMs)) {
-            const hoursAgo = (Date.now() - enteredMs) / 3600000;
-            if (hoursAgo > 24) warnings.push('This time is more than 24 hours in the past — double check the date.');
-          }
+        const ahead = this.hoursFromNow;
+        if (ahead !== null && -ahead > 24) {
+          warnings.push('This time is more than 24 hours in the past — double check the date.');
+        } else if (ahead !== null && ahead > FUTURE_GRACE_MINUTES / 60) {
+          // Usually AM/PM or the date set wrong: 10 PM picked for 10 AM.
+          const when = ahead < 1 ? `${Math.round(ahead * 60)} minutes` : `${ahead.toFixed(1)} hours`;
+          warnings.push(`This time is ${when} from now — check AM/PM and the date.`);
         }
         return warnings;
       },

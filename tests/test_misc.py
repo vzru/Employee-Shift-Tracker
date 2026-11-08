@@ -117,3 +117,13 @@ class TestMain:
     def test_create_app_builds(self, data_dir):
         app = main.create_app()
         assert app.title == "Employee Shift Tracker"
+
+
+def test_standalone_pages_declare_an_icon():
+    """A page that doesn't extend base.html must link the icon itself, or the
+    browser asks for /favicon.ico, which isn't served (a console 404)."""
+    for f in paths.templates_dir().glob("*.html"):
+        text = f.read_text(encoding="utf-8")
+        if f.name.startswith("_") or "{% extends" in text:
+            continue
+        assert 'rel="icon"' in text, f.name
