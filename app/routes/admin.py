@@ -883,6 +883,7 @@ def _parse_role_catalog(raw: str) -> dict[str, list[str]]:
 @router.post("/settings")
 def settings_save(
     request: Request,
+    business_name: str = Form(""),
     # break
     break_enabled: str | None = Form(None),
     break_duration_minutes: int = Form(30),
@@ -959,6 +960,7 @@ def settings_save(
         return redirect("/admin/settings?err=Enter+times+as+hours+and+minutes+(e.g.+6:00+AM)")
     # Edited on Schedule > Attendance, not on this form.
     settings.scheduling = repo.load_settings().scheduling
+    settings.business_name = " ".join(business_name.split())[:60]
     repo.save_settings(settings)
     return redirect("/admin/settings?ok=Settings+saved")
 

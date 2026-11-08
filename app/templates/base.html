@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}Employee Shift Tracker{% endblock %}</title>
+  <title>{% if business_name %}{{ business_name }} — {% endif %}{% block title %}Employee Shift Tracker{% endblock %}</title>
   <link rel="icon" href="/static/favicon.ico">
   <!-- Built Tailwind stylesheet (produced by the standalone Tailwind CLI). -->
   <link rel="stylesheet" href="/static/css/tailwind.css">
@@ -17,7 +17,7 @@
       <div class="mx-auto max-w-6xl px-4 py-3 flex items-center justify-between">
         <a href="/" class="flex items-center gap-2 font-semibold text-lg">
           <span class="inline-block h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
-          Employee Shift Tracker
+          {% if business_name %}{{ business_name }} — Shift Tracker{% else %}Employee Shift Tracker{% endif %}
         </a>
         <nav class="flex items-center gap-4 text-sm">
           <a href="/" class="hover:text-emerald-300">Home</a>

@@ -49,7 +49,13 @@ def _auth_context(request: Request) -> dict:
     return {"staff_role": role, "show_pay": role == security.ADMIN}
 
 
+def _business_context(request: Request) -> dict:
+    """The business name from Settings, for headers and printouts ("" until set)."""
+    return {"business_name": repo.load_settings().business_name.strip()}
+
+
 templates.context_processors.append(_auth_context)
+templates.context_processors.append(_business_context)
 
 
 # The auth dependencies are async so the audit actor they set (a ContextVar)

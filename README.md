@@ -71,6 +71,8 @@ payroll export.
   printable summary; nothing is changed automatically.
 - **CSV payroll export** for any period, down to the minute (e.g. Saturday
   6:00 AM to Saturday 6:00 AM), with quick picks for this / last pay week.
+- **Business name** (Settings): shown in the page header, the payroll summary
+  and the printed schedule. Saved in the local data, not in the code.
 - **Pay week** (Settings): the weekday and time each pay week starts. Payroll
   periods, the weekly overtime threshold, holiday-pay windows and the kiosk's
   "this week" all use it; a shift counts in the week of its clock-in.

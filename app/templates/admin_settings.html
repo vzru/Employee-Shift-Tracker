@@ -7,6 +7,17 @@
 
 
 <form method="post" action="/admin/settings" class="mt-6 space-y-6">
+  <!-- Business name -->
+  <section class="rounded-xl border border-slate-200 bg-white p-5">
+    <h2 class="font-semibold text-slate-900">Business name</h2>
+    <p class="text-sm text-slate-500">Shown in the page header, on the payroll summary and on the printed schedule.</p>
+    <label class="mt-4 block sm:w-1/2">
+      <span class="sr-only">Business name</span>
+      <input type="text" name="business_name" maxlength="60" value="{{ s.business_name }}" placeholder="Employee Shift Tracker"
+             class="w-full rounded-lg border border-slate-300 px-3 py-2">
+    </label>
+  </section>
+
   <!-- Break deduction -->
   <section class="rounded-xl border border-slate-200 bg-white p-5">
     <h2 class="font-semibold text-slate-900">Unpaid break deduction</h2>

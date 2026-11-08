@@ -45,8 +45,8 @@ in the school year); payroll checks their shifts against that rate.
 
 ### admin.json
 The admin password hash and the shared manager password hash (bcrypt - never
-plaintext; manager_password_hash is null while manager access is off) and the payroll settings
-(break deduction, overtime, dated minimum wage rates, automatic clock-out, the business's
+plaintext; manager_password_hash is null while manager access is off) and the settings
+(the business name shown in headers and printouts, break deduction, overtime, dated minimum wage rates, automatic clock-out, the business's
 regular weekly open hours, and the clock in/out safety window that forgives kiosk mis-taps). Do not edit the hash by
 hand; reset the password with:  EmployeeShiftTracker.exe --reset-admin
 

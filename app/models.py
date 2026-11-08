@@ -340,6 +340,9 @@ class SchedulingSettings(BaseModel):
 
 
 class Settings(BaseModel):
+    # Shown in the page header, printouts and the tab title. Lives in the
+    # local data only, so the code itself names no business.
+    business_name: str = ""
     break_rules: BreakSettings = Field(default_factory=BreakSettings)
     overtime: OvertimeSettings = Field(default_factory=OvertimeSettings)
     min_wage: MinWageSettings = Field(default_factory=MinWageSettings)

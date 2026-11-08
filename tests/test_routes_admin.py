@@ -242,6 +242,17 @@ class TestSettings:
     def test_settings_page_renders(self, admin_client):
         assert admin_client.get("/admin/settings").status_code == 200
 
+    def test_business_name_shows_in_header(self, admin_client):
+        assert "Employee Shift Tracker" in admin_client.get("/admin").text
+        admin_client.post("/admin/settings", data={"business_name": "  Lakeside   Lanes "})
+        assert repo.load_settings().business_name == "Lakeside Lanes"
+        html = admin_client.get("/admin").text
+        assert "Lakeside Lanes — Shift Tracker" in html
+        assert "<title>Lakeside Lanes — " in html
+        summary = admin_client.get("/admin/payroll/summary?start=2026-07-05&end=2026-07-12").text
+        assert '<div class="biz">Lakeside Lanes</div>' in summary
+        assert "Lakeside Lanes — Schedule" in admin_client.get("/admin/schedule/print?week=2026-07-05").text
+
     def test_save_settings(self, admin_client):
         r = admin_client.post("/admin/settings", data={
             "break_duration_minutes": "45", "break_trigger_hours": "5",
