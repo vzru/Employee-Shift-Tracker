@@ -54,7 +54,9 @@ from . import availability, hours, paths, payroll, repo, staffing, storage
 from .models import (
     Employee, Role, ScheduledShift, ScheduleTemplate, ScheduleWeek, Settings, TemplateShift,
 )
-from .timeutil import now_local, parse_hhmm, parse_iso, pay_week_start_for, to_iso, week_start_for
+from .timeutil import (
+    elapsed_hours, now_local, parse_hhmm, parse_iso, pay_week_start_for, to_iso, week_start_for,
+)
 
 # Longest shift the editor accepts.
 MAX_SHIFT_HOURS = 24.0
@@ -485,7 +487,7 @@ def fill_needs(wp: "WeekPlan", settings: Settings, day: Optional[date] = None) -
         if day is not None and d.day != day:
             continue
         for n in d.needs:
-            hours_long = (n.end - n.start).total_seconds() / 3600.0
+            hours_long = elapsed_hours(n.start, n.end)
             new += [ScheduledShift(
                 id=repo.new_id(), department=n.slot.department, role_title=n.slot.role_title,
                 start=to_iso(n.start), end=to_iso(n.end), note=n.slot.note,
@@ -728,7 +730,7 @@ def _lowest_role_rates(employees: list[Employee]) -> dict[tuple[str, str], float
 def _plan_shift(s: ScheduledShift, ws: date, emp_by_id: dict[str, Employee],
                 role_rates: dict[tuple[str, str], float], settings: Settings) -> PlannedShift:
     start, end = parse_iso(s.start), parse_iso(s.end)
-    hours = max(0.0, (end - start).total_seconds() / 3600.0)
+    hours = max(0.0, elapsed_hours(start, end))
     emp = emp_by_id.get(s.employee_id) if s.employee_id else None
     if s.employee_id is None:
         rate = (role_rates.get((s.department.casefold(), s.role_title.casefold()))
@@ -934,16 +936,23 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
     rows.sort(key=lambda r: (r.department.lower(), r.employee.name.lower()))
 
     # Days: open hours, staffing needs, drawing window, totals, coverage.
+    # Needs are checked against every shift near the day, not only those
+    # starting on it: a slot after midnight (closing at 2a, cleaning from
+    # midnight) is filled by a shift starting the next date, which can be
+    # in next week's file.
     day_plans = []
+    used: set[str] = set()
     for d in days:
         todays = [p for p in this_week if p.start.date() == d]
+        day0 = datetime.combine(d, time(0))
+        nearby = [p for p in context if p.start < day0 + timedelta(days=2) and p.end > day0]
         dh = day_hours[d]
         needs = staffing.day_needs(dh, plan)
-        staffing.match(needs, todays)
+        staffing.match(needs, nearby, used)
         w0, w1 = _day_window(dh, todays, needs)
         dp = DayPlan(day=d, window_start=w0, window_end=w1, open_label=dh.label,
                      holiday=holidays.get(d), business=dh, needs=needs,
-                     gaps=staffing.minimum_gaps(dh, plan, todays))
+                     gaps=staffing.minimum_gaps(dh, plan, nearby))
         dp.hours = sum(p.paid_hours for p in todays)
         dp.cost = sum(p.cost for p in todays)
         dp.open_count = sum(1 for p in todays if p.is_open)
@@ -951,7 +960,7 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
         t = w0
         while t < w1:
             nxt = t + timedelta(hours=1)
-            dp.coverage.append(sum(1 for p in this_week
+            dp.coverage.append(sum(1 for p in nearby
                                    if not p.is_open and p.start < nxt and p.end > t))
             t = nxt
         dp.needed = staffing.needed_per_hour(dh, plan, needs, w0, len(dp.coverage))

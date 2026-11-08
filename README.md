@@ -315,8 +315,10 @@ Alpine.js (vendored, offline) · bcrypt via passlib · packaged with PyInstaller
 - **Vacation pay** accrues at each employee's configured percent of gross
   wages (regular + overtime) and is reported separately from wages — it is
   not added into "Total wages".
-- **Daylight saving time is ignored.** Timestamps are naive local time, so on
-  the November fall-back night an overnight shift under-counts one real
-  worked hour (and over-counts one on the March spring-forward night). At
-  most one hour once a year for whoever works those overnights — correct it
-  manually on the Shifts page if it matters.
+- **Daylight saving follows the PC's clock.** Times are shown and stored as
+  the wall clock read, and hours are the real time worked using Windows'
+  time zone setting: a 9 PM–3 AM shift counts 7 hours on the November
+  fall-back night and 5 on the March spring-forward night (pay, overtime,
+  rest periods and the schedule alike). In the hour that happens twice in
+  November, the kiosk records which one it was; on the Shifts page those
+  times say "before" or "after clocks went back".

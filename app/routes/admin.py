@@ -20,11 +20,11 @@ from pydantic import ValidationError
 from ..models import (
     AutoClockoutSettings, BreakSettings, ClockSafetySettings, Employee,
     MinWageRate, OpenHoursDay, OpenHoursSettings,
-    HolidayPaySettings, MinWageSettings, OvertimeSettings, PayWeekSettings, Role, Settings,
+    HolidayPaySettings, MinWageSettings, OvertimeSettings, PayWeekSettings, Role, Settings, Shift,
 )
 from ..timeutil import (
-    format_ampm, hours_between, now_local, parse_iso, to_iso, week_end_for, week_start_for,
-    TS_FORMAT_MINUTE,
+    elapsed, format_ampm, hours_between, in_repeated_hour, now_local, parse_iso, to_iso,
+    week_end_for, week_start_for, TS_FORMAT_MINUTE,
 )
 
 router = APIRouter(prefix="/admin")
@@ -495,10 +495,10 @@ def shifts_page(
             # Open for less than LONG_OPEN_HOURS: they're on shift right now,
             # not a forgotten clock-out (same cut-off as the admin home page).
             "working": (s.clock_out is None and not s.voided
-                        and timedelta(0) <= now - ci < timedelta(hours=repo.LONG_OPEN_HOURS)),
+                        and timedelta(0) <= elapsed(ci, now) < timedelta(hours=repo.LONG_OPEN_HOURS)),
             "clock_in_label": _shift_time_label(ci),
             "clock_out_label": (_shift_time_label(co) if co.date() != ci.date()
-                                else format_ampm(co)) if co else "",
+                                else _clock(co)) if co else "",
             "duration": duration,
             # Ontario ESA three-hour rule: closed shifts under 3h may owe a
             # top-up (badge in the details popup; also flagged in payroll).
@@ -536,7 +536,14 @@ def shifts_page(
 
 def _shift_time_label(dt: datetime) -> str:
     """ "Mon Sep 14, 4:30 PM" for the shift details table."""
-    return f"{dt:%a %b} {dt.day}, {format_ampm(dt)}"
+    return f"{dt:%a %b} {dt.day}, {_clock(dt)}"
+
+
+def _clock(dt: datetime) -> str:
+    """ "1:30 AM", saying which one in the hour the clocks repeat."""
+    if in_repeated_hour(dt):
+        return format_ampm(dt) + (" (after clocks went back)" if dt.fold else " (before clocks went back)")
+    return format_ampm(dt)
 
 
 def _to_input(iso: str) -> str:
@@ -578,6 +585,26 @@ def _employee_summary(view: list[dict]) -> list[dict]:
     return summary
 
 
+def _entered_times(clock_in: str, clock_out: str | None,
+                   stored: Shift | None) -> tuple[str, str | None]:
+    """The clock-in/out to store from the shift form (minute precision).
+    A time left as it was keeps the stored value, seconds and all, so a time
+    in the hour that repeats when the clocks go back stays the one it was.
+    A new clock-out in that hour that would fall before the clock-in means
+    the second time round."""
+    def keep(value: str, old: str | None) -> datetime:
+        dt = parse_iso(value)
+        if old and parse_iso(old).replace(second=0) == dt:
+            return parse_iso(old)
+        return dt
+
+    ci = keep(clock_in, stored.clock_in if stored else None)
+    co = keep(clock_out, stored.clock_out if stored else None) if clock_out else None
+    if co is not None and in_repeated_hour(co) and elapsed(ci, co) < timedelta(0):
+        co = co.replace(fold=1)
+    return to_iso(ci), to_iso(co) if co else None
+
+
 @router.post("/shifts/edit")
 def shift_edit(
     request: Request,
@@ -614,8 +641,7 @@ def shift_edit(
         )
 
     try:
-        ci = to_iso(parse_iso(clock_in))
-        co = to_iso(parse_iso(clock_out)) if clock_out else None
+        ci, co = _entered_times(clock_in, clock_out or None, before)
         repo.update_shift(ws, shift_id, ci, co)
     except ValueError as exc:
         return redirect(f"/admin/shifts?week_start={week_start}&err={str(exc).replace(' ', '+')}")
@@ -654,8 +680,7 @@ def shift_add(
     and redirects there so the new shift is visible."""
     wsw = repo.load_settings().overtime.week_start_weekday
     try:
-        ci = to_iso(parse_iso(clock_in))
-        co = to_iso(parse_iso(clock_out))
+        ci, co = _entered_times(clock_in, clock_out, None)
     except (ValueError, TypeError):
         return redirect(f"/admin/shifts?week_start={week_start}&err=Invalid+time")
 

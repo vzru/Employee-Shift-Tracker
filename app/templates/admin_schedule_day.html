@@ -113,7 +113,6 @@
 </div>
 
 {% if dp.needs %}
-{% set names = {} %}{% for p in shifts %}{% set _ = names.update({p.id: p.name}) %}{% endfor %}
 <div class="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <h2 class="font-semibold text-slate-900">Staffing needs
@@ -138,7 +137,7 @@
         <td class="whitespace-nowrap py-1.5 pr-3 tabular-nums text-slate-700">{{ n.label }}</td>
         <td class="py-1.5 pr-3 tabular-nums {% if n.filled < n.count %}font-semibold text-red-700{% else %}text-emerald-700{% endif %}">{{ n.filled }}/{{ n.count }}</td>
         <td class="py-1.5 text-slate-600">
-          {% for sid in n.assigned %}{{ names[sid] }}{{ ', ' if not loop.last }}{% endfor %}
+          {{ n.who|join(', ') }}
           {% if n.open %}<span class="text-amber-700">{{ ', ' if n.assigned }}{{ n.open|length }} open shift{{ 's' if n.open|length != 1 }}</span>{% endif %}
           {% if n.missing %}<span class="text-red-700">{{ ', ' if n.assigned or n.open }}{{ n.missing }} not scheduled</span>{% endif %}
         </td>

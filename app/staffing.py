@@ -82,6 +82,7 @@ class DayNeed:
     end: datetime
     count: int
     assigned: list[str] = field(default_factory=list)   # filling shift ids
+    who: list[str] = field(default_factory=list)        # their employees' names
     open: list[str] = field(default_factory=list)       # open shifts planned for it
 
     @property
@@ -107,11 +108,13 @@ def day_needs(dh: DayHours, plan: StaffingPlan) -> list[DayNeed]:
     return sorted(needs, key=lambda n: (n.slot.department.lower(), n.start, n.slot.role_title.lower()))
 
 
-def match(needs: list[DayNeed], shifts: list) -> None:
+def match(needs: list[DayNeed], shifts: list, used: Optional[set[str]] = None) -> None:
     """Fill each need's places from ``shifts`` (PlannedShift), one shift per
     place: same role, covering at least half the slot, largest overlap first,
-    assigned shifts preferred over open ones."""
-    used: set[str] = set()
+    assigned shifts preferred over open ones. ``shifts`` can include the next
+    day's: a slot after midnight is filled by a shift starting then. Pass
+    one ``used`` set for a whole week so no shift fills two days."""
+    used = set() if used is None else used
     for need in sorted(needs, key=lambda n: n.start):
         half = (need.end - need.start) / 2
         for _ in range(need.count):
@@ -126,7 +129,11 @@ def match(needs: list[DayNeed], shifts: list) -> None:
             if best is None:
                 break
             used.add(best.id)
-            (need.open if best.is_open else need.assigned).append(best.id)
+            if best.is_open:
+                need.open.append(best.id)
+            else:
+                need.assigned.append(best.id)
+                need.who.append(best.name)
 
 
 def minimum_gaps(dh: DayHours, plan: StaffingPlan, shifts: list) -> list[str]:

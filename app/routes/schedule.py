@@ -19,7 +19,9 @@ from pydantic import ValidationError
 from .. import assign, attendance, audit, availability, hours, repo, schedule, schedule_changes
 from ..deps import can_see_pay, redirect, require_staff, templates
 from ..models import ScheduledShift, TemplateShift
-from ..timeutil import format_ampm, now_local, parse_hhmm, parse_iso, to_iso, week_start_for
+from ..timeutil import (
+    elapsed_hours, format_ampm, now_local, parse_hhmm, parse_iso, to_iso, week_start_for,
+)
 
 router = APIRouter(prefix="/admin/schedule")
 
@@ -211,7 +213,7 @@ def shift_save(
     if start == end:
         return _back(return_to, err="A shift can't start and end at the same time.")
     st, en = schedule.build_times(shift_day, start, end)
-    length_min = (en - st).total_seconds() / 60
+    length_min = elapsed_hours(st, en) * 60
     try:
         brk = int(break_minutes or 0)
     except ValueError:
@@ -294,7 +296,7 @@ def shift_move(
         st, en = parse_iso(start), parse_iso(end)
     except ValueError:
         return JSONResponse({"error": "Invalid time."}, status_code=400)
-    minutes = (en - st).total_seconds() / 60
+    minutes = elapsed_hours(st, en) * 60
     if minutes <= old.break_minutes or minutes > schedule.MAX_SHIFT_HOURS * 60:
         return JSONResponse({"error": "That shift length isn't allowed."}, status_code=400)
     updated = old.model_copy(update={"start": to_iso(st), "end": to_iso(en)})
@@ -653,7 +655,7 @@ def print_week(request: Request, week: str | None = None, version: str = "",
             "days": {d: [] for d in days}, "hours": 0.0,
             "multi": bool(e and len(e.roles) > 1)})
         row["days"][st.date()].append(label + (f" {s.role_title}" if row["multi"] else ""))
-        row["hours"] += max(0.0, (en - st).total_seconds() / 3600 - s.break_minutes / 60)
+        row["hours"] += max(0.0, elapsed_hours(st, en) - s.break_minutes / 60)
     groups: dict[str, list[dict]] = {}
     for r in sorted(rows.values(), key=lambda r: (r["department"].lower(), r["name"].lower())):
         groups.setdefault(r["department"], []).append(r)

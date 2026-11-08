@@ -6,6 +6,14 @@ All timestamps in this app are stored as ISO 8601 strings *without* timezone
 one location, so local naive time is the least surprising for the operator and
 keeps the JSON human-readable.
 
+Daylight saving follows the PC's own clock and time zone setting; the app has
+no zone of its own. Times stay as the wall clock showed them, and lengths of
+time (shift hours, rest between shifts) are the real time that passed
+(``elapsed``): a 9 PM to 3 AM shift is 7 hours on the night the clocks go
+back and 5 on the night they go forward. In the hour that happens twice when
+the clocks go back, the second time round is stored with its UTC offset
+("2026-11-01T01:30:00-05:00") so the two can be told apart.
+
 "Week" everywhere in this app (shift storage bucketing, the admin Shifts page,
 and overtime) means the work week defined by ``Settings.overtime.week_start_weekday``
 (default Sunday) — see ``week_start_for`` below. This is deliberately NOT the
@@ -29,15 +37,57 @@ def now_local() -> datetime:
     return datetime.now().replace(microsecond=0)
 
 
+def utc_offset(dt: datetime) -> timedelta:
+    """The PC's UTC offset at local wall time ``dt``, daylight saving
+    included; ``dt.fold`` picks which of a repeated hour."""
+    return dt.astimezone().utcoffset()
+
+
+def in_repeated_hour(dt: datetime) -> bool:
+    """True when ``dt`` is in the hour that happens twice (clocks going back)."""
+    try:
+        return utc_offset(dt.replace(fold=0)) != utc_offset(dt.replace(fold=1))
+    except (OverflowError, OSError, ValueError):
+        return False
+
+
+def elapsed(start: datetime, end: datetime) -> timedelta:
+    """Real time from ``start`` to ``end`` (local wall times) on the PC's
+    clock: an hour more across the autumn change, an hour less across spring."""
+    try:
+        return (end - utc_offset(end)) - (start - utc_offset(start))
+    except (OverflowError, OSError, ValueError):
+        return end - start      # datetime.min/max sentinels, far-off dates
+
+
+def elapsed_hours(start: datetime, end: datetime) -> float:
+    return elapsed(start, end).total_seconds() / 3600.0
+
+
+def closest_to(dt: datetime, ref: datetime) -> datetime:
+    """A typed wall time in the repeated hour, as whichever of the two is
+    nearer ``ref`` (e.g. the kiosk's "now"). Other times are returned as is."""
+    if not in_repeated_hour(dt):
+        return dt
+    return min((dt.replace(fold=0), dt.replace(fold=1)), key=lambda c: abs(elapsed(ref, c)))
+
+
 def to_iso(dt: datetime) -> str:
-    """Serialize a datetime to the stored string form."""
-    return dt.strftime(TS_FORMAT)
+    """Serialize a datetime to the stored string form. The second time round
+    a repeated hour gets its UTC offset (see the module docstring)."""
+    text = dt.strftime(TS_FORMAT)
+    if dt.fold and in_repeated_hour(dt):
+        off = int(utc_offset(dt).total_seconds() // 60)
+        text += f"{'-' if off < 0 else '+'}{abs(off) // 60:02d}:{abs(off) % 60:02d}"
+    return text
 
 
 def parse_iso(value: str) -> datetime:
     """
     Parse a stored/submitted timestamp. Accepts both second precision
-    (from storage) and minute precision (from datetime-local inputs).
+    (from storage) and minute precision (from datetime-local inputs), and
+    the UTC offset ``to_iso`` adds in a repeated hour (returned as a local
+    time with ``fold`` set).
     """
     value = value.strip()
     for fmt in (TS_FORMAT, TS_FORMAT_MINUTE):
@@ -45,8 +95,13 @@ def parse_iso(value: str) -> datetime:
             return datetime.strptime(value, fmt)
         except ValueError:
             continue
-    # Last resort: let fromisoformat try (handles seconds/fractions).
-    return datetime.fromisoformat(value)
+    # Last resort: let fromisoformat try (handles seconds/fractions/offsets).
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo is None:
+        return dt
+    local = dt.replace(tzinfo=None)
+    second = in_repeated_hour(local) and utc_offset(local.replace(fold=1)) == dt.utcoffset()
+    return local.replace(fold=1 if second else 0)
 
 
 def week_start_for(dt: datetime | date, week_start_weekday: int = 6) -> date:
@@ -69,9 +124,9 @@ def week_end_for(week_start: date) -> date:
 
 
 def hours_between(clock_in_iso: str, clock_out_iso: str) -> float:
-    """Raw duration in hours between two stored timestamps (not break-adjusted)."""
-    delta = parse_iso(clock_out_iso) - parse_iso(clock_in_iso)
-    return delta.total_seconds() / 3600.0
+    """Raw duration in hours between two stored timestamps (not
+    break-adjusted), as real time across a daylight saving change."""
+    return elapsed_hours(parse_iso(clock_in_iso), parse_iso(clock_out_iso))
 
 
 # --- Pay week and clock-out schedule (time-of-day boundaries) ------------------

@@ -23,8 +23,8 @@ from fastapi.responses import RedirectResponse
 from .. import audit, hours, payroll, repo, schedule
 from ..deps import templates
 from ..timeutil import (
-    format_ampm, now_local, parse_hhmm, parse_iso, pay_week_start_for, to_iso,
-    week_start_for,
+    closest_to, elapsed, elapsed_hours, format_ampm, now_local, parse_hhmm, parse_iso,
+    pay_week_start_for, to_iso, week_start_for,
 )
 
 router = APIRouter()
@@ -64,7 +64,7 @@ def _week_shifts(settings, now: datetime,
                 "day": f"{ci:%a %b} {ci.day}",
                 "in": format_ampm(ci),
                 "out": out,                       # "" while still clocked in
-                "hours": round((co - ci).total_seconds() / 3600, 2) if co else None,
+                "hours": round(elapsed_hours(ci, co), 2) if co else None,
                 "role": sh.role_title or "",
             }))
     for emp_id, sh in (open_map or {}).items():
@@ -291,8 +291,10 @@ def clock(
         return RedirectResponse("/?err=Unknown+employee", status_code=303)
 
     # Normalize the (possibly edited) timestamp to stored second precision.
+    # In the hour that repeats when the clocks go back, a typed time means
+    # the one nearest now.
     try:
-        when = parse_iso(timestamp)
+        when = closest_to(parse_iso(timestamp), now_local())
         stamp = to_iso(when)
     except (ValueError, TypeError):
         return RedirectResponse("/?err=Invalid+time", status_code=303)
@@ -331,7 +333,7 @@ def clock(
             # even if someone edits the clock-out field to near the clock-in
             # time. Only a shift genuinely opened moments ago (a true mis-tap)
             # can match the window.
-            open_seconds = (now - parse_iso(open_shift.clock_in)).total_seconds()
+            open_seconds = elapsed(parse_iso(open_shift.clock_in), now).total_seconds()
             if cs.enabled and 0 <= open_seconds <= buffer_seconds:
                 # Undo an accidental clock-in: the shift was opened only moments
                 # ago, so remove it entirely instead of recording a tiny shift.

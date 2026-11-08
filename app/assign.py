@@ -16,7 +16,7 @@ from .models import Employee, ScheduleWeek, Settings
 from .schedule import (
     _update_week, analyze_week, fill_needs, holds_role, load_week, replace_shift, short_time,
 )
-from .timeutil import parse_hhmm, parse_iso, pay_week_start_for, week_start_for
+from .timeutil import elapsed_hours, parse_hhmm, parse_iso, pay_week_start_for, week_start_for
 
 
 # --- Who can take a shift ----------------------------------------------------
@@ -73,7 +73,7 @@ def candidates(department: str, role_title: str, start: datetime, end: datetime,
     time_off = availability.load_time_off()
     pw_start = pay_week_start_for(start, settings.pay_week.weekday,
                                   parse_hhmm(settings.pay_week.start_time))
-    paid = max(0.0, (end - start).total_seconds() / 3600.0 - break_minutes / 60.0)
+    paid = max(0.0, elapsed_hours(start, end) - break_minutes / 60.0)
     ot = settings.overtime
 
     out = []
@@ -85,7 +85,7 @@ def candidates(department: str, role_title: str, start: datetime, end: datetime,
         c = Candidate(employee=e, rate=role.hourly_rate, week_hours=0.0)
         pay_week_hours = 0.0
         for a, b, s in spans:
-            hrs = max(0.0, (b - a).total_seconds() / 3600.0 - s.break_minutes / 60.0)
+            hrs = max(0.0, elapsed_hours(a, b) - s.break_minutes / 60.0)
             if ws_dt <= a < ws_dt + timedelta(days=7):
                 c.week_hours += hrs
             if pw_start <= a < pw_start + timedelta(days=7):

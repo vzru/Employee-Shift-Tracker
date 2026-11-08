@@ -43,8 +43,8 @@ from decimal import Decimal, ROUND_HALF_UP
 from . import repo
 from .models import Settings
 from .timeutil import (
-    format_ampm, hours_between, now_local, parse_iso, parse_hhmm, pay_week_start_for,
-    week_start_for,
+    elapsed, elapsed_hours, format_ampm, hours_between, now_local, parse_iso, parse_hhmm,
+    pay_week_start_for, week_start_for,
 )
 
 # Ontario ESA "three-hour rule": an employee who regularly works more than
@@ -260,8 +260,7 @@ def _holiday_overlap_hours(ci: datetime, co: datetime, holidays: set[date]) -> f
     while day <= co.date():
         if day in holidays:
             day_start = datetime.combine(day, time(0))
-            overlap = min(co, day_start + timedelta(days=1)) - max(ci, day_start)
-            total += max(0.0, overlap.total_seconds() / 3600.0)
+            total += max(0.0, elapsed_hours(max(ci, day_start), min(co, day_start + timedelta(days=1))))
         day += timedelta(days=1)
     return total
 
@@ -291,9 +290,9 @@ def _longest_off(busy: list[tuple[datetime, datetime]], w0: datetime, w1: dateti
     for s, e in busy:
         if e <= w0 or s >= w1:
             continue
-        longest = max(longest, max(s, w0) - cursor)
+        longest = max(longest, elapsed(cursor, max(s, w0)))
         cursor = max(cursor, min(e, w1))
-    longest = max(longest, w1 - cursor)
+    longest = max(longest, elapsed(cursor, w1))
     return longest.total_seconds() / 3600.0
 
 
@@ -357,8 +356,8 @@ def rest_period_flags(
 
         # 8 hours off between shifts, unless the two total 13 hours or less.
         for (pci, pco, _), (nci, nco, nid) in zip(shifts, shifts[1:]):
-            gap = (nci - pco).total_seconds() / 3600.0
-            total = ((pco - pci) + (nco - nci)).total_seconds() / 3600.0
+            gap = elapsed_hours(pco, nci)
+            total = elapsed_hours(pci, pco) + elapsed_hours(nci, nco)
             if 0 <= gap < BETWEEN_SHIFTS_REST_HOURS and total > BETWEEN_SHIFTS_EXEMPT_TOTAL_HOURS:
                 flag(nid, f"Only {gap:.1f}h off since the previous shift (8h required)")
 
@@ -371,7 +370,7 @@ def rest_period_flags(
         # day is fine with the evening and night off — so a day passes when
         # any whole off-work stretch of 11 h or more touches it.
         long_rests = [(s, e) for s, e in _off_gaps(busy)
-                      if e - s >= timedelta(hours=DAILY_REST_HOURS)]
+                      if elapsed(s, e) >= timedelta(hours=DAILY_REST_HOURS)]
         day = datetime.combine(start.date() - timedelta(days=1), pw_time)
         while day < end:
             nxt = day + timedelta(days=1)

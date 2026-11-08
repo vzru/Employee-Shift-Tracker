@@ -22,7 +22,7 @@ from typing import Optional
 
 from . import repo, schedule
 from .models import Employee, ScheduledShift, Settings, Shift
-from .timeutil import now_local, parse_iso, week_start_for
+from .timeutil import elapsed_hours, now_local, parse_iso, week_start_for
 
 MATCH_WINDOW = timedelta(hours=3)
 
@@ -55,7 +55,7 @@ class AttendanceItem:
     def scheduled_hours(self) -> float:
         if not self.scheduled:
             return 0.0
-        span = (self.sched_end - self.sched_start).total_seconds() / 3600.0
+        span = elapsed_hours(self.sched_start, self.sched_end)
         return max(0.0, span - self.scheduled.break_minutes / 60.0)
 
     @property
@@ -63,7 +63,7 @@ class AttendanceItem:
         """Raw clocked hours (like the Shifts page), 0 while still open."""
         if not (self.clock_in and self.clock_out):
             return 0.0
-        return (self.clock_out - self.clock_in).total_seconds() / 3600.0
+        return elapsed_hours(self.clock_in, self.clock_out)
 
     @property
     def can_add_worked(self) -> bool:
@@ -235,7 +235,7 @@ def scheduled_hours_by_employee(start: datetime, end: datetime, wsw: int) -> dic
         for s in schedule.effective_shifts(schedule.load_week(ws)):
             st = parse_iso(s.start)
             if s.employee_id and start <= st < end:
-                hrs = (parse_iso(s.end) - st).total_seconds() / 3600.0 - s.break_minutes / 60.0
+                hrs = elapsed_hours(st, parse_iso(s.end)) - s.break_minutes / 60.0
                 out[s.employee_id] = out.get(s.employee_id, 0.0) + max(0.0, hrs)
         ws += timedelta(weeks=1)
     return out

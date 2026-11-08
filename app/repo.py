@@ -13,7 +13,8 @@ from typing import Optional
 from . import audit, paths, storage
 from .models import AdminData, Employee, Settings, Shift
 from .timeutil import (
-    hours_between, now_local, parse_iso, scheduled_clockout_after, to_iso, week_start_for,
+    elapsed, elapsed_hours, hours_between, now_local, parse_iso, scheduled_clockout_after,
+    to_iso, week_start_for,
 )
 
 # How many work weeks back the open-shift scan looks (clock actions, kiosk/admin
@@ -191,7 +192,7 @@ def find_recent_closed_shift(
             if role_id is not None and s.role_id != role_id:
                 continue
             out = parse_iso(s.clock_out)
-            gap_minutes = (before - out).total_seconds() / 60.0
+            gap_minutes = elapsed(out, before).total_seconds() / 60.0
             if 0 <= gap_minutes <= buffer_minutes and (best_out is None or out > best_out):
                 best, best_out = (week_start, s), out
     return best
@@ -261,7 +262,7 @@ def long_open_shifts(
     now = now_local()
     out: list[dict] = []
     for shift in open_map.values():
-        hours_open = (now - parse_iso(shift.clock_in)).total_seconds() / 3600.0
+        hours_open = elapsed_hours(parse_iso(shift.clock_in), now)
         if hours_open >= min_hours:
             out.append({
                 "employee_id": shift.employee_id,
@@ -370,7 +371,7 @@ def sweep_and_open_shifts(
             scheduled = scheduled_close(s, settings)
             if scheduled is not None and scheduled <= now:
                 stale[s["id"]] = to_iso(scheduled)
-            elif ac.enabled and (now - ci).total_seconds() / 3600.0 > ac.threshold_hours:
+            elif ac.enabled and elapsed_hours(ci, now) > ac.threshold_hours:
                 stale[s["id"]] = now_iso
         stale_ids = set(stale)
 
@@ -482,7 +483,7 @@ def add_shift(
     role = next((r for r in employee.roles if r.id == role_id), None)
     if role is None:
         raise ValueError("Unknown role.")
-    if parse_iso(clock_out_iso) < parse_iso(clock_in_iso):
+    if elapsed(parse_iso(clock_in_iso), parse_iso(clock_out_iso)) < timedelta(0):
         raise ValueError("Clock-out time cannot be before clock-in time.")
 
     when = parse_iso(clock_in_iso)
@@ -558,7 +559,7 @@ def clock_out(
         raise ValueError("Employee is not clocked in.")
     week_start, shift = found
 
-    if parse_iso(timestamp_iso) < parse_iso(shift.clock_in):
+    if elapsed(parse_iso(shift.clock_in), parse_iso(timestamp_iso)) < timedelta(0):
         raise ValueError("Clock-out time cannot be before clock-in time.")
 
     hours = round(hours_between(shift.clock_in, timestamp_iso), 2)
@@ -582,7 +583,7 @@ def update_shift(
 ) -> None:
     """Admin correction of a shift's times within a known week file. Recomputes
     the stored "hours" field to match the corrected times."""
-    if clock_out_iso and parse_iso(clock_out_iso) < parse_iso(clock_in_iso):
+    if clock_out_iso and elapsed(parse_iso(clock_in_iso), parse_iso(clock_out_iso)) < timedelta(0):
         raise ValueError("Clock-out time cannot be before clock-in time.")
 
     hours = round(hours_between(clock_in_iso, clock_out_iso), 2) if clock_out_iso else None
