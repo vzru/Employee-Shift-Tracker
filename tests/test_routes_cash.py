@@ -14,7 +14,7 @@ import pytest
 from app import backup, cash, cash_backup
 from app.cash_models import FINAL
 
-from tests.test_cash import example_a_form
+from tests.test_cash import bowling_form, example_a_form
 from tests.test_manager import MANAGER_PASSWORD, _login, _write_admin
 
 D = "2026-12-04"
@@ -84,6 +84,25 @@ class TestOpenPages:
         save(client, url="/cash/count/finalize")
         r = client.get(f"/cash/count/print?date={D}&drawer=bar1")
         assert r.status_code == 200 and "$805.00" in r.text
+
+    def test_bowling_terminals_and_cheques(self, client):
+        page = client.get(f"/cash/count?date={D}&drawer=bowling").text
+        for n in (1, 2, 3):
+            assert f'aria-label="Interac, Terminal {n}: batch total"' in page
+        assert "(in the bank deposit)" in page
+        assert 'aria-label="Add a Cheques row"' in page
+        out = save(client, bowling_form(), drawer="bowling").json()
+        assert out["ok"] and out["errors"] == {}
+        assert out["view"]["summary"]["total_deposit"] == "$925.00"
+        save(client, bowling_form(), rev=out["rev"], drawer="bowling", url="/cash/count/finalize")
+        printed = client.get(f"/cash/count/print?date={D}&drawer=bowling").text
+        assert "Terminal 2 $850.50" in printed and "#204 Lee $100.00" in printed
+        assert "$925.00" in printed and "Cheques $120.00" in printed
+
+    def test_bar_has_one_interac_field(self, client):
+        page = client.get(f"/cash/count?date={D}&drawer=bar1").text
+        assert "batch total" not in page
+        assert """x-model='form.tenders["interac"].actual'""" in page
 
     def test_float_save_and_move(self, client):
         out = client.post("/cash/float/save", json={"date": D, "drawer": "bar1", "rev": 0,
@@ -170,6 +189,15 @@ class TestSettingsPage:
         assert r.json()["ok"]
         s = cash.load_settings()
         assert s.drawers[0].name == "Main bar" and s.tolerance == 25
+
+    def test_admin_sets_terminals(self, admin_client):
+        page = admin_client.get("/admin/settings/cash").text
+        assert "Card terminals" in page and "Per terminal" in page and "In deposit" in page
+        form = cash.settings_form(cash.load_settings())
+        form["drawers"][0]["terminals"] = "Front desk, Snack bar"
+        r = admin_client.post("/admin/settings/cash", json=form)
+        assert r.json()["ok"]
+        assert cash.load_settings().drawers[0].terminals == ["Front desk", "Snack bar"]
 
     def test_admin_errors(self, admin_client):
         form = cash.settings_form(cash.load_settings())

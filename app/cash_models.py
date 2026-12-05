@@ -39,16 +39,26 @@ class Drawer(BaseModel):
     name: str
     default_float: int = 0                                  # cents
     default_mix: dict[str, int] = Field(default_factory=dict)  # denomination id -> quantity
+    terminals: list[str] = Field(default_factory=list)      # card terminal names, in order
     active: bool = True
 
 
 class Tender(BaseModel):
-    """A non-cash payment type: Interac, credit card, gift certificates..."""
+    """A non-cash payment type: Interac, cheques, gift certificates..."""
     id: str
     name: str
     itemized: bool = False        # actual = sum of item rows (reference + amount)
     includes_tips: bool = False   # the actual amount includes tips (a tips field)
+    per_terminal: bool = False    # actual = sum of one batch total per card terminal
+    in_deposit: bool = False      # goes in the bank deposit with the cash (cheques)
     active: bool = True
+
+
+class Terminal(BaseModel):
+    """A card terminal at a drawer, as a count sheet snapshots it. The id is
+    its place in the drawer's list when the sheet was made ("t1", "t2"...)."""
+    id: str
+    name: str
 
 
 class LineCategory(BaseModel):
@@ -85,6 +95,7 @@ class CountSnapshot(BaseModel):
     default_float: int
     denominations: list[Denomination]
     tenders: list[Tender]
+    terminals: list[Terminal] = Field(default_factory=list)
     categories: list[LineCategory]
     pos_cash_net_of_paid_outs: bool
     tolerance: int
@@ -120,11 +131,18 @@ class TenderItem(BaseModel):
     amount: int = 0
 
 
+class TerminalAmount(BaseModel):
+    """One card terminal's batch total for a tender (and its tips)."""
+    actual: int = 0
+    tips: int = 0
+
+
 class TenderEntry(BaseModel):
-    pos: int = 0
-    actual: int = 0         # ignored for an itemized tender (sum of items)
+    pos: int = 0            # one POS figure for the drawer, whatever the terminals
+    actual: int = 0         # ignored for an itemized or per-terminal tender (a sum)
     tips: int = 0           # ignored unless the tender includes tips
     items: list[TenderItem] = Field(default_factory=list)
+    terminals: dict[str, TerminalAmount] = Field(default_factory=dict)  # terminal id ->
 
 
 class LogEntry(BaseModel):
@@ -231,13 +249,15 @@ def default_settings() -> CashSettings:
     return CashSettings(
         denominations=default_denominations(),
         drawers=[
-            Drawer(id="bowling", name="Bowling", default_float=20000),
-            Drawer(id="bar1", name="Bar 1", default_float=20000),
-            Drawer(id="bar2", name="Bar 2", default_float=20000),
+            Drawer(id="bowling", name="Bowling", default_float=20000,
+                   terminals=["Terminal 1", "Terminal 2", "Terminal 3"]),
+            Drawer(id="bar1", name="Bar 1", default_float=20000, terminals=["Terminal 1"]),
+            Drawer(id="bar2", name="Bar 2", default_float=20000, terminals=["Terminal 1"]),
         ],
+        # Credit cards go through the Interac terminals and are in its totals.
         tenders=[
-            Tender(id="interac", name="Interac"),
-            Tender(id="credit", name="Credit card"),
+            Tender(id="interac", name="Interac", per_terminal=True),
+            Tender(id="cheque", name="Cheques", itemized=True, in_deposit=True),
             Tender(id="gift", name="Gift certificates", itemized=True),
             Tender(id="booking", name="Booking deposits", itemized=True),
         ],

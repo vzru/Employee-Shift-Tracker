@@ -55,7 +55,7 @@
         <td class="px-3 py-2 text-right tabular-nums">{{ fmt(r.result.float_amount) }}</td>
         <td class="px-3 py-2 text-right tabular-nums {{ badge[r.result.cash_status] }}">{{ signed(r.result.cash_variance) }} <span class="text-xs">{{ r.result.cash_status }}</span></td>
         <td class="px-3 py-2 text-right tabular-nums {{ badge[r.result.grand_status] }}">{{ signed(r.result.grand_variance) }} <span class="text-xs">{{ r.result.grand_status }}</span></td>
-        <td class="px-3 py-2 text-right tabular-nums">{{ fmt(r.result.bank_deposit) }}</td>
+        <td class="px-3 py-2 text-right tabular-nums">{{ fmt(r.result.total_deposit) }}</td>
         {% elif r.shift_result %}
         <td class="px-3 py-2 text-right tabular-nums">{{ fmt(r.shift_result.start_cash) }}<span class="block text-xs text-slate-500">started with</span></td>
         <td class="px-3 py-2 text-right tabular-nums {{ badge[r.shift_result.cash_status] }}">{{ signed(r.shift_result.cash_variance) }} <span class="text-xs">{{ r.shift_result.cash_status }}</span></td>

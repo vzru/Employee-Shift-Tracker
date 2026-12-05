@@ -44,16 +44,17 @@
 
       <section class="{{ card }}" aria-labelledby="actual-h">
         <h2 id="actual-h" class="text-base font-semibold text-slate-900">Actual non-cash amounts</h2>
-        <p class="text-xs text-slate-500">From the terminal batch report, the certificates collected and the booking records.</p>
+        <p class="text-xs text-slate-500">From the terminal batch reports, the cheques, the certificates collected and the booking records.</p>
         {% if not tenders %}<p class="mt-2 text-sm text-slate-500">No payment types are set up.</p>{% endif %}
         <div class="mt-2 divide-y divide-slate-100">
           {% for t in tenders %}
           {% set tid = t.id|tojson %}
+          {% set terms = terminals.get(t.id, []) %}
           <div class="py-2 first:pt-0 last:pb-0">
             <div class="flex items-center justify-between gap-2">
-              <h3 class="text-sm font-medium text-slate-800">{{ t.name }}
+              <h3 class="text-sm font-medium text-slate-800">{{ t.name }}{% if t.in_deposit %} <span class="text-xs font-normal text-emerald-700">(in the bank deposit)</span>{% endif %}
                 <span class="block text-xs font-normal text-slate-500">POS <span class="tabular-nums" x-text='view.summary.tenders.find(x => x.id === {{ tid }}).pos'></span></span></h3>
-              {% if t.itemized %}
+              {% if t.itemized or terms %}
               <p class="text-sm">Total <span class="font-medium tabular-nums" x-text='view.summary.tenders.find(x => x.id === {{ tid }}).actual'></span></p>
               {% else %}
               {% set key = "tender." ~ t.id ~ ".actual" %}
@@ -63,8 +64,38 @@
               </label>
               {% endif %}
             </div>
-            {% if not t.itemized %}{% set key = "tender." ~ t.id ~ ".actual" %}
+            {% if not t.itemized and not terms %}{% set key = "tender." ~ t.id ~ ".actual" %}
             <p x-show='err({{ key|tojson }})' x-cloak x-text='err({{ key|tojson }})' class="text-right text-xs text-red-700"></p>{% endif %}
+            {% if terms %}
+            <div class="mt-1.5 space-y-1">
+              <div class="flex justify-end gap-2 text-xs text-slate-500">
+                <span class="w-24 text-right">Batch total</span>{% if t.includes_tips %}<span class="w-20 text-right">Tips in it</span>{% endif %}
+              </div>
+              {% for x in terms %}
+              {% set xid = x.id|tojson %}
+              {% set akey = ("tterm." ~ t.id ~ "." ~ x.id ~ ".actual")|tojson %}
+              {% set tkey = ("tterm." ~ t.id ~ "." ~ x.id ~ ".tips")|tojson %}
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-sm text-slate-700">{{ x.name }}</span>
+                <span class="flex items-center gap-2">
+                  <input type="text" inputmode="decimal" autocomplete="off" x-model='form.tenders[{{ tid }}].terminals[{{ xid }}].actual' @input="changed()" :disabled="readOnly()"
+                         aria-label="{{ t.name }}, {{ x.name }}: batch total"
+                         class="h-8 w-24 text-sm {{ money_input }}" :class='err({{ akey }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
+                  {% if t.includes_tips %}
+                  <input type="text" inputmode="decimal" autocomplete="off" x-model='form.tenders[{{ tid }}].terminals[{{ xid }}].tips' @input="changed()" :disabled="readOnly()"
+                         aria-label="{{ t.name }}, {{ x.name }}: tips"
+                         class="h-8 w-20 text-sm {{ money_input }}" :class='err({{ tkey }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
+                  {% endif %}
+                </span>
+              </div>
+              <p x-show='err({{ akey }}) || err({{ tkey }})' x-cloak x-text='err({{ akey }}) || err({{ tkey }})' class="text-right text-xs text-red-700"></p>
+              {% endfor %}
+              {% if t.includes_tips %}
+              <p class="text-right text-xs text-slate-600">Tips <span class="tabular-nums" x-text='view.summary.tenders.find(x => x.id === {{ tid }}).tips'></span>,
+                less tips <span class="font-medium tabular-nums" x-text='view.summary.tenders.find(x => x.id === {{ tid }}).net'></span></p>
+              {% endif %}
+            </div>
+            {% endif %}
             {% if t.itemized %}
             <div class="mt-1.5 space-y-1.5">
               <template x-for='(it, i) in form.tenders[{{ tid }}].items' :key="it.id">
@@ -81,10 +112,10 @@
                 </div>
               </template>
               <button type="button" x-show="!readOnly()" @click='addItem({{ tid }})' data-tabstop
-                      class="rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">+ Add {{ t.name.lower() }} row</button>
+                      class="rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50" aria-label="Add a {{ t.name }} row">+ Add row</button>
             </div>
             {% endif %}
-            {% if t.includes_tips %}
+            {% if t.includes_tips and not terms %}
             {% set key = "tender." ~ t.id ~ ".tips" %}
             <div class="mt-1.5 flex items-center justify-between gap-2">
               <p class="text-xs text-slate-600">Less tips <span class="font-medium tabular-nums" x-text='view.summary.tenders.find(x => x.id === {{ tid }}).net'></span></p>
@@ -250,9 +281,15 @@
         <div class="mt-3 rounded-lg border-2 p-3" :class="view.summary.bank_negative ? 'border-red-300 bg-red-50' : 'border-emerald-300 bg-emerald-50'">
           <div class="flex items-baseline justify-between">
             <span class="font-semibold">Bank deposit</span>
-            <span class="text-xl font-bold tabular-nums" x-text="view.summary.bank_deposit"></span>
+            <span class="text-xl font-bold tabular-nums" x-text="view.summary.total_deposit"></span>
           </div>
-          <div class="mt-1 flex items-baseline justify-between text-sm">
+          <template x-for="p in view.summary.deposit_parts" :key="p.name">
+            <div class="flex items-baseline justify-between text-sm">
+              <span class="pl-2 text-slate-600" x-text="p.name"></span>
+              <span class="tabular-nums" x-text="p.amount"></span>
+            </div>
+          </template>
+          <div class="mt-1 flex items-baseline justify-between border-t border-slate-200/70 pt-1 text-sm">
             <span class="text-slate-600">Return to change fund</span>
             <span class="font-medium tabular-nums" x-text="view.summary.change_fund_return"></span>
           </div>

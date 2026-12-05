@@ -20,7 +20,8 @@ D = date(2026, 12, 4)
 
 
 def example_a_form(**over) -> dict:
-    """Example A from the spec, as typed into the count page."""
+    """Example A from the spec, as typed into the count page. There's no
+    separate credit card: the spec's credit $610.50 is in the Interac total."""
     form = {
         "float_source": "default",
         "counts": {"b100": "2", "b50": "4", "b20": "7", "b10": "3", "b5": "4",
@@ -32,8 +33,7 @@ def example_a_form(**over) -> dict:
         ],
         "pos_cash": "850", "pos_grand_total": "$2,825.50",
         "tenders": {
-            "interac": {"pos": "1240", "actual": "1240"},
-            "credit": {"pos": "610.50", "actual": "610.5"},
+            "interac": {"pos": "1850.50", "actual": "1850.5"},
             "gift": {"pos": "25", "items": [{"id": "g1", "ref": "#1043", "amount": "25"}]},
             "booking": {"pos": "100", "items": [{"id": "k1", "ref": "Smith party", "amount": "100"}]},
         },
@@ -48,9 +48,11 @@ class TestSettings:
         s = cash.load_settings()
         assert [d.name for d in s.drawers] == ["Bowling", "Bar 1", "Bar 2"]   # Bowling goes live first
         assert {d.default_float for d in s.drawers} == {20000}
-        assert [(t.name, t.itemized) for t in s.tenders] == [
-            ("Interac", False), ("Credit card", False), ("Gift certificates", True),
-            ("Booking deposits", True)]
+        assert [(t.name, t.itemized, t.per_terminal, t.in_deposit) for t in s.tenders] == [
+            ("Interac", False, True, False), ("Cheques", True, False, True),
+            ("Gift certificates", True, False, False), ("Booking deposits", True, False, False)]
+        assert [d.terminals for d in s.drawers] == [
+            ["Terminal 1", "Terminal 2", "Terminal 3"], ["Terminal 1"], ["Terminal 1"]]
         assert [(c.name, c.type) for c in s.categories] == [
             ("Cash drop to safe", cc.TO_SAFE), ("Tip payout", cc.SPENT),
             ("Paid-out / petty cash", cc.SPENT), ("Other cash out", cc.SPENT),
@@ -85,6 +87,26 @@ class TestSettings:
         assert new is None
         assert set(errors) == {"tolerance", "day_cutoff", "drawers.2.name",
                                "denominations.0.value", "categories.0.type"}
+
+    def test_terminals_and_tender_flags(self, data_dir):
+        current = cash.load_settings()
+        form = cash.settings_form(current)
+        assert form["drawers"][0]["terminals"] == "Terminal 1, Terminal 2, Terminal 3"
+        form["drawers"][0]["terminals"] = " Front desk ,, Snack bar, "
+        form["drawers"][1]["terminals"] = ""
+        form["tenders"][1]["per_terminal"] = False
+        new, errors = cash.settings_from_form(form, current)
+        assert errors == {}
+        assert new.drawers[0].terminals == ["Front desk", "Snack bar"]
+        assert new.drawers[1].terminals == []
+        form["drawers"][0]["terminals"] = "Front desk, front DESK"
+        form["drawers"][2]["terminals"] = ", ".join(f"T{i}" for i in range(11))
+        form["tenders"][1]["per_terminal"] = True      # Cheques are itemized
+        new, errors = cash.settings_from_form(form, current)
+        assert new is None
+        assert errors == {"drawers.0.terminals": "Two terminals have the same name",
+                          "drawers.2.terminals": "At most 10 terminals",
+                          "tenders.1.per_terminal": "Itemized or per terminal, not both"}
 
     def test_saved_rows_are_kept_inactive_not_deleted(self, data_dir):
         current = cash.load_settings()
@@ -123,7 +145,7 @@ class TestCountSheet:
         raw = json.loads((data_dir / "cash" / "2026" / "2026-12-04.json").read_text("utf-8"))
         sheet = raw["counts"]["bar1"]
         assert sheet["pos_grand_total"] == 282550
-        assert sheet["tenders"]["credit"]["actual"] == 61050
+        assert sheet["tenders"]["interac"]["actual"] == 185050
         assert sheet["counts"]["c025"] == 12
         assert "c005" not in sheet["counts"]     # zeros aren't stored
 
@@ -611,3 +633,127 @@ class TestShiftChanges:
         assert [x["label"] for x in card["shifts"]] == ["Opening to 15:00", "15:00 to 19:00"]
         assert card["can_start_shift"] and card["open_shift"] is None
         assert card["cash_variance"] == "-$3.00"
+
+
+def bowling_form(**over) -> dict:
+    """A Bowling count: three Interac terminals and two cheques."""
+    form = example_a_form(
+        tenders={
+            "interac": {"pos": "1850.50", "terminals": {
+                "t1": {"actual": "1000"}, "t2": {"actual": "850.50"}, "t3": {"actual": ""}}},
+            "cheque": {"pos": "120", "items": [{"id": "q1", "ref": "#204 Lee", "amount": "100"},
+                                               {"id": "q2", "ref": "#88", "amount": "20"}]},
+            "gift": {"pos": "25", "items": [{"id": "g1", "ref": "#1043", "amount": "25"}]},
+            "booking": {"pos": "100", "items": [{"id": "k1", "ref": "Smith party", "amount": "100"}]},
+        },
+        pos_grand_total="2945.50")
+    form.update(over)
+    return form
+
+
+class TestTerminalsAndCheques:
+    def test_bowling_snapshots_its_terminals(self, data_dir):
+        sheet, errors = cash.save_count(D, "bowling", bowling_form(), 0)
+        assert errors == {}
+        assert [(x.id, x.name) for x in sheet.snapshot.terminals] == [
+            ("t1", "Terminal 1"), ("t2", "Terminal 2"), ("t3", "Terminal 3")]
+        interac = sheet.snapshot.tenders[0]
+        assert [x.id for x in cash.tender_terminals(interac, sheet.snapshot)] == ["t1", "t2", "t3"]
+        assert sheet.tenders["interac"].terminals["t2"].actual == 85050
+        assert cash.count_form(sheet)["tenders"]["interac"]["terminals"]["t1"] == {
+            "actual": "1000.00", "tips": ""}
+
+    def test_terminals_add_up_against_one_pos_figure(self, data_dir):
+        sheet, _ = cash.save_count(D, "bowling", bowling_form(), 0)
+        r = cash.count_result(sheet)
+        interac = r.tenders[0]
+        assert (interac.pos, interac.actual, interac.variance) == (185050, 185050, 0)
+        assert (r.pos_check, r.grand_variance, r.cash_variance) == (0, 0, 0)
+        sheet, _ = cash.save_count(D, "bowling", bowling_form(tenders={
+            **bowling_form()["tenders"],
+            "interac": {"pos": "1850.50", "terminals": {"t1": {"actual": "1000"},
+                                                        "t2": {"actual": ""},
+                                                        "t3": {"actual": "830.50"}}}}), sheet.rev)
+        r = cash.count_result(sheet)
+        assert sheet.tenders["interac"].terminals["t2"].actual == 0
+        assert (r.tenders[0].actual, r.tenders[0].variance, r.tenders[0].status) == (
+            183050, -2000, cc.SHORT)
+
+    def test_bad_terminal_amount_keeps_last_good_value(self, data_dir):
+        sheet, _ = cash.save_count(D, "bowling", bowling_form(), 0)
+        form = bowling_form()
+        form["tenders"]["interac"]["terminals"]["t2"]["actual"] = "85.505"
+        sheet, errors = cash.save_count(D, "bowling", form, sheet.rev)
+        assert errors == {"tterm.interac.t2.actual": "Use at most 2 decimal places"}
+        assert sheet.tenders["interac"].terminals["t2"].actual == 85050
+
+    def test_one_terminal_is_a_single_field(self, data_dir):
+        sheet, _ = cash.save_count(D, "bar1", example_a_form(), 0)
+        assert [x.name for x in sheet.snapshot.terminals] == ["Terminal 1"]
+        assert cash.tender_terminals(sheet.snapshot.tenders[0], sheet.snapshot) == []
+        assert cash.count_result(sheet).tenders[0].actual == 185050
+
+    def test_tips_per_terminal(self, data_dir):
+        s = cash.load_settings()
+        s.tenders[0].includes_tips = True
+        cash.save_settings(s)
+        form = bowling_form()
+        form["tenders"]["interac"]["terminals"] = {
+            "t1": {"actual": "1010", "tips": "10"}, "t2": {"actual": "855.50", "tips": "5"}}
+        sheet, errors = cash.save_count(D, "bowling", form, 0)
+        assert errors == {}
+        out = cash.count_result(sheet).tenders[0]
+        assert (out.actual, out.tips, out.net_actual, out.variance) == (186550, 1500, 185050, 0)
+
+    def test_cheques_go_in_the_deposit(self, data_dir):
+        sheet, _ = cash.save_count(D, "bowling", bowling_form(), 0)
+        r = cash.count_result(sheet)
+        cheques = r.tenders[1]
+        assert (cheques.name, cheques.actual, cheques.variance) == ("Cheques", 12000, 0)
+        assert (r.bank_deposit, r.non_cash_deposit, r.total_deposit) == (80500, 12000, 92500)
+        assert r.counted_cash + r.to_safe == r.bank_deposit + r.change_fund_return
+        s = cash.count_view(sheet)["summary"]
+        assert s["total_deposit"] == "$925.00"
+        assert s["deposit_parts"] == [{"name": "Cash", "amount": "$805.00"},
+                                      {"name": "Cheques", "amount": "$120.00"}]
+
+    def test_no_deposit_breakdown_without_a_deposit_tender(self, data_dir):
+        s = cash.load_settings()
+        s.tenders[1].in_deposit = False
+        cash.save_settings(s)
+        sheet, _ = cash.save_count(D, "bowling", bowling_form(), 0)
+        view = cash.count_view(sheet)["summary"]
+        assert view["deposit_parts"] == []
+        assert view["total_deposit"] == view["bank_deposit"] == "$805.00"
+
+    def test_edit_log_names_the_terminal(self, data_dir):
+        sheet, _ = cash.finalize_count(D, "bowling", bowling_form(), 0)
+        cash.reopen_count(D, "bowling", "Batch 2 reprinted", "manager")
+        sheet = cash.get_count(D, "bowling")
+        form = bowling_form()
+        form["tenders"]["interac"]["terminals"]["t2"]["actual"] = "860.50"
+        sheet, _ = cash.save_count(D, "bowling", form, sheet.rev)
+        changes = [(e.field, e.old, e.new) for e in sheet.log if e.kind == "change"]
+        assert changes == [("Interac, Terminal 2: actual", "$850.50", "$860.50")]
+
+    def test_daily_summary_deposit(self, data_dir):
+        cash.save_count(D, "bowling", bowling_form(), 0)
+        cash.save_count(D, "bar1", example_a_form(), 0)
+        s = cash.daily_summary(D)
+        assert s["bank_deposit"] == "$1,730.00"         # 805 + 120 + 805
+        assert s["deposit_parts"] == [("Cash", "$1,610.00"), ("Cheques", "$120.00")]
+        totals = dict(s["sections"])["Totals"]
+        assert [r["label"] for r in totals][-3:] == [
+            "Cash for the bank", "Cheques for the bank", "Bank deposit"]
+        assert totals[-1]["total_text"] == "$1,730.00"
+
+    def test_csv_columns(self, data_dir):
+        cash.save_count(D, "bowling", bowling_form(), 0)
+        cash.save_float(D, "bar1", {"counts": {"b20": "10"}}, 0)
+        rows = list(csv.reader(io.StringIO(cash.history_csv(cash.history(D, D)))))
+        head = rows[0]
+        assert all(len(r) == len(head) for r in rows)
+        count = dict(zip(head, rows[1]))
+        assert (count["Cash deposit"], count["Non-cash in deposit"], count["Bank deposit"]) == (
+            "805.00", "120.00", "925.00")
+

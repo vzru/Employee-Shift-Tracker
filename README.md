@@ -252,12 +252,15 @@ back to the page. **Cash settings** are the admin's.
 3. *Count drawer*: the float (filled in from that date's float sheet, else the
    default; type over it if it was different), the cash count, line items
    (drops to the safe, tip payouts, paid-outs, change added from the safe), the
-   POS figures, and the actual non-cash amounts (Interac and credit from the
-   batch report; gift certificates and booking deposits as one row each). The
-   summary updates as you type: expected cash, cash over/short, each payment
-   type's over/short, the POS check, the grand total, a mis-tender warning (a
-   sale rung under the wrong payment type), the bank deposit and what goes back
-   to the change fund.
+   POS figures, and the actual non-cash amounts: Interac (debit and credit
+   together) as each card terminal's batch total, added up and checked against
+   the one POS Interac figure (Bowling has three terminals, each bar one; set
+   them per drawer in Cash settings); cheques, gift certificates and booking
+   deposits one row each. The summary updates as you type: expected cash, cash
+   over/short, each payment type's over/short, the POS check, the grand total,
+   a mis-tender warning (a sale rung under the wrong payment type), the bank
+   deposit (the cash plus the cheques, which go in the bag with it) and what
+   goes back to the change fund.
 4. *Finalize* (needs "Counted by") locks the sheet. *Reopen* asks for a reason,
    and every change after that is listed in the sheet's edit log with the time,
    the old and new values and the reason.

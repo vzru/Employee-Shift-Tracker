@@ -350,6 +350,27 @@ class TestBusinessDate:
         assert cc.parse_cutoff("nonsense") == time(6, 0)
 
 
+class TestDeposit:
+    def test_cheques_add_to_the_deposit_not_the_cash(self):
+        r = cc.compute_count(float_amount=20000, counted_cash=70000, to_safe=10000, spent=0,
+                          cash_in=0, pos_cash_entered=60000, pos_grand_total=75000,
+                          tenders=[TenderIn("interac", "Interac", 3000, 3000),
+                                   TenderIn("cheque", "Cheques", 12000, 12000, in_deposit=True)],
+                          pos_cash_net_of_paid_outs=False, tolerance=0, mis_tender_threshold=100)
+        assert (r.bank_deposit, r.non_cash_deposit, r.total_deposit) == (60000, 12000, 72000)
+        assert r.counted_cash + r.to_safe == r.bank_deposit + r.change_fund_return
+        assert [t.in_deposit for t in r.tenders] == [False, True]
+        assert (r.grand_variance, r.pos_check) == (0, 0)
+
+    def test_deposit_counts_what_is_in_the_bag(self):
+        """A cheque short of the POS figure: the bag holds what was received."""
+        r = cc.compute_count(float_amount=0, counted_cash=0, to_safe=0, spent=0, cash_in=0,
+                          pos_cash_entered=0, pos_grand_total=12000,
+                          tenders=[TenderIn("cheque", "Cheques", 12000, 10000, in_deposit=True)],
+                          pos_cash_net_of_paid_outs=False, tolerance=0, mis_tender_threshold=100)
+        assert (r.total_deposit, r.tenders[0].variance, r.tenders[0].status) == (10000, -2000, cc.SHORT)
+
+
 class TestShiftChange:
     """A shift change count: from the float (or the last handover) to a handover."""
 

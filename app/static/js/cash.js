@@ -409,8 +409,8 @@ function shiftSheet(cfg) {
 /* Admin > Settings > Cash settings. */
 function cashSettings(cfg) {
   const blank = {
-    drawers: () => ({ name: '', default_float: '200.00', default_mix: {}, active: true }),
-    tenders: () => ({ name: '', itemized: false, includes_tips: false, active: true }),
+    drawers: () => ({ name: '', default_float: '200.00', default_mix: {}, terminals: 'Terminal 1', active: true }),
+    tenders: () => ({ name: '', itemized: false, includes_tips: false, per_terminal: false, in_deposit: false, active: true }),
     categories: () => ({ name: '', type: 'SPENT', active: true }),
     denominations: () => ({ label: '', value: '', kind: 'roll', active: true }),
   };

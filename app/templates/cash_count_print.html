@@ -104,8 +104,8 @@
 
     <div class="deposit">
       <span class="label">Bank deposit</span>
-      <span class="side">Return to change fund {{ s.change_fund_return }}</span>
-      <span class="value">{{ s.bank_deposit }}</span>
+      <span class="side">{% for p in s.deposit_parts %}{{ p.name }} {{ p.amount }}<br>{% endfor %}Return to change fund {{ s.change_fund_return }}</span>
+      <span class="value">{{ s.total_deposit }}</span>
     </div>
 
     <table style="margin-top:10px"><tbody>

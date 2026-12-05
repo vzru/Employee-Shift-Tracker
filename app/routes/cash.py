@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 
 from .. import audit, cash, cash_backup, cash_calc as cc, paths, security
-from ..cash_models import ENTERED, FINAL
+from ..cash_models import ENTERED, FINAL, TenderEntry, TerminalAmount
 from ..deps import _RedirectException, redirect, require_admin, templates
 
 router = APIRouter()
@@ -276,6 +276,7 @@ def count_page(request: Request, drawer: str = "", err: str | None = None):
         "final": final, "status": cash.status_label(sheet if saved else None),
         "groups": cash.denomination_groups(snap.denominations),
         "categories": snap.categories, "tenders": snap.tenders,
+        "terminals": {t.id: cash.tender_terminals(t, snap) for t in snap.tenders},
         "line_types": [(t, cc.LINE_TYPE_LABELS[t]) for t in cc.LINE_TYPES],
         "names": cash.name_suggestions(), "log": _log_rows(sheet),
         "pos_net_note": snap.pos_cash_net_of_paid_outs,
@@ -388,11 +389,23 @@ def count_print(request: Request, drawer: str = ""):
              if li.category_id in cats else "",
              "amount": cc.format_cad(li.amount), "note": li.note, "time": li.time, "shift": ""}
             for li in sheet.line_items],
-        "tender_items": {t.id: [(i.ref, cc.format_cad(i.amount))
-                                for i in (sheet.tenders.get(t.id).items if sheet.tenders.get(t.id) else [])]
-                         for t in snap.tenders if t.itemized},
+        "tender_items": _tender_items(sheet),
         "log": _log_rows(sheet), "back": f"/cash/count?date={d.isoformat()}&drawer={quote_plus(did)}",
     })
+
+
+def _tender_items(sheet) -> dict[str, list[tuple[str, str]]]:
+    """For the printout: each tender's item rows, or its terminals' batch
+    totals, as (label, amount)."""
+    out = {}
+    for t in sheet.snapshot.tenders:
+        e = sheet.tenders.get(t.id) or TenderEntry()
+        if t.itemized:
+            out[t.id] = [(i.ref, cc.format_cad(i.amount)) for i in e.items]
+        elif terms := cash.tender_terminals(t, sheet.snapshot):
+            out[t.id] = [(x.name, cc.format_cad((e.terminals.get(x.id) or TerminalAmount()).actual))
+                         for x in terms]
+    return out
 
 
 # --- Shift change counts -----------------------------------------------------

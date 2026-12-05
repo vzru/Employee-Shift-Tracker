@@ -44,12 +44,12 @@
 
     <div class="deposit">
       <span class="label">Total bank deposit</span>
-      <span class="side">{% if s.drafts %}Includes sheets not yet final{% elif s.missing %}Not every drawer is counted{% else %}All drawers counted and final{% endif %}</span>
+      <span class="side">{% if s.deposit_parts %}{% for name, amount in s.deposit_parts %}{{ name }} {{ amount }}{% if not loop.last %} + {% endif %}{% endfor %}<br>{% endif %}{% if s.drafts %}Includes sheets not yet final{% elif s.missing %}Not every drawer is counted{% else %}All drawers counted and final{% endif %}</span>
       <span class="value">{{ s.bank_deposit }}</span>
     </div>
     {% if s.drafts %}<div class="warn"><strong>Not final yet:</strong> {{ s.drafts|join(', ') }}. These figures can still change.</div>{% endif %}
     {% if s.missing %}<div class="warn"><strong>Not counted:</strong> {{ s.missing|join(', ') }}.</div>{% endif %}
-    {% if s.bank_negative %}<div class="warn">The total bank deposit is below zero. Check the counts.</div>{% endif %}
+    {% if s.bank_negative %}<div class="warn">The cash for the bank deposit comes out below zero. Check the counts.</div>{% endif %}
     {% for name, w in s.warnings %}<div class="warn"><strong>{{ name }}:</strong> {{ w }}</div>{% endfor %}
 
     <table class="grid" style="margin-top:10px">

@@ -22,8 +22,14 @@ The count-sheet formulas, all in cents (see compute_count):
     grandVariance     = totalCollected - posGrandTotal
     bankDeposit       = countedCash + toSafe - float - cashIn
     changeFundReturn  = float + cashIn
+    nonCashDeposit    = sum(actual[t] for the tenders that go in the deposit)
+    totalDeposit      = bankDeposit + nonCashDeposit
 
 and countedCash + toSafe == bankDeposit + changeFundReturn always holds.
+bankDeposit is the CASH for the bank; nonCashDeposit is what else goes in
+the deposit bag with it (cheques), and totalDeposit is the bag's total.
+A tender entered per card terminal arrives here as one actual amount (the
+terminals' sum): its POS figure is one total for the drawer.
 
 A shift change count covers one shift: from the opening float (or the cash
 counted at the shift change before) to the handover (see compute_shift):
@@ -251,13 +257,15 @@ def compute_float(target: int, quantities: Mapping[str, int],
 @dataclass(frozen=True)
 class TenderIn:
     """One non-cash payment type's figures. ``actual`` is already the sum of
-    the item rows for an itemized tender; ``tips`` is 0 unless the tender
-    includes tips."""
+    the item rows for an itemized tender, or of the terminals' batch totals;
+    ``tips`` is 0 unless the tender includes tips. ``in_deposit``: it goes
+    in the bank deposit with the cash (cheques)."""
     id: str
     name: str
     pos: int
     actual: int
     tips: int = 0
+    in_deposit: bool = False
 
 
 @dataclass(frozen=True)
@@ -270,6 +278,7 @@ class TenderOut:
     net_actual: int
     variance: int
     status: str
+    in_deposit: bool = False
 
 
 @dataclass(frozen=True)
@@ -302,6 +311,8 @@ class CountResult:
     grand_status: str
     bank_deposit: int
     change_fund_return: int
+    non_cash_deposit: int
+    total_deposit: int
     mis_tender: bool
     offsetting: tuple[Offset, ...]
     warnings: tuple[str, ...]
@@ -337,7 +348,8 @@ def compute_count(*, float_amount: int, counted_cash: int, to_safe: int, spent: 
         var = net - _cents(t.pos, t.name)
         outs.append(TenderOut(id=t.id, name=t.name, pos=t.pos, actual=t.actual, tips=t.tips,
                               net_actual=net, variance=var,
-                              status=variance_status(var, tolerance)))
+                              status=variance_status(var, tolerance),
+                              in_deposit=bool(t.in_deposit)))
 
     pos_tender_sum = pos_cash_sales + sum(t.pos for t in outs)
     pos_check = pos_grand_total - pos_tender_sum
@@ -349,6 +361,8 @@ def compute_count(*, float_amount: int, counted_cash: int, to_safe: int, spent: 
 
     bank_deposit = counted_cash + to_safe - float_amount - cash_in
     change_fund_return = float_amount + cash_in
+    non_cash_deposit = sum(t.actual for t in outs if t.in_deposit)
+    total_deposit = bank_deposit + non_cash_deposit
 
     variances = [Offset("Cash", cash_variance, cash_status)] + [
         Offset(t.name, t.variance, t.status) for t in outs]
@@ -372,7 +386,8 @@ def compute_count(*, float_amount: int, counted_cash: int, to_safe: int, spent: 
         tenders=tuple(outs), pos_tender_sum=pos_tender_sum, pos_grand_total=pos_grand_total,
         pos_check=pos_check, cash_collected=cash_collected, total_collected=total_collected,
         grand_variance=grand_variance, grand_status=grand_status, bank_deposit=bank_deposit,
-        change_fund_return=change_fund_return, mis_tender=mis_tender, offsetting=offsetting,
+        change_fund_return=change_fund_return, non_cash_deposit=non_cash_deposit,
+        total_deposit=total_deposit, mis_tender=mis_tender, offsetting=offsetting,
         warnings=tuple(warnings),
     )
 
