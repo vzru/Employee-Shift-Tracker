@@ -32,7 +32,7 @@ from typing import Optional
 
 from pydantic import ValidationError
 
-from . import audit, paths, storage
+from . import audit, cash, paths, storage
 from .cash_models import CashDay, CashSettings
 from .timeutil import now_local, to_iso
 
@@ -168,8 +168,11 @@ def create_backup(reason: str) -> Optional[Path]:
 
 def backup_quietly(reason: str) -> Optional[Path]:
     """create_backup for the automatic triggers: a failure is reported on
-    the console but never stops the app or the request."""
+    the console but never stops the app or the request. Nothing is backed
+    up while the Cash tab is only a calculator (records off)."""
     try:
+        if not cash.load_settings().keep_records:
+            return None
         return create_backup(reason)
     except Exception as exc:     # noqa: BLE001 - a backup must never break the till
         print(f"Cash backup ({reason}) failed: {exc}", file=sys.stderr)

@@ -235,6 +235,24 @@ Replaces the paper float sheet and closing count sheet for the cash drawers
 (seeded as Bowling, Bar 1 and Bar 2 with a $200.00 float; change them in
 Admin > Settings > Cash settings). Canadian money, no pennies.
 
+**Calculator only, for now.** Cash settings has a **Keep records** switch,
+off to start. While it's off, **Cash** opens straight to a count calculator:
+pick the drawer, type the count, line items, POS figures and actual non-cash
+amounts, and the summary works it out as you type (cash over/short, each
+payment type, the non-cash total, the POS check, the bank deposit). Nothing
+is saved: leaving or reloading the page, or switching drawers, clears it (the
+page asks first), and no backups are made. One thing outside the app: Edge's
+own form history ("Save and fill basic info") keeps values typed into web
+pages, ignoring the page's autocomplete settings, when the page is reloaded,
+left with Back or the window is closed. Links in the calculator empty the
+fields first so Edge keeps nothing, but for the rest turn it off on the till
+PC: Edge Settings > Profiles > Personal info > Save and fill basic info (or
+the AutofillAddressEnabled policy). Anything it already kept goes with Clear
+browsing data > Autofill form data. Float sheets, shift change counts,
+Counted by and finalizing, the daily summary, history and backups are hidden
+until Keep records is turned on; everything below describes the Cash tab
+with it on.
+
 **Who can use what.** Anyone at the PC can open **Cash** in the top bar, build
 floats, count drawers, do shift change counts, finalize a count and print it:
 no login, no blind counting. The **daily summary**, **history** (and its CSV), **reopening** a

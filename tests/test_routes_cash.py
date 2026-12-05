@@ -6,6 +6,7 @@ The Cash tab's pages and access rules (app/routes/cash.py), and its backups
 from __future__ import annotations
 
 import io
+import shutil
 import zipfile
 from datetime import date
 
@@ -18,6 +19,21 @@ from tests.test_cash import bowling_form, example_a_form
 from tests.test_manager import MANAGER_PASSWORD, _login, _write_admin
 
 D = "2026-12-04"
+
+
+@pytest.fixture(autouse=True)
+def keep_records(data_dir):
+    """These tests are about saved sheets, so records are on (the default
+    is the calculator; see TestCalculator)."""
+    s = cash.load_settings()
+    s.keep_records = True
+    cash.save_settings(s)
+
+
+def records_off():
+    s = cash.load_settings()
+    s.keep_records = False
+    cash.save_settings(s)
 
 
 @pytest.fixture
@@ -211,6 +227,7 @@ class TestSettingsPage:
 
 class TestBackups:
     def test_create_skips_identical_and_prunes(self, data_dir, monkeypatch):
+        shutil.rmtree(data_dir / "cash")                           # back to a fresh folder
         assert cash_backup.create_backup("start") is None          # nothing yet
         cash.save_count(date(2026, 12, 4), "bar1", example_a_form(), 0)
         assert cash_backup.create_backup("start") is not None
@@ -386,3 +403,65 @@ class TestShiftChangeRoutes:
         assert "Shift change 15:00" in r.text
         r = manager_client.get("/cash/history.csv?start=2026-12-01&end=2026-12-31&kind=shift")
         assert r.text.splitlines()[1].startswith("2026-12-04,Bowling,Shift change 15:00,Signed off")
+
+
+class TestCalculator:
+    @pytest.fixture(autouse=True)
+    def off(self, keep_records):
+        records_off()
+
+    def test_cash_goes_to_the_calculator(self, client):
+        assert client.get("/cash").headers["location"] == "/cash/count"
+        page = client.get("/cash/count").text
+        assert "Cash count calculator" in page and "Nothing is saved" in page
+        assert "Clear the sheet" in page
+        for gone in ("Counted by", "Finalize", "Float sheets", "History", "Daily summary",
+                     "Backups", "+ Shift change count", "Credit card"):
+            assert gone not in page
+        assert "Total non-cash" in page
+
+    @pytest.mark.parametrize("url", [
+        "/cash/float", "/cash/summary", "/cash/history", "/cash/history.csv", "/cash/backups",
+        f"/cash/shift?date={D}&drawer=bowling&id=x", f"/cash/count/print?date={D}&drawer=bar1",
+    ])
+    def test_record_pages_go_to_the_calculator(self, manager_client, url):
+        r = manager_client.get(url)
+        assert (r.status_code, r.headers["location"]) == (303, "/cash/count")
+
+    @pytest.mark.parametrize("url", [
+        "/cash/count/save", "/cash/count/finalize", "/cash/float/save", "/cash/shift/save",
+    ])
+    def test_writes_are_refused(self, client, data_dir, url):
+        r = save(client, url=url)
+        assert r.status_code == 409 and "calculator" in r.json()["detail"]
+        assert not (data_dir / "cash" / "2026").exists()
+
+    def test_calc_works_it_out_and_saves_nothing(self, client, data_dir):
+        before = sorted(p.name for p in (data_dir / "cash").iterdir())
+        out = client.post("/cash/count/calc", json={
+            "date": D, "drawer": "bowling", "form": bowling_form()}).json()
+        assert out["ok"] and out["errors"] == {} and out["rev"] == 0
+        s = out["view"]["summary"]
+        assert (s["cash_variance"], s["total_deposit"], s["non_cash"]["actual"]) == (
+            "$0.00", "$925.00", "$2,095.50")
+        assert out["float_text"] == "200.00"
+        assert sorted(p.name for p in (data_dir / "cash").iterdir()) == before
+        assert not (data_dir / "cash-backups").exists()
+
+    def test_calc_errors(self, client):
+        bad = client.post("/cash/count/calc", json={"date": D, "drawer": "nope", "form": {}})
+        assert bad.status_code == 400
+        out = client.post("/cash/count/calc", json={
+            "date": D, "drawer": "bar1", "form": example_a_form(pos_cash="x")}).json()
+        assert out["errors"] == {"pos_cash": "Enter an amount, like 12.50"}
+
+    def test_admin_turns_records_back_on(self, admin_client):
+        page = admin_client.get("/admin/settings/cash").text
+        assert "Keep records" in page
+        form = cash.settings_form(cash.load_settings())
+        assert form["keep_records"] is False
+        form["keep_records"] = True
+        assert admin_client.post("/admin/settings/cash", json=form).json()["ok"]
+        assert admin_client.get("/cash").status_code == 200
+        assert "Counted by" in admin_client.get(f"/cash/count?date={D}&drawer=bar1").text
+

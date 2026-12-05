@@ -9,9 +9,9 @@
 {% set money_input = "rounded-md border px-2 text-right tabular-nums disabled:bg-slate-50 disabled:text-slate-500" %}
 
 <div x-data='countSheet({{ cfg|tojson }})'>
-  {% set kind_title = "Closing count sheet" %}
+  {% set kind_title = "Closing count sheet" if records else "Cash count calculator" %}
   {% include "_cash_sheet_head.html" %}
-  {% include "_cash_steps.html" %}
+  {% if records %}{% include "_cash_steps.html" %}{% endif %}
 
   {% if final %}
   <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
@@ -129,6 +129,14 @@
           </div>
           {% endfor %}
         </div>
+        {% if tenders %}
+        <div class="mt-2 flex items-start justify-between gap-2 border-t-2 border-slate-200 pt-2">
+          <h3 class="text-sm font-semibold text-slate-900">Total non-cash
+            <span class="block text-xs font-normal text-slate-500">POS <span class="tabular-nums" x-text="view.summary.non_cash.pos"></span></span></h3>
+          <p class="text-right"><span class="font-semibold tabular-nums" x-text="view.summary.non_cash.actual"></span>
+            {% if tenders|selectattr("includes_tips")|list %}<span class="block text-xs text-slate-500">less tips <span class="tabular-nums" x-text="view.summary.non_cash.net"></span></span>{% endif %}</p>
+        </div>
+        {% endif %}
       </section>
 
       <section class="{{ card }}" aria-labelledby="pos-h">
@@ -155,6 +163,20 @@
         </div>
       </section>
 
+      {% if not records %}
+      <section class="{{ card }}" aria-labelledby="calc-h">
+        <h2 id="calc-h" class="text-base font-semibold text-slate-900">Nothing is saved</h2>
+        <p class="mt-1 text-sm text-slate-600">This is a calculator for now. Leaving or reloading the page, or switching drawers, clears it.</p>
+        <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
+          <button type="button" x-show="!clearAsk" @click="clearAsk = true" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Clear the sheet…</button>
+          <span x-show="clearAsk" x-cloak class="flex flex-wrap items-center gap-2 text-sm">
+            <span class="text-slate-700">Clear everything typed here?</span>
+            <button type="button" @click="clearSheet()" class="rounded-lg bg-red-600 px-3 py-1 font-medium text-white hover:bg-red-500">Clear it</button>
+            <button type="button" @click="clearAsk = false" class="rounded-lg border border-slate-300 px-3 py-1 hover:bg-slate-50">Keep it</button>
+          </span>
+        </div>
+      </section>
+      {% else %}
       <section class="{{ card }}" aria-labelledby="who-h">
         <h2 id="who-h" class="text-base font-semibold text-slate-900">Counted by</h2>
         <div class="mt-2 space-y-2">
@@ -184,6 +206,7 @@
         <p class="mt-2 text-xs text-slate-500">Finalizing makes the sheet read-only and backs up the cash data.</p>
         {% endif %}
       </section>
+      {% endif %}
     </div>
 
     <aside class="md:col-span-2 lg:sticky lg:top-4 lg:col-span-1" aria-labelledby="summary-h">
@@ -201,7 +224,7 @@
           <div class="mt-1 flex flex-wrap items-center justify-end gap-x-2 text-xs">
             <span class="text-slate-500" x-text="form.float_source === 'entered' && !view.float_locked ? 'Entered' : (view.float_source_label || '')"></span>
             <button type="button" x-show="form.float_source === 'entered' && !readOnly() && !view.float_locked" x-cloak @click="useAutoFloat()"
-                    class="text-indigo-700 hover:underline">Use the float sheet / default</button>
+                    class="text-indigo-700 hover:underline">{{ "Use the float sheet / default" if records else "Use the default float" }}</button>
           </div>
           <p x-show="err('float')" x-cloak x-text="err('float')" class="mt-1 text-right text-xs text-red-700"></p>
           <p x-show="view.float_locked" x-cloak class="mt-1 text-right text-xs text-slate-500">Change it on the first shift change count.</p>
@@ -251,6 +274,14 @@
               </tr>
             </template>
           </tbody>
+          <tfoot x-show="view.summary.tenders.length > 1">
+            <tr class="border-t-2 border-slate-200 font-semibold">
+              <td class="py-1 pr-1">Non-cash total</td>
+              <td class="py-1 text-right tabular-nums" x-text="view.summary.non_cash.pos"></td>
+              <td class="py-1 text-right tabular-nums" x-text="view.summary.non_cash.net"></td>
+              <td class="py-1 text-right"><span class="rounded px-1 py-0.5 text-xs font-semibold tabular-nums ring-1" :class="badge(view.summary.non_cash.status)" x-text="view.summary.non_cash.variance"></span></td>
+            </tr>
+          </tfoot>
         </table>
 
         <dl class="mt-3 space-y-1 text-sm">
@@ -298,9 +329,9 @@
       </div>
     </aside>
 
-    {% include "_cash_log.html" %}
+    {% if records %}{% include "_cash_log.html" %}{% endif %}
   </div>
 
-  {% with reopen_what = "count sheet" %}{% include "_cash_reopen.html" %}{% endwith %}
+  {% if records %}{% with reopen_what = "count sheet" %}{% include "_cash_reopen.html" %}{% endwith %}{% endif %}
 </div>
 {% endblock %}

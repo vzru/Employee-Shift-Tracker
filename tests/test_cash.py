@@ -62,6 +62,7 @@ class TestSettings:
                          "10¢ roll": 500, "5¢ roll": 200}
         assert (s.tolerance, s.mis_tender_threshold, s.day_cutoff) == (0, 100, "06:00")
         assert s.pos_cash_net_of_paid_outs is False
+        assert s.keep_records is False          # only a calculator for now
 
     def test_business_today_uses_cutoff(self, data_dir):
         s = cash.load_settings()
@@ -716,6 +717,9 @@ class TestTerminalsAndCheques:
         assert s["total_deposit"] == "$925.00"
         assert s["deposit_parts"] == [{"name": "Cash", "amount": "$805.00"},
                                       {"name": "Cheques", "amount": "$120.00"}]
+        assert s["non_cash"] == {"pos": "$2,095.50", "actual": "$2,095.50", "net": "$2,095.50",
+                                 "tips": "$0.00", "has_tips": False,
+                                 "variance": "$0.00", "status": "Balanced"}
 
     def test_no_deposit_breakdown_without_a_deposit_tender(self, data_dir):
         s = cash.load_settings()
@@ -756,4 +760,46 @@ class TestTerminalsAndCheques:
         count = dict(zip(head, rows[1]))
         assert (count["Cash deposit"], count["Non-cash in deposit"], count["Bank deposit"]) == (
             "805.00", "120.00", "925.00")
+
+
+class TestCalculator:
+    """Records off: a count is worked out and nothing is written."""
+
+    def test_works_out_without_writing(self, data_dir):
+        sheet, errors = cash.calc_count(D, "bowling", bowling_form())
+        assert errors == {}
+        r = cash.count_result(sheet)
+        assert (r.cash_variance, r.total_deposit) == (0, 92500)
+        assert (sheet.float_amount, sheet.float_source) == (20000, FROM_DEFAULT)
+        assert list(data_dir.iterdir()) == []      # no cash folder, no names, nothing
+
+    def test_uses_the_current_settings(self, data_dir):
+        sheet, _ = cash.calc_count(D, "bar1", example_a_form())
+        assert [t.name for t in sheet.snapshot.tenders] == [
+            "Interac", "Cheques", "Gift certificates", "Booking deposits"]
+
+    def test_typed_float_and_bad_fields(self, data_dir):
+        sheet, errors = cash.calc_count(D, "bar1", example_a_form(float_source=ENTERED, float="150",
+                                                                  pos_cash="85.555"))
+        assert sheet.float_amount == 15000
+        assert errors == {"pos_cash": "Use at most 2 decimal places"}
+
+    def test_unknown_or_inactive_drawer(self, data_dir):
+        with pytest.raises(cash.CashError):
+            cash.calc_count(D, "nope", {})
+        s = cash.load_settings()
+        s.drawers[1].active = False
+        cash.save_settings(s)
+        with pytest.raises(cash.CashError):
+            cash.calc_count(D, "bar1", {})
+
+    def test_no_automatic_backups(self, data_dir):
+        from app import cash_backup
+        cash.save_count(D, "bar1", example_a_form(), 0)    # data from before
+        assert cash_backup.backup_quietly("start") is None
+        assert cash_backup.list_backups() == []
+        s = cash.load_settings()
+        s.keep_records = True
+        cash.save_settings(s)
+        assert cash_backup.backup_quietly("start") is not None
 

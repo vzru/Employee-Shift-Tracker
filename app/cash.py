@@ -520,6 +520,16 @@ def count_view(sheet: CountSheet, shifts: list[ShiftCount] = ()) -> dict:
             "pos": f(out.pos), "actual": f(out.actual), "tips": f(out.tips),
             "net": f(out.net_actual), "variance": signed(out.variance), "status": out.status,
         })
+    non_cash_variance = sum(out.variance for out in r.tenders)
+    non_cash = {
+        "pos": f(sum(out.pos for out in r.tenders)),
+        "actual": f(sum(out.actual for out in r.tenders)),
+        "net": f(sum(out.net_actual for out in r.tenders)),
+        "tips": f(sum(out.tips for out in r.tenders)),
+        "has_tips": any(t.includes_tips for t in snap.tenders),
+        "variance": signed(non_cash_variance),
+        "status": cc.variance_status(non_cash_variance, snap.tolerance),
+    }
     # What goes in the deposit bag, when that's more than the cash.
     deposit_parts = []
     if any(out.in_deposit for out in r.tenders):
@@ -545,7 +555,7 @@ def count_view(sheet: CountSheet, shifts: list[ShiftCount] = ()) -> dict:
             "pos_net": snap.pos_cash_net_of_paid_outs,
             "expected_cash": f(r.expected_cash),
             "cash_variance": signed(r.cash_variance), "cash_status": r.cash_status,
-            "tenders": tenders,
+            "tenders": tenders, "non_cash": non_cash,
             "pos_tender_sum": f(r.pos_tender_sum), "pos_grand_total": f(r.pos_grand_total),
             "pos_check": signed(r.pos_check), "pos_check_ok": r.pos_check == 0,
             "cash_collected": f(r.cash_collected), "total_collected": f(r.total_collected),
@@ -738,6 +748,19 @@ def apply_count_form(sheet: CountSheet, form: dict, auto_float: tuple[int, str])
     sheet.second_person = _text(form.get("second_person"), MAX_NAME)
     sheet.notes = _text(form.get("notes"), MAX_NOTE)
     return rd.errors
+
+
+def calc_count(d: date, drawer_id: str, form: dict) -> tuple[CountSheet, dict[str, str]]:
+    """The calculator (keep_records off): a fresh count sheet from the
+    current settings with the typed form on it, worked out and never
+    written anywhere. The float is the drawer's default unless typed."""
+    settings = load_settings()
+    drawer = drawer_by_id(settings, drawer_id)
+    if drawer is None or not drawer.active:
+        raise CashError("That drawer isn't set up. Reload the page.")
+    sheet = new_count_sheet(d, drawer, settings)
+    errors = apply_count_form(sheet, form, (drawer.default_float, FROM_DEFAULT))
+    return sheet, errors
 
 
 def apply_shift_form(sh: ShiftCount, form: dict, auto_float: tuple[int, str], first: bool,
@@ -1659,6 +1682,7 @@ def settings_from_form(data: dict, current: CashSettings) -> tuple[Optional[Cash
         return new + [x.model_copy(update={"active": False}) for x in old if x.id not in ids]
 
     return CashSettings(
+        keep_records=bool(data.get("keep_records")),
         denominations=keep_missing(denoms, current.denominations),
         drawers=keep_missing(drawers, current.drawers),
         tenders=keep_missing(tenders, current.tenders),
@@ -1682,6 +1706,7 @@ def settings_form(settings: CashSettings) -> dict:
     """Settings as the settings page edits them (money as typed text)."""
     p = cc.plain_dollars
     return {
+        "keep_records": settings.keep_records,
         "day_cutoff": settings.day_cutoff,
         "pos_cash_net_of_paid_outs": settings.pos_cash_net_of_paid_outs,
         "tolerance": p(settings.tolerance),
@@ -1714,7 +1739,9 @@ in CENTS (20000 = $200.00).
 
 settings.json         drawers, payment types ("tenders"), cash line-item
                       categories (TO_SAFE, SPENT, CASH_IN), denominations,
-                      tolerance, mis-tender threshold, business-day cutoff.
+                      tolerance, mis-tender threshold, business-day cutoff,
+                      and "keep_records" (off: the Cash tab is only a
+                      calculator and no sheets are written).
 names.json            names typed on earlier sheets (for suggestions).
 <YYYY>/<date>.json    one business date: {"floats": {drawer id: sheet},
                       "counts": {drawer id: sheet}, "shifts": {drawer id:

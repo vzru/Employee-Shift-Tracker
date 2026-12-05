@@ -192,7 +192,9 @@ cash/<YYYY>/<YYYY-MM-DD>.json holds one business date's float sheets, count
 sheets and shift change counts. cash/README.md describes them in full.
 cash-backups/ holds zipped backups of the cash folder (made when the app
 starts, after each count sheet is finalized or shift change count is signed
-off, and when it closes; newest 90 kept). The daily backups of this whole folder leave cash-backups/ out.
+off, and when it closes; newest 90 kept). While Cash settings' "Keep
+records" is off the Cash tab is only a calculator: it writes no sheets and
+makes no backups. The daily backups of this whole folder leave cash-backups/ out.
 
 ## Reminder
 Payroll figures produced by the app are configurable ESTIMATES, not legal or

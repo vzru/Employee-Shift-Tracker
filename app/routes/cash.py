@@ -23,11 +23,11 @@ from datetime import date, timedelta
 from typing import Optional
 from urllib.parse import quote, quote_plus
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 
 from .. import audit, cash, cash_backup, cash_calc as cc, paths, security
-from ..cash_models import ENTERED, FINAL, TenderEntry, TerminalAmount
+from ..cash_models import ENTERED, FINAL, CashDay, TenderEntry, TerminalAmount
 from ..deps import _RedirectException, redirect, require_admin, templates
 
 router = APIRouter()
@@ -54,6 +54,21 @@ async def require_staff_cash(request: Request) -> str:
         raise _RedirectException(_login_url(request))
     audit.signed_in_as.set(role)
     return role
+
+
+CALC_ONLY_MESSAGE = ("Saving is turned off: the Cash tab is only a calculator for now "
+                     "(Cash settings, Keep records). Reload the page.")
+
+
+def records_on(request: Request) -> None:
+    """For everything that saves sheets or reads saved ones. While records
+    are off (the Cash tab is only a calculator), a page goes to the count
+    calculator and a write is refused."""
+    if cash.load_settings().keep_records:
+        return
+    if request.method == "GET":
+        raise _RedirectException("/cash/count")
+    raise HTTPException(409, CALC_ONLY_MESSAGE)
 
 
 def _parse_date(text: Optional[str], default: date) -> date:
@@ -132,7 +147,7 @@ def _cash_context(request: Request, settings, section: str) -> dict:
     role = _role(request)
     return {"role": role, "signed_in": bool(role), "is_admin": role == security.ADMIN,
             "section": section, "business_today": cash.business_today(settings),
-            "login_url": _login_url(request)}
+            "login_url": _login_url(request), "records": settings.keep_records}
 
 
 # --- Home --------------------------------------------------------------------
@@ -140,6 +155,8 @@ def _cash_context(request: Request, settings, section: str) -> dict:
 @router.get("/cash")
 def cash_home(request: Request, ok: str | None = None, err: str | None = None):
     settings = cash.load_settings()
+    if not settings.keep_records:
+        return redirect("/cash/count")
     today = cash.business_today(settings)
     d = _parse_date(request.query_params.get("date"), today)
     info = cash_backup.last_export()
@@ -176,7 +193,7 @@ def _pick(settings, day, drawer_id: str, kind: str):
     return drawer_id, name, sheet, drawer
 
 
-@router.get("/cash/float")
+@router.get("/cash/float", dependencies=[Depends(records_on)])
 def float_page(request: Request, drawer: str = ""):
     settings = cash.load_settings()
     d = _parse_date(request.query_params.get("date"), cash.business_today(settings) + timedelta(days=1))
@@ -207,7 +224,7 @@ def float_page(request: Request, drawer: str = ""):
     })
 
 
-@router.post("/cash/float/save")
+@router.post("/cash/float/save", dependencies=[Depends(records_on)])
 async def float_save(request: Request):
     body = await _json_body(request)
     d = _body_date(body)
@@ -225,7 +242,7 @@ async def float_save(request: Request):
             "saved_at": _saved_at()}
 
 
-@router.post("/cash/float/move")
+@router.post("/cash/float/move", dependencies=[Depends(records_on)])
 async def float_move(request: Request):
     body = await _json_body(request)
     d, new_d = _body_date(body), _body_date(body, "new_date")
@@ -254,6 +271,8 @@ def _log_rows(sheet) -> list[dict]:
 def count_page(request: Request, drawer: str = "", err: str | None = None):
     settings = cash.load_settings()
     d = _parse_date(request.query_params.get("date"), cash.business_today(settings))
+    if not settings.keep_records:
+        return _calc_page(request, settings, d, drawer)
     day = cash.load_day(d)
     picked = _pick(settings, day, drawer, "count")
     ctx = _cash_context(request, settings, "count")
@@ -293,6 +312,57 @@ def count_page(request: Request, drawer: str = "", err: str | None = None):
     })
 
 
+def _calc_page(request: Request, settings, d: date, drawer: str):
+    """The count page as a calculator: always a blank sheet from the
+    current settings, worked out as it's typed and never saved."""
+    ctx = _cash_context(request, settings, "count")
+    picked = _pick(settings, CashDay(), drawer, "count")
+    if picked is None:
+        return templates.TemplateResponse(request, "cash_missing.html", {
+            **ctx, "what": "count sheet", "d": d}, status_code=404)
+    did, name, _, drawer_obj = picked
+    sheet = cash.new_count_sheet(d, drawer_obj, settings)
+    snap = sheet.snapshot
+    tabs = [{**t, "status": ""} for t in _tabs(settings, CashDay(), d, "count")]
+    return templates.TemplateResponse(request, "cash_count.html", {
+        **ctx, "d": d, "label": cash.long_date(d), "drawer_id": did, "drawer_name": name,
+        "tabs": tabs, "steps": None, "can_move": False, "err": None, "saved": False,
+        "sheet": sheet, "final": False, "status": "",
+        "groups": cash.denomination_groups(snap.denominations),
+        "categories": snap.categories, "tenders": snap.tenders,
+        "terminals": {t.id: cash.tender_terminals(t, snap) for t in snap.tenders},
+        "line_types": [(t, cc.LINE_TYPE_LABELS[t]) for t in cc.LINE_TYPES],
+        "names": [], "log": [], "pos_net_note": snap.pos_cash_net_of_paid_outs,
+        "cfg": {
+            "date": d.isoformat(), "drawer": did, "rev": 0, "final": False, "calcOnly": True,
+            "form": cash.count_form(sheet), "view": cash.count_view(sheet),
+            "categories": [{"id": c.id, "name": c.name, "type": c.type} for c in snap.categories],
+            "lineTypes": {t: cc.LINE_TYPE_LABELS[t] for t in cc.LINE_TYPES},
+            "saveUrl": "/cash/count/calc", "pageUrl": "/cash/count",
+            "loginUrl": ctx["login_url"], "signedIn": bool(_role(request)),
+        },
+    })
+
+
+@router.post("/cash/count/calc")
+async def count_calc(request: Request):
+    """Work out a count as typed, without saving anything."""
+    body = await _json_body(request)
+    d = _body_date(body)
+    if d is None:
+        return _error("Choose a business date.")
+    form = body.get("form") if isinstance(body.get("form"), dict) else {}
+    try:
+        sheet, errors = cash.calc_count(d, str(body.get("drawer") or ""), form)
+    except cash.CashError as e:
+        return _error(str(e))
+    out = {"ok": True, "rev": 0, "errors": errors, "view": cash.count_view(sheet),
+           "status": sheet.status, "saved_at": ""}
+    if sheet.float_source != ENTERED:
+        out["float_text"] = cc.plain_dollars(sheet.float_amount)
+    return out
+
+
 async def _count_write(request: Request, finalize: bool):
     body = await _json_body(request)
     d = _body_date(body)
@@ -322,17 +392,17 @@ async def _count_write(request: Request, finalize: bool):
     return out
 
 
-@router.post("/cash/count/save")
+@router.post("/cash/count/save", dependencies=[Depends(records_on)])
 async def count_save(request: Request):
     return await _count_write(request, finalize=False)
 
 
-@router.post("/cash/count/finalize")
+@router.post("/cash/count/finalize", dependencies=[Depends(records_on)])
 async def count_finalize(request: Request):
     return await _count_write(request, finalize=True)
 
 
-@router.post("/cash/count/reopen")
+@router.post("/cash/count/reopen", dependencies=[Depends(records_on)])
 async def count_reopen(request: Request):
     role = _role(request)
     if not role:
@@ -350,7 +420,7 @@ async def count_reopen(request: Request):
     return {"ok": True}
 
 
-@router.post("/cash/count/move")
+@router.post("/cash/count/move", dependencies=[Depends(records_on)])
 async def count_move(request: Request):
     body = await _json_body(request)
     d, new_d = _body_date(body), _body_date(body, "new_date")
@@ -364,7 +434,7 @@ async def count_move(request: Request):
     return {"ok": True, "url": f"/cash/count?date={new_d.isoformat()}&drawer={quote_plus(drawer_id)}"}
 
 
-@router.get("/cash/count/print")
+@router.get("/cash/count/print", dependencies=[Depends(records_on)])
 def count_print(request: Request, drawer: str = ""):
     settings = cash.load_settings()
     d = _parse_date(request.query_params.get("date"), cash.business_today(settings))
@@ -410,7 +480,7 @@ def _tender_items(sheet) -> dict[str, list[tuple[str, str]]]:
 
 # --- Shift change counts -----------------------------------------------------
 
-@router.post("/cash/shift/new")
+@router.post("/cash/shift/new", dependencies=[Depends(records_on)])
 def shift_new(request: Request, date_: str = Form("", alias="date"), drawer: str = Form("")):
     """Start the drawer's next shift change count (or open the one that
     isn't signed off yet), then go to it."""
@@ -425,7 +495,7 @@ def shift_new(request: Request, date_: str = Form("", alias="date"), drawer: str
                     f"&id={quote_plus(sh.id)}")
 
 
-@router.get("/cash/shift")
+@router.get("/cash/shift", dependencies=[Depends(records_on)])
 def shift_page(request: Request, drawer: str = "", id: str = ""):
     settings = cash.load_settings()
     d = _parse_date(request.query_params.get("date"), cash.business_today(settings))
@@ -492,17 +562,17 @@ async def _shift_write(request: Request, finalize: bool):
     return out
 
 
-@router.post("/cash/shift/save")
+@router.post("/cash/shift/save", dependencies=[Depends(records_on)])
 async def shift_save(request: Request):
     return await _shift_write(request, finalize=False)
 
 
-@router.post("/cash/shift/finalize")
+@router.post("/cash/shift/finalize", dependencies=[Depends(records_on)])
 async def shift_finalize(request: Request):
     return await _shift_write(request, finalize=True)
 
 
-@router.post("/cash/shift/reopen")
+@router.post("/cash/shift/reopen", dependencies=[Depends(records_on)])
 async def shift_reopen(request: Request):
     role = _role(request)
     if not role:
@@ -521,7 +591,7 @@ async def shift_reopen(request: Request):
     return {"ok": True}
 
 
-@router.post("/cash/shift/delete")
+@router.post("/cash/shift/delete", dependencies=[Depends(records_on)])
 async def shift_delete(request: Request):
     body = await _json_body(request)
     d = _body_date(body)
@@ -537,7 +607,7 @@ async def shift_delete(request: Request):
 
 # --- Daily summary, history (manager or admin) --------------------------------
 
-@router.get("/cash/summary")
+@router.get("/cash/summary", dependencies=[Depends(records_on)])
 def daily_summary(request: Request, _: str = Depends(require_staff_cash)):
     settings = cash.load_settings()
     d = _parse_date(request.query_params.get("date"), cash.business_today(settings))
@@ -560,7 +630,7 @@ def _history_filters(request: Request, settings) -> dict:
     return {"start": start, "end": end, "drawer": drawer, "kind": kind}
 
 
-@router.get("/cash/history")
+@router.get("/cash/history", dependencies=[Depends(records_on)])
 def history_page(request: Request, _: str = Depends(require_staff_cash)):
     settings = cash.load_settings()
     f = _history_filters(request, settings)
@@ -574,7 +644,7 @@ def history_page(request: Request, _: str = Depends(require_staff_cash)):
     })
 
 
-@router.get("/cash/history.csv")
+@router.get("/cash/history.csv", dependencies=[Depends(records_on)])
 def history_csv(request: Request, _: str = Depends(require_staff_cash)):
     settings = cash.load_settings()
     f = _history_filters(request, settings)
@@ -587,7 +657,7 @@ def history_csv(request: Request, _: str = Depends(require_staff_cash)):
 
 # --- Backups (manager or admin) ----------------------------------------------
 
-@router.get("/cash/backups")
+@router.get("/cash/backups", dependencies=[Depends(records_on)])
 def backups_page(request: Request, ok: str | None = None, err: str | None = None,
                  _: str = Depends(require_staff_cash)):
     settings = cash.load_settings()
@@ -609,7 +679,7 @@ def _back_to_backups(ok: str = "", err: str = ""):
     return redirect("/cash/backups?ok=" + quote_plus(ok))
 
 
-@router.post("/cash/backups/export")
+@router.post("/cash/backups/export", dependencies=[Depends(records_on)])
 def backups_export(folder: str = Form(""), _: str = Depends(require_staff_cash)):
     try:
         target = cash_backup.export_to_folder(folder)
@@ -618,7 +688,7 @@ def backups_export(folder: str = Form(""), _: str = Depends(require_staff_cash))
     return _back_to_backups(ok=f"Backup saved to {target}")
 
 
-@router.get("/cash/backups/download")
+@router.get("/cash/backups/download", dependencies=[Depends(records_on)])
 def backups_download(_: str = Depends(require_staff_cash)):
     try:
         data = cash_backup.export_bytes()
@@ -631,14 +701,14 @@ def backups_download(_: str = Depends(require_staff_cash)):
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
-@router.post("/cash/backups/now")
+@router.post("/cash/backups/now", dependencies=[Depends(records_on)])
 def backups_now(_: str = Depends(require_staff_cash)):
     made = cash_backup.backup_quietly("manual")
     return _back_to_backups(ok="Backup made" if made else
                             "Nothing new to back up: the newest backup already has it all")
 
 
-@router.post("/cash/backups/restore")
+@router.post("/cash/backups/restore", dependencies=[Depends(records_on)])
 async def backups_restore(name: str = Form(""), confirm: str = Form(""),
                           upload: UploadFile | None = File(None),
                           _: str = Depends(require_staff_cash)):

@@ -70,7 +70,11 @@ class LineCategory(BaseModel):
 
 
 class CashSettings(BaseModel):
-    """Lists are kept in their display order."""
+    """Lists are kept in their display order. With keep_records off the Cash
+    tab is only a calculator: a count is worked out as it's typed and
+    nothing is saved (no float sheets, shift change counts, sign-offs,
+    history, daily summary or backups)."""
+    keep_records: bool = False
     denominations: list[Denomination] = Field(default_factory=list)
     drawers: list[Drawer] = Field(default_factory=list)
     tenders: list[Tender] = Field(default_factory=list)

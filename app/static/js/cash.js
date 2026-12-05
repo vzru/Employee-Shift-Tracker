@@ -1,6 +1,8 @@
 /*
  * Cash tab: the float sheet, count sheet and shift change count pages
- * (saved as you type) and the cash settings page.
+ * (saved as you type) and the cash settings page. With records off
+ * (cfg.calcOnly) the count page is only a calculator: the server works out
+ * each change and saves nothing.
  *
  * The browser never does money math. Every change sends the whole form, as
  * typed, to the server, which reads it with app/cash_calc.py (integer cents)
@@ -84,10 +86,20 @@ function cashAutosave(cfg) {
     inFlight: false,
     dirty: false,
     busy: false,
+    touched: false,     // the calculator: something has been typed
 
     init() {
       cashKeys(this.$el);
+      if (cfg.calcOnly) this.blankBeforeLinks();
       window.addEventListener('beforeunload', (ev) => {
+        if (cfg.calcOnly) {
+          // Nothing is saved, so leaving loses what was typed.
+          if (this.touched) {
+            ev.preventDefault();
+            ev.returnValue = '';
+          }
+          return;
+        }
         if (this.dirty || this.inFlight) {
           this.save();
           ev.preventDefault();
@@ -95,12 +107,49 @@ function cashAutosave(cfg) {
         }
       });
     },
+    /*
+     * The calculator saves nothing, but a browser can keep what was typed in
+     * its own form history when the page goes away: Edge's "Save and fill
+     * basic info" does, whatever autocomplete says. For a link on the page
+     * that's avoidable: it asks, empties the fields, then goes, and Edge
+     * keeps nothing (tested). A reload, Back or closing the window is up to
+     * the browser: only turning that Edge setting off stops it (see README).
+     * Back to a page kept in the browser's cache shows a blank sheet.
+     */
+    blankBeforeLinks() {
+      const blankFields = () => {
+        for (const el of document.querySelectorAll('input, textarea')) {
+          if (!['checkbox', 'radio', 'hidden', 'button', 'submit'].includes(el.type)) el.value = '';
+        }
+      };
+      window.addEventListener('pageshow', (ev) => {
+        if (ev.persisted) {
+          this.touched = false;
+          window.location.reload();
+        }
+      });
+      document.addEventListener('click', (ev) => {
+        const a = ev.target instanceof Element ? ev.target.closest('a[href]') : null;
+        if (!a || ev.defaultPrevented || ev.button !== 0 || ev.ctrlKey || ev.metaKey
+            || ev.shiftKey || ev.altKey || (a.target && a.target !== '_self')) return;
+        ev.preventDefault();
+        if (this.touched && !window.confirm('Leave this count? Nothing is saved, '
+            + 'so the numbers typed here will be cleared.')) return;
+        clearTimeout(this.timer);
+        this.touched = false;           // no second "leave site?" question
+        this.dirty = false;
+        blankFields();
+        window.location.href = a.href;
+      }, true);
+    },
+
     readOnly() { return false; },
     err(key) { return this.errors[key] || ''; },
     badge(status) { return cashBadge(status); },
 
     changed() {
       if (this.readOnly() || this.state === 'conflict') return;
+      this.touched = true;
       this.dirty = true;
       this.state = 'pending';
       clearTimeout(this.timer);
@@ -139,15 +188,18 @@ function cashAutosave(cfg) {
           body: JSON.stringify(body),
         });
       } catch (e) {
-        const err = new Error("Couldn't reach the app, so the last changes aren't saved yet. "
-          + 'They stay on this page and are saved as soon as it answers.');
+        const err = new Error(cfg.calcOnly
+          ? "Couldn't reach the app to work out the totals. Trying again…"
+          : "Couldn't reach the app, so the last changes aren't saved yet. "
+            + 'They stay on this page and are saved as soon as it answers.');
         err.offline = true;
         throw err;
       }
       let out = {};
       try { out = await r.json(); } catch (e) { /* not JSON */ }
       if (!r.ok) {
-        const err = new Error(out.error || 'That change could not be saved.');
+        const detail = typeof out.detail === 'string' ? out.detail : '';
+        const err = new Error(out.error || detail || 'That change could not be saved.');
         err.out = out;
         err.status = r.status;
         throw err;
@@ -188,6 +240,17 @@ function cashAutosave(cfg) {
     },
 
     statusText() {
+      if (cfg.calcOnly) {
+        switch (this.state) {
+          case 'new':
+          case 'idle':
+          case 'saved': return 'Calculator: nothing is saved';
+          case 'pending':
+          case 'saving': return 'Working it out…';
+          case 'invalid': return 'Check the fields marked in red';
+          default: return this.message;
+        }
+      }
       switch (this.state) {
         case 'new': return 'Nothing saved yet';
         case 'idle': return 'Saved';
@@ -345,7 +408,22 @@ function cashSetErrors(sheet, errs) {
 }
 
 function countSheet(cfg) {
+  const blankForm = JSON.stringify(cfg.form);
+  const blankView = JSON.stringify(cfg.view);
   return Object.assign(cashSheet(cfg), {
+    // The calculator: back to a blank sheet.
+    clearAsk: false,
+    async clearSheet() {
+      await this.flush();
+      this.form = JSON.parse(blankForm);
+      this.view = JSON.parse(blankView);
+      this.errors = {};
+      this.dirty = false;
+      this.touched = false;
+      this.clearAsk = false;
+      this.state = 'new';
+      window.scrollTo(0, 0);
+    },
     addItem(tid) {
       this.form.tenders[tid].items.push({ id: cashNewId(), ref: '', amount: '' });
       this.changed();

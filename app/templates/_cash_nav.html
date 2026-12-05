@@ -1,6 +1,8 @@
 {#- The Cash tab's sections. Building floats and counting need no login;
     the daily summary, history and backups need the manager or admin
-    password (marked "sign in" until then); settings are the admin's. -#}
+    password (marked "sign in" until then); settings are the admin's.
+    With records off it's only the count calculator. -#}
+{% if records %}
 {% set items = [
   ("home", "/cash", "Overview", False),
   ("float", "/cash/float", "Float sheets", False),
@@ -8,7 +10,11 @@
   ("summary", "/cash/summary", "Daily summary", True),
   ("history", "/cash/history", "History", True),
   ("backups", "/cash/backups", "Backups", True),
-] + ([("settings", "/admin/settings/cash", "Settings", True)] if is_admin else []) %}
+] %}
+{% else %}
+{% set items = [("count", "/cash/count", "Cash count", False)] %}
+{% endif %}
+{% set items = items + ([("settings", "/admin/settings/cash", "Settings", True)] if is_admin else []) %}
 <nav class="-mt-2 mb-5 flex gap-1 overflow-x-auto border-b border-slate-200 text-sm print:hidden" aria-label="Cash sections">
   {% for key, href, text, locked in items %}
   <a href="{{ href }}"
@@ -19,7 +25,7 @@
     {% endif %}
   </a>
   {% endfor %}
-  {% if signed_in %}
+  {% if records and signed_in %}
   <span class="ml-auto self-center whitespace-nowrap px-2 text-xs text-slate-500">Signed in as {{ 'admin' if is_admin else 'manager' }}</span>
   {% endif %}
 </nav>
