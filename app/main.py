@@ -18,13 +18,14 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import backup, datainfo, paths, security, singleton, storage
+from . import backup, cash_backup, datainfo, paths, security, singleton, storage
 from .deps import _RedirectException, redirect
 from .routes import admin as admin_routes
 from .routes import kiosk as kiosk_routes
 from .routes import schedule as schedule_routes
 from .routes import schedule_setup as schedule_setup_routes
 from .routes import attendance as attendance_routes
+from .routes import cash as cash_routes
 
 # Loopback only; the port is chosen at runtime (see run()).
 HOST = "127.0.0.1"
@@ -35,6 +36,10 @@ PREFERRED_PORTS = [8765, 8766, 8767, 8000, 8080]
 # window: the admin is logged out only after this many seconds with no request
 # from their browser. The kiosk has no session, so it's unaffected.
 SESSION_IDLE_SECONDS = 30 * 60
+
+CASH_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+            "form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
 
 
 def create_app() -> FastAPI:
@@ -71,6 +76,19 @@ def create_app() -> FastAPI:
     app.include_router(schedule_routes.router)
     app.include_router(schedule_setup_routes.router)
     app.include_router(attendance_routes.router)
+    app.include_router(cash_routes.router)
+
+    # The Cash pages are open without a login, so they get a strict
+    # content policy: nothing may be loaded from or sent anywhere but this
+    # app. (Alpine.js needs 'unsafe-eval' for its x- expressions.)
+    @app.middleware("http")
+    async def _cash_csp(request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if path == "/cash" or path.startswith(("/cash/", "/admin/settings/cash")):
+            response.headers.setdefault("Content-Security-Policy", CASH_CSP)
+        return response
+
     return app
 
 
@@ -149,6 +167,8 @@ def run() -> None:
     print(f"Data folder: {paths.data_dir()}")
     print("Close this window to stop the server.")
     backup.start_daily_backup_thread()
+    cash_backup.backup_quietly("start")
+    cash_backup.install_quit_backup()
     _open_browser_when_ready(url)
     uvicorn.run(app, host=HOST, port=port, log_level="warning")
 

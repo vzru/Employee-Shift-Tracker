@@ -80,7 +80,10 @@ def ensure_daily_backup() -> None:
         if last_backup_date(root) != today:
             dest = root / f"backup-{today.isoformat()}"
             if not dest.exists():
-                shutil.copytree(paths.data_dir(), dest)
+                # The Cash tab keeps its own backups (app/cash_backup.py);
+                # copying those zips every day would only fill the disk.
+                shutil.copytree(paths.data_dir(), dest,
+                                ignore=shutil.ignore_patterns(paths.cash_backups_dir().name))
         _prune(root)
 
 

@@ -1,0 +1,210 @@
+"""
+Data models for the closing count sheets and float sheets (the Cash tab).
+
+All money is integer cents. Settings (data/cash/settings.json) hold the
+drawers, the non-cash payment types ("tenders"), the cash line-item
+categories and the denominations. Each sheet takes a SNAPSHOT of the
+settings it uses when it is created, so changing a setting later never
+alters a saved sheet. Sheets are filed one JSON file per business date
+(data/cash/<YYYY>/<YYYY-MM-DD>.json), holding that date's float sheets and
+count sheets keyed by drawer id.
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from pydantic import BaseModel, Field
+
+BILL, COIN, ROLL = "bill", "coin", "roll"
+DENOM_KINDS = (BILL, COIN, ROLL)
+
+DRAFT, FINAL = "draft", "final"
+
+# Where a count sheet's float came from.
+FROM_FLOAT_SHEET, FROM_DEFAULT, ENTERED = "float_sheet", "default", "entered"
+
+
+class Denomination(BaseModel):
+    id: str
+    label: str              # "$20", "25¢", "$2 roll"
+    value: int              # cents; a roll's value is the whole roll
+    kind: str = BILL        # bill | coin | roll
+    active: bool = True
+
+
+class Drawer(BaseModel):
+    id: str
+    name: str
+    default_float: int = 0                                  # cents
+    default_mix: dict[str, int] = Field(default_factory=dict)  # denomination id -> quantity
+    active: bool = True
+
+
+class Tender(BaseModel):
+    """A non-cash payment type: Interac, credit card, gift certificates..."""
+    id: str
+    name: str
+    itemized: bool = False        # actual = sum of item rows (reference + amount)
+    includes_tips: bool = False   # the actual amount includes tips (a tips field)
+    active: bool = True
+
+
+class LineCategory(BaseModel):
+    """A kind of cash line item: TO_SAFE, SPENT or CASH_IN (see cash_calc)."""
+    id: str
+    name: str
+    type: str
+    active: bool = True
+
+
+class CashSettings(BaseModel):
+    """Lists are kept in their display order."""
+    denominations: list[Denomination] = Field(default_factory=list)
+    drawers: list[Drawer] = Field(default_factory=list)
+    tenders: list[Tender] = Field(default_factory=list)
+    categories: list[LineCategory] = Field(default_factory=list)
+    pos_cash_net_of_paid_outs: bool = False
+    tolerance: int = 0                  # cents; |variance| up to this is Balanced
+    mis_tender_threshold: int = 100     # cents
+    day_cutoff: str = "06:00"           # before this time it's still yesterday's business date
+
+
+# --- Snapshots ---------------------------------------------------------------
+
+class FloatSnapshot(BaseModel):
+    drawer_name: str
+    target: int
+    denominations: list[Denomination]
+    default_mix: dict[str, int] = Field(default_factory=dict)
+
+
+class CountSnapshot(BaseModel):
+    drawer_name: str
+    default_float: int
+    denominations: list[Denomination]
+    tenders: list[Tender]
+    categories: list[LineCategory]
+    pos_cash_net_of_paid_outs: bool
+    tolerance: int
+    mis_tender_threshold: int
+    day_cutoff: str
+
+
+# --- Sheets ------------------------------------------------------------------
+
+class FloatSheet(BaseModel):
+    drawer_id: str
+    business_date: str                          # YYYY-MM-DD the float is FOR
+    snapshot: FloatSnapshot
+    counts: dict[str, int] = Field(default_factory=dict)   # denomination id -> quantity
+    built_by: str = ""
+    notes: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+    rev: int = 0                                # bumped on every save (stale-tab check)
+
+
+class LineItem(BaseModel):
+    id: str
+    category_id: str
+    amount: int = 0
+    note: str = ""
+    time: str = ""          # "HH:MM"
+
+
+class TenderItem(BaseModel):
+    id: str
+    ref: str = ""           # certificate #, booking name or #
+    amount: int = 0
+
+
+class TenderEntry(BaseModel):
+    pos: int = 0
+    actual: int = 0         # ignored for an itemized tender (sum of items)
+    tips: int = 0           # ignored unless the tender includes tips
+    items: list[TenderItem] = Field(default_factory=list)
+
+
+class LogEntry(BaseModel):
+    """One line of a count sheet's edit log. kind: reopened | change |
+    finalized | moved. Changes are only logged while a sheet is reopened."""
+    ts: str
+    kind: str
+    key: str = ""           # stable field key, to merge repeated edits of one field
+    field: str = ""         # what changed, for people
+    old: str = ""
+    new: str = ""
+    reason: str = ""
+    by: str = ""            # "admin", "manager" or "" (not signed in)
+
+
+class CountSheet(BaseModel):
+    drawer_id: str
+    business_date: str
+    snapshot: CountSnapshot
+    status: str = DRAFT
+    float_amount: int = 0
+    float_source: str = FROM_DEFAULT
+    counts: dict[str, int] = Field(default_factory=dict)
+    line_items: list[LineItem] = Field(default_factory=list)
+    pos_cash: int = 0
+    pos_grand_total: int = 0
+    tenders: dict[str, TenderEntry] = Field(default_factory=dict)
+    counted_by: str = ""
+    second_person: str = ""
+    notes: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+    finalized_at: Optional[str] = None
+    reopen_reason: str = ""     # set while reopened; changes are logged with it
+    summary: Optional[dict] = None  # the computed results, stored when finalized
+    log: list[LogEntry] = Field(default_factory=list)
+    rev: int = 0
+
+
+class CashDay(BaseModel):
+    floats: dict[str, FloatSheet] = Field(default_factory=dict)   # drawer id -> sheet
+    counts: dict[str, CountSheet] = Field(default_factory=dict)
+
+
+# --- Seed settings -----------------------------------------------------------
+
+def default_denominations() -> list[Denomination]:
+    """Canadian money, no pennies. Rolls are entered as a number of rolls."""
+    rows = [
+        ("b100", "$100", 10000, BILL), ("b50", "$50", 5000, BILL), ("b20", "$20", 2000, BILL),
+        ("b10", "$10", 1000, BILL), ("b5", "$5", 500, BILL),
+        ("c2", "$2", 200, COIN), ("c1", "$1", 100, COIN), ("c025", "25¢", 25, COIN),
+        ("c010", "10¢", 10, COIN), ("c005", "5¢", 5, COIN),
+        ("r2", "$2 roll", 5000, ROLL), ("r1", "$1 roll", 2500, ROLL),
+        ("r025", "25¢ roll", 1000, ROLL), ("r010", "10¢ roll", 500, ROLL),
+        ("r005", "5¢ roll", 200, ROLL),
+    ]
+    return [Denomination(id=i, label=l, value=v, kind=k) for i, l, v, k in rows]
+
+
+def default_settings() -> CashSettings:
+    """First-run settings. The drawers and floats are placeholders to change."""
+    from .cash_calc import CASH_IN, SPENT, TO_SAFE
+    return CashSettings(
+        denominations=default_denominations(),
+        drawers=[
+            Drawer(id="bar1", name="Bar 1", default_float=20000),
+            Drawer(id="bar2", name="Bar 2", default_float=20000),
+            Drawer(id="bowling", name="Bowling", default_float=20000),
+        ],
+        tenders=[
+            Tender(id="interac", name="Interac"),
+            Tender(id="credit", name="Credit card"),
+            Tender(id="gift", name="Gift certificates", itemized=True),
+            Tender(id="booking", name="Booking deposits", itemized=True),
+        ],
+        categories=[
+            LineCategory(id="drop", name="Cash drop to safe", type=TO_SAFE),
+            LineCategory(id="tips", name="Tip payout", type=SPENT),
+            LineCategory(id="paidout", name="Paid-out / petty cash", type=SPENT),
+            LineCategory(id="other", name="Other cash out", type=SPENT),
+            LineCategory(id="change", name="Change added from safe", type=CASH_IN),
+        ],
+    )

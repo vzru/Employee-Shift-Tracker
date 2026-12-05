@@ -222,7 +222,75 @@ payroll export.
   entire `/data` folder is written once per calendar day to BOTH
   `%TEMP%\EmployeeShiftTrackerBackups\` and
   `%LOCALAPPDATA%\EmployeeShiftTracker\backups\` (the latter survives Windows
-  temp cleanup). The newest 14 snapshots are kept per location.
+  temp cleanup). The newest 14 snapshots are kept per location. (They leave
+  out `data/cash-backups/`, which the Cash tab manages itself.)
+- **Cash tab:** closing count sheets and float sheets for the cash drawers
+  (see [Cash tab](#cash-tab-count-sheets-and-floats) below).
+
+---
+
+## Cash tab: count sheets and floats
+
+Replaces the paper float sheet and closing count sheet for the cash drawers
+(seeded as Bar 1, Bar 2 and Bowling with a $200.00 float; change them in
+Admin > Settings > Cash settings). Canadian money, no pennies.
+
+**Who can use what.** Anyone at the PC can open **Cash** in the top bar, build
+floats, count drawers, finalize a count and print it: no login, no blind
+counting. The **daily summary**, **history** (and its CSV), **reopening** a
+final sheet and **backups** ask for the manager or admin password, then come
+back to the page. **Cash settings** are the admin's.
+
+**A night's close.**
+1. *Overview* shows the business date (closing after midnight counts as the
+   day before until the cutoff, default 06:00) and a card per drawer:
+   tonight's and tomorrow's float, the count status, cash over/short and the
+   grand total variance.
+2. *Build float* (for the next business date): quantities of bills, coins and
+   rolls, with line totals and the difference from the drawer's default float.
+   "Load default mix" fills in the drawer's usual mix.
+3. *Count drawer*: the float (filled in from that date's float sheet, else the
+   default; type over it if it was different), the cash count, line items
+   (drops to the safe, tip payouts, paid-outs, change added from the safe), the
+   POS figures, and the actual non-cash amounts (Interac and credit from the
+   batch report; gift certificates and booking deposits as one row each). The
+   summary updates as you type: expected cash, cash over/short, each payment
+   type's over/short, the POS check, the grand total, a mis-tender warning (a
+   sale rung under the wrong payment type), the bank deposit and what goes back
+   to the change fund.
+4. *Finalize* (needs "Counted by") locks the sheet. *Reopen* asks for a reason,
+   and every change after that is listed in the sheet's edit log with the time,
+   the old and new values and the reason.
+5. *Daily summary* puts every drawer side by side with totals and the night's
+   **total bank deposit** in large type, for the deposit bag. Drawers still in
+   draft, or not counted, are flagged.
+
+Everything saves as you type ("Saved at 1:32 AM" in the corner). A field that
+can't be read (like `12.345`) is marked in red and keeps its last good value.
+Enter moves to the next field. If the same sheet is open in two windows, the
+older one is told to reload instead of overwriting the newer one.
+
+**The math** is in `app/cash_calc.py`, in integer cents (no floating-point
+dollars), and the pages show only what it works out. Its formulas are at the
+top of that file and the worked examples are in `tests/test_cash_calc.py`.
+Each sheet keeps a copy of the settings it was made with, so changing a
+setting (a drawer's float, a payment type, the tolerance) never changes a
+saved sheet.
+
+**Backups (Cash > Backups).** The cash data is zipped into
+`data/cash-backups/` when the app starts, after each count sheet is finalized
+and when the app is closed. The newest 90 are kept, and one that would be the
+same as the newest is skipped. **Export backup** saves a zip to a USB stick
+(found drives are listed) or any folder, or downloads it; the Overview page
+highlights the last export once it's more than a week old. **Restore** takes
+one of the automatic backups or an exported zip, asks you to type RESTORE,
+backs up the current cash data first, then replaces it. A restore only ever
+touches the Cash tab's data: shifts, employees and schedules are left alone.
+
+**Offline.** Everything is served by the app on this PC (Alpine.js and the
+stylesheet are bundled). The Cash pages also send a Content-Security-Policy
+that stops the browser loading anything from, or sending anything to, any
+other address.
 
 ---
 
@@ -235,10 +303,15 @@ data/
 ├─ admin.json           # { password_hash, manager_password_hash (bcrypt), settings {...} }
 ├─ secret.json          # per-machine session-cookie signing key
 ├─ audit.log            # hidden append-only audit trail (JSON Lines); not shown in the app
-└─ <YYYY>/week-<YYYY-MM-DD>/   # work week keyed by its start date (configurable, default Sunday)
-   ├─ shifts.json        # [{ id, employee_id, clock_in, clock_out, role_id, role_title, department, hourly_rate, hours, auto_clocked_out, voided }]
-   ├─ adjustments.json   # optional per-shift break overrides { shift_id: {minutes} }
-   └─ schedule.json      # optional planned shifts { published_at, shifts: [...], published_shifts: [...] | null }
+├─ <YYYY>/week-<YYYY-MM-DD>/   # work week keyed by its start date (configurable, default Sunday)
+│  ├─ shifts.json        # [{ id, employee_id, clock_in, clock_out, role_id, role_title, department, hourly_rate, hours, auto_clocked_out, voided }]
+│  ├─ adjustments.json   # optional per-shift break overrides { shift_id: {minutes} }
+│  └─ schedule.json      # optional planned shifts { published_at, shifts: [...], published_shifts: [...] | null }
+├─ cash/                 # the Cash tab, money in cents (cash/README.md documents it)
+│  ├─ settings.json      # drawers, payment types, line-item categories, denominations, tolerance, cutoff
+│  ├─ names.json         # names typed on earlier sheets (suggestions)
+│  └─ <YYYY>/<YYYY-MM-DD>.json   # one business date: { floats: {drawer: sheet}, counts: {drawer: sheet} }
+└─ cash-backups/         # cash-<date>-<time>-<why>.zip (newest 90) and last-export.json
 ```
 
 `schedule_templates.json` (in `data/`) holds saved week templates,
@@ -274,6 +347,12 @@ py -3.12 -m venv .venv
 
 The dev server writes `/data` in the repo root (git-ignored). First visit to
 `/admin` prompts you to set the admin password.
+
+Run the tests (they use a temporary data folder, never `/data`):
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+```
 
 ### Reset the admin password (dev)
 

@@ -1,0 +1,518 @@
+"""
+The Cash tab: float sheets and closing count sheets for the cash drawers.
+
+Who can use what:
+* No login: the Cash home page, building float sheets, counting drawers,
+  finalizing and printing a count sheet. Anyone at the PC closes up.
+* The manager or admin password: reopening a final sheet, the daily summary,
+  history and its CSV, and backups (export and restore).
+* The admin only: the cash settings (Admin > Settings > Cash settings).
+
+The float and count pages save as you type: each change sends the whole form
+(as typed) to /save, which keeps what it can read, recalculates with
+app/cash_calc.py and sends back the figures to show. The browser never does
+any of the money math itself.
+"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Optional
+from urllib.parse import quote, quote_plus
+
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import JSONResponse, Response
+
+from .. import audit, cash, cash_backup, cash_calc as cc, paths, security
+from ..cash_models import ENTERED, FINAL
+from ..deps import _RedirectException, redirect, require_admin, templates
+
+router = APIRouter()
+
+
+# --- Helpers -----------------------------------------------------------------
+
+def _role(request: Request) -> str:
+    """"admin", "manager" or "" when nobody is signed in."""
+    return security.session_role(request.session) or ""
+
+
+def _login_url(request: Request, url: str = "") -> str:
+    if not url:
+        url = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    return "/admin/login?next=" + quote(url, safe="")
+
+
+async def require_staff_cash(request: Request) -> str:
+    """The manager or the admin; anyone else goes to the login page and
+    comes back here afterwards."""
+    role = security.session_role(request.session)
+    if role is None:
+        raise _RedirectException(_login_url(request))
+    audit.signed_in_as.set(role)
+    return role
+
+
+def _parse_date(text: Optional[str], default: date) -> date:
+    try:
+        return date.fromisoformat((text or "").strip()) if text else default
+    except ValueError:
+        return default
+
+
+def _error(message: str, status: int = 400, **extra) -> JSONResponse:
+    return JSONResponse({"ok": False, "error": message, **extra}, status_code=status)
+
+
+async def _json_body(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _body_date(body: dict, key: str = "date") -> Optional[date]:
+    try:
+        return date.fromisoformat(str(body.get(key) or ""))
+    except ValueError:
+        return None
+
+
+def _rev(body: dict) -> int:
+    try:
+        return int(body.get("rev") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _saved_at() -> str:
+    from ..timeutil import format_ampm, now_local
+    return format_ampm(now_local().time())
+
+
+def _tabs(settings, day, d: date, kind: str) -> list[dict]:
+    """The drawer tabs across the top of a float or count page."""
+    tabs = []
+    for did, name in cash._drawer_columns(settings, [day]):
+        if kind == "count":
+            sheet = day.counts.get(did)
+            status = cash.status_label(sheet)
+        else:
+            status = "Built" if did in day.floats else "Not built"
+        tabs.append({"id": did, "name": name, "status": status,
+                     "url": f"/cash/{kind}?date={d.isoformat()}&drawer={quote_plus(did)}"})
+    return tabs
+
+
+def _cash_context(request: Request, settings, section: str) -> dict:
+    role = _role(request)
+    return {"role": role, "signed_in": bool(role), "is_admin": role == security.ADMIN,
+            "section": section, "business_today": cash.business_today(settings),
+            "login_url": _login_url(request)}
+
+
+# --- Home --------------------------------------------------------------------
+
+@router.get("/cash")
+def cash_home(request: Request, ok: str | None = None, err: str | None = None):
+    settings = cash.load_settings()
+    today = cash.business_today(settings)
+    d = _parse_date(request.query_params.get("date"), today)
+    info = cash_backup.last_export()
+    return templates.TemplateResponse(request, "cash_home.html", {
+        **_cash_context(request, settings, "home"),
+        "d": d, "today": today, "label": cash.long_date(d),
+        "tomorrow": d + timedelta(days=1), "tomorrow_label": cash.short_date(d + timedelta(days=1)),
+        "tonight_label": cash.short_date(d),
+        "prev": d - timedelta(days=1), "next": d + timedelta(days=1),
+        "cards": cash.home_cards(d, settings),
+        "last_export": info, "export_stale": cash_backup.export_is_stale(info),
+        "no_drawers": not cash.active_drawers(settings),
+        "ok": ok, "err": err,
+    })
+
+
+# --- Float sheet -------------------------------------------------------------
+
+def _pick(settings, day, drawer_id: str, kind: str):
+    """(drawer id, drawer name, saved sheet or None, Drawer or None) for the
+    page; drawer_id empty picks the first drawer. None if there's no such
+    drawer to show."""
+    sheets = day.counts if kind == "count" else day.floats
+    if not drawer_id:
+        cols = cash._drawer_columns(settings, [day])
+        if not cols:
+            return None
+        drawer_id = cols[0][0]
+    sheet = sheets.get(drawer_id)
+    drawer = cash.drawer_by_id(settings, drawer_id)
+    if sheet is None and (drawer is None or not drawer.active):
+        return None
+    name = sheet.snapshot.drawer_name if sheet else drawer.name
+    return drawer_id, name, sheet, drawer
+
+
+@router.get("/cash/float")
+def float_page(request: Request, drawer: str = ""):
+    settings = cash.load_settings()
+    d = _parse_date(request.query_params.get("date"), cash.business_today(settings) + timedelta(days=1))
+    day = cash.load_day(d)
+    picked = _pick(settings, day, drawer, "float")
+    ctx = _cash_context(request, settings, "float")
+    if picked is None:
+        return templates.TemplateResponse(request, "cash_missing.html", {
+            **ctx, "what": "float sheet", "d": d}, status_code=404)
+    did, name, sheet, drawer_obj = picked
+    saved = sheet is not None
+    if sheet is None:
+        sheet = cash.new_float_sheet(d, drawer_obj, settings)
+    snap = sheet.snapshot
+    return templates.TemplateResponse(request, "cash_float.html", {
+        **ctx, "d": d, "label": cash.long_date(d), "drawer_id": did, "drawer_name": name,
+        "tabs": _tabs(settings, day, d, "float"), "saved": saved,
+        "groups": cash.denomination_groups(snap.denominations),
+        "cfg": {
+            "date": d.isoformat(), "drawer": did, "rev": sheet.rev,
+            "form": cash.float_form(sheet), "view": cash.float_view(sheet),
+            "mix": {k: str(v) for k, v in snap.default_mix.items()},
+            "saveUrl": "/cash/float/save", "moveUrl": "/cash/float/move",
+            "pageUrl": "/cash/float", "loginUrl": ctx["login_url"],
+        },
+        "has_mix": bool(snap.default_mix), "names": cash.name_suggestions(),
+        "updated_at": sheet.updated_at if saved else "",
+    })
+
+
+@router.post("/cash/float/save")
+async def float_save(request: Request):
+    body = await _json_body(request)
+    d = _body_date(body)
+    if d is None:
+        return _error("Choose a business date.")
+    try:
+        sheet, errors = cash.save_float(d, str(body.get("drawer") or ""),
+                                        body.get("form") if isinstance(body.get("form"), dict) else {},
+                                        _rev(body))
+    except cash.Conflict as e:
+        return _error(str(e), 409, conflict=True)
+    except cash.CashError as e:
+        return _error(str(e))
+    return {"ok": True, "rev": sheet.rev, "errors": errors, "view": cash.float_view(sheet),
+            "saved_at": _saved_at()}
+
+
+@router.post("/cash/float/move")
+async def float_move(request: Request):
+    body = await _json_body(request)
+    d, new_d = _body_date(body), _body_date(body, "new_date")
+    if d is None or new_d is None:
+        return _error("Choose a business date.")
+    drawer_id = str(body.get("drawer") or "")
+    try:
+        cash.move_float(d, drawer_id, new_d, _role(request))
+    except cash.CashError as e:
+        return _error(str(e))
+    return {"ok": True, "url": f"/cash/float?date={new_d.isoformat()}&drawer={quote_plus(drawer_id)}"}
+
+
+# --- Count sheet -------------------------------------------------------------
+
+def _log_rows(sheet) -> list[dict]:
+    rows = []
+    for e in sheet.log:
+        rows.append({"ts": e.ts[:16].replace("T", " "), "kind": e.kind, "field": e.field,
+                     "old": e.old, "new": e.new, "reason": e.reason,
+                     "by": {"admin": "Admin", "manager": "Manager"}.get(e.by, "")})
+    return rows
+
+
+@router.get("/cash/count")
+def count_page(request: Request, drawer: str = ""):
+    settings = cash.load_settings()
+    d = _parse_date(request.query_params.get("date"), cash.business_today(settings))
+    day = cash.load_day(d)
+    picked = _pick(settings, day, drawer, "count")
+    ctx = _cash_context(request, settings, "count")
+    if picked is None:
+        return templates.TemplateResponse(request, "cash_missing.html", {
+            **ctx, "what": "count sheet", "d": d}, status_code=404)
+    did, name, sheet, drawer_obj = picked
+    saved = sheet is not None
+    if sheet is None:
+        sheet, _ = cash.count_or_blank(d, drawer_obj, settings)
+    else:
+        cash._follow_float(sheet, day)
+    snap = sheet.snapshot
+    final = sheet.status == FINAL
+    return templates.TemplateResponse(request, "cash_count.html", {
+        **ctx, "d": d, "label": cash.long_date(d), "drawer_id": did, "drawer_name": name,
+        "tabs": _tabs(settings, day, d, "count"), "saved": saved, "sheet": sheet,
+        "final": final, "status": cash.status_label(sheet if saved else None),
+        "groups": cash.denomination_groups(snap.denominations),
+        "categories": snap.categories, "tenders": snap.tenders,
+        "line_types": [(t, cc.LINE_TYPE_LABELS[t]) for t in cc.LINE_TYPES],
+        "names": cash.name_suggestions(), "log": _log_rows(sheet),
+        "pos_net_note": snap.pos_cash_net_of_paid_outs,
+        "cfg": {
+            "date": d.isoformat(), "drawer": did, "rev": sheet.rev,
+            "final": final, "form": cash.count_form(sheet), "view": cash.count_view(sheet),
+            "categories": [{"id": c.id, "name": c.name, "type": c.type} for c in snap.categories],
+            "lineTypes": {t: cc.LINE_TYPE_LABELS[t] for t in cc.LINE_TYPES},
+            "saveUrl": "/cash/count/save", "finalizeUrl": "/cash/count/finalize",
+            "reopenUrl": "/cash/count/reopen", "moveUrl": "/cash/count/move",
+            "pageUrl": "/cash/count", "loginUrl": ctx["login_url"],
+            "signedIn": bool(_role(request)),
+        },
+    })
+
+
+async def _count_write(request: Request, finalize: bool):
+    body = await _json_body(request)
+    d = _body_date(body)
+    if d is None:
+        return _error("Choose a business date.")
+    form = body.get("form") if isinstance(body.get("form"), dict) else {}
+    drawer_id = str(body.get("drawer") or "")
+    by = _role(request)
+    try:
+        if finalize:
+            sheet, errors = cash.finalize_count(d, drawer_id, form, _rev(body), by)
+        else:
+            sheet, errors = cash.save_count(d, drawer_id, form, _rev(body), by)
+    except cash.Conflict as e:
+        return _error(str(e), 409, conflict=True)
+    except cash.Locked as e:
+        return _error(str(e), 409, locked=True)
+    except cash.CashError as e:
+        return _error(str(e))
+    if finalize and sheet.status == FINAL:
+        cash_backup.backup_quietly("finalize")
+    out = {"ok": True, "rev": sheet.rev, "errors": errors, "view": cash.count_view(sheet),
+           "status": sheet.status, "saved_at": _saved_at()}
+    if sheet.float_source != ENTERED:
+        out["float_text"] = cc.plain_dollars(sheet.float_amount)
+    return out
+
+
+@router.post("/cash/count/save")
+async def count_save(request: Request):
+    return await _count_write(request, finalize=False)
+
+
+@router.post("/cash/count/finalize")
+async def count_finalize(request: Request):
+    return await _count_write(request, finalize=True)
+
+
+@router.post("/cash/count/reopen")
+async def count_reopen(request: Request):
+    role = _role(request)
+    if not role:
+        return _error("Reopening a final sheet needs the manager or admin password.", 401,
+                      login=True)
+    audit.signed_in_as.set(role)
+    body = await _json_body(request)
+    d = _body_date(body)
+    if d is None:
+        return _error("Choose a business date.")
+    try:
+        cash.reopen_count(d, str(body.get("drawer") or ""), str(body.get("reason") or ""), role)
+    except cash.CashError as e:
+        return _error(str(e))
+    return {"ok": True}
+
+
+@router.post("/cash/count/move")
+async def count_move(request: Request):
+    body = await _json_body(request)
+    d, new_d = _body_date(body), _body_date(body, "new_date")
+    if d is None or new_d is None:
+        return _error("Choose a business date.")
+    drawer_id = str(body.get("drawer") or "")
+    try:
+        cash.move_count(d, drawer_id, new_d, _role(request))
+    except cash.CashError as e:
+        return _error(str(e))
+    return {"ok": True, "url": f"/cash/count?date={new_d.isoformat()}&drawer={quote_plus(drawer_id)}"}
+
+
+@router.get("/cash/count/print")
+def count_print(request: Request, drawer: str = ""):
+    settings = cash.load_settings()
+    d = _parse_date(request.query_params.get("date"), cash.business_today(settings))
+    day = cash.load_day(d)
+    picked = _pick(settings, day, drawer, "count")
+    if picked is None or picked[2] is None:
+        return redirect(f"/cash/count?date={d.isoformat()}&drawer={quote_plus(drawer)}")
+    did, name, sheet, _ = picked
+    cash._follow_float(sheet, day)
+    snap = sheet.snapshot
+    cats = {c.id: c for c in snap.categories}
+    return templates.TemplateResponse(request, "cash_count_print.html", {
+        "d": d, "label": cash.long_date(d), "drawer_name": name, "sheet": sheet,
+        "status": cash.status_label(sheet), "view": cash.count_view(sheet),
+        "groups": cash.denomination_groups(snap.denominations),
+        "fmt": cc.format_cad, "line_total": cc.line_total,
+        "lines": [{"category": cats[li.category_id].name if li.category_id in cats else "",
+                   "type": cc.LINE_TYPE_LABELS.get(cats[li.category_id].type, "")
+                   if li.category_id in cats else "",
+                   "amount": cc.format_cad(li.amount), "note": li.note, "time": li.time}
+                  for li in sheet.line_items],
+        "tender_items": {t.id: [(i.ref, cc.format_cad(i.amount))
+                                for i in (sheet.tenders.get(t.id).items if sheet.tenders.get(t.id) else [])]
+                         for t in snap.tenders if t.itemized},
+        "log": _log_rows(sheet), "back": f"/cash/count?date={d.isoformat()}&drawer={quote_plus(did)}",
+    })
+
+
+# --- Daily summary, history (manager or admin) --------------------------------
+
+@router.get("/cash/summary")
+def daily_summary(request: Request, _: str = Depends(require_staff_cash)):
+    settings = cash.load_settings()
+    d = _parse_date(request.query_params.get("date"), cash.business_today(settings))
+    return templates.TemplateResponse(request, "cash_summary.html", {
+        "s": cash.daily_summary(d), "label": cash.long_date(d), "d": d,
+        "prev": d - timedelta(days=1), "next": d + timedelta(days=1),
+    })
+
+
+def _history_filters(request: Request, settings) -> dict:
+    today = cash.business_today(settings)
+    end = _parse_date(request.query_params.get("end"), today + timedelta(days=1))
+    start = _parse_date(request.query_params.get("start"), end - timedelta(days=30))
+    if start > end:
+        start, end = end, start
+    drawer = request.query_params.get("drawer", "")
+    kind = request.query_params.get("kind", "")
+    if kind not in cash.HISTORY_KINDS:
+        kind = ""
+    return {"start": start, "end": end, "drawer": drawer, "kind": kind}
+
+
+@router.get("/cash/history")
+def history_page(request: Request, _: str = Depends(require_staff_cash)):
+    settings = cash.load_settings()
+    f = _history_filters(request, settings)
+    rows = cash.history(f["start"], f["end"], f["drawer"], f["kind"])
+    query = (f"start={f['start'].isoformat()}&end={f['end'].isoformat()}"
+             f"&drawer={quote_plus(f['drawer'])}&kind={f['kind']}")
+    return templates.TemplateResponse(request, "cash_history.html", {
+        **_cash_context(request, settings, "history"), **f, "rows": rows,
+        "drawers": cash.all_drawer_options(settings), "query": query,
+        "fmt": cc.format_cad, "signed": cash.signed,
+    })
+
+
+@router.get("/cash/history.csv")
+def history_csv(request: Request, _: str = Depends(require_staff_cash)):
+    settings = cash.load_settings()
+    f = _history_filters(request, settings)
+    rows = cash.history(f["start"], f["end"], f["drawer"], f["kind"])
+    name = f"cash-history_{f['start'].isoformat()}_to_{f['end'].isoformat()}.csv"
+    return Response(content=cash.history_csv(rows).encode("utf-8-sig"),
+                    media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# --- Backups (manager or admin) ----------------------------------------------
+
+@router.get("/cash/backups")
+def backups_page(request: Request, ok: str | None = None, err: str | None = None,
+                 _: str = Depends(require_staff_cash)):
+    settings = cash.load_settings()
+    info = cash_backup.last_export()
+    return templates.TemplateResponse(request, "cash_backups.html", {
+        **_cash_context(request, settings, "backups"),
+        "backups": cash_backup.list_backups(), "keep": cash_backup.KEEP,
+        "last_export": info, "export_stale": cash_backup.export_is_stale(info),
+        "drives": cash_backup.removable_drives(),
+        "cash_dir": str(paths.cash_dir()), "backups_dir": str(cash_backup.backups_dir()),
+        "data_dir": str(paths.data_dir()),
+        "ok": ok, "err": err,
+    })
+
+
+def _back_to_backups(ok: str = "", err: str = ""):
+    if err:
+        return redirect("/cash/backups?err=" + quote_plus(err))
+    return redirect("/cash/backups?ok=" + quote_plus(ok))
+
+
+@router.post("/cash/backups/export")
+def backups_export(folder: str = Form(""), _: str = Depends(require_staff_cash)):
+    try:
+        target = cash_backup.export_to_folder(folder)
+    except cash_backup.BackupError as e:
+        return _back_to_backups(err=str(e))
+    return _back_to_backups(ok=f"Backup saved to {target}")
+
+
+@router.get("/cash/backups/download")
+def backups_download(_: str = Depends(require_staff_cash)):
+    try:
+        data = cash_backup.export_bytes()
+    except cash_backup.BackupError as e:
+        return _back_to_backups(err=str(e))
+    name = cash_backup.export_name()
+    cash_backup.record_export(f"Downloaded ({name})")
+    audit.log("cash_backup_exported", "admin", to="download")
+    return Response(content=data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.post("/cash/backups/now")
+def backups_now(_: str = Depends(require_staff_cash)):
+    made = cash_backup.backup_quietly("manual")
+    return _back_to_backups(ok="Backup made" if made else
+                            "Nothing new to back up: the newest backup already has it all")
+
+
+@router.post("/cash/backups/restore")
+async def backups_restore(name: str = Form(""), confirm: str = Form(""),
+                          upload: UploadFile | None = File(None),
+                          _: str = Depends(require_staff_cash)):
+    if confirm.strip().upper() != "RESTORE":
+        return _back_to_backups(err="Type RESTORE to confirm. Nothing was changed.")
+    try:
+        if upload is not None and upload.filename:
+            data = await upload.read(cash_backup.MAX_RESTORE_BYTES + 1)
+            cash_backup.restore_bytes(data, upload.filename)
+            label = upload.filename
+        elif name:
+            cash_backup.restore_named(name)
+            label = name
+        else:
+            return _back_to_backups(err="Pick a backup or a file to restore.")
+    except cash_backup.BackupError as e:
+        return _back_to_backups(err=str(e))
+    return _back_to_backups(ok=f"Restored the cash data from {label}. What was there before "
+                               "was backed up first.")
+
+
+# --- Settings (admin) --------------------------------------------------------
+
+@router.get("/admin/settings/cash")
+def settings_page(request: Request, _: str = Depends(require_admin)):
+    settings = cash.load_settings()
+    return templates.TemplateResponse(request, "cash_settings.html", {
+        **_cash_context(request, settings, "settings"),
+        "cfg": {"form": cash.settings_form(settings),
+                "kinds": [["bill", "Bill"], ["coin", "Coin"], ["roll", "Roll"]],
+                "lineTypes": [[t, cc.LINE_TYPE_LABELS[t]] for t in cc.LINE_TYPES],
+                "saveUrl": "/admin/settings/cash"},
+    })
+
+
+@router.post("/admin/settings/cash")
+async def settings_save(request: Request, _: str = Depends(require_admin)):
+    body = await _json_body(request)
+    new, errors = cash.settings_from_form(body, cash.load_settings())
+    if errors:
+        return JSONResponse({"ok": False, "errors": errors,
+                             "error": "Some settings need fixing (marked in red)."},
+                            status_code=400)
+    cash.save_settings(new)
+    audit.log("cash_settings_saved", "admin")
+    return {"ok": True, "form": cash.settings_form(new)}

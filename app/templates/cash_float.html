@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Float sheet: {{ drawer_name }}{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+{% include "_cash_nav.html" %}
+<script src="/static/js/cash.js"></script>
+<datalist id="cash-names">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>
+
+<div x-data='floatSheet({{ cfg|tojson }})'>
+  {% set kind_title = "Float sheet: the float for this business date" %}
+  {% include "_cash_sheet_head.html" %}
+
+  <div class="mt-6 grid gap-6 lg:grid-cols-3">
+    <section class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-2" aria-labelledby="denoms-h">
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="denoms-h" class="text-lg font-semibold text-slate-900">Build the float</h2>
+        {% if has_mix %}
+        <button type="button" @click="loadMix()" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">Load default mix</button>
+        {% endif %}
+      </div>
+      {% include "_cash_denoms.html" %}
+    </section>
+
+    <div class="space-y-6">
+      <section class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="float-total-h">
+        <h2 id="float-total-h" class="text-lg font-semibold text-slate-900">Total</h2>
+        <dl class="mt-3 space-y-2 text-sm">
+          <div class="flex justify-between"><dt class="text-slate-500">Target (default float)</dt><dd class="tabular-nums" x-text="view.target"></dd></div>
+          <div class="flex justify-between text-base"><dt class="font-medium">Float total</dt><dd class="font-semibold tabular-nums" x-text="view.total"></dd></div>
+          <div class="flex justify-between"><dt class="text-slate-500">Difference</dt>
+            <dd class="font-medium tabular-nums" :class="view.warn ? 'text-amber-700' : 'text-emerald-700'" x-text="view.difference"></dd></div>
+        </dl>
+        <p x-show="view.warn" x-cloak class="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          The float doesn't match the target. It's saved anyway; fix the count if it's a mistake.</p>
+        <p x-show="!view.warn" class="mt-3 text-sm text-emerald-700">Matches the target.</p>
+      </section>
+
+      <section class="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <label class="block">
+          <span class="text-sm font-medium text-slate-700">Built by</span>
+          <input type="text" name="built_by" list="cash-names" autocomplete="off" x-model="form.built_by" @input="changed()"
+                 class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
+        </label>
+        <label class="block">
+          <span class="text-sm font-medium text-slate-700">Notes</span>
+          <textarea rows="3" x-model="form.notes" @input="changed()" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"></textarea>
+        </label>
+        {% if not saved %}<p class="text-xs text-slate-500">The sheet is saved as soon as you enter something.</p>{% endif %}
+      </section>
+    </div>
+  </div>
+</div>
+{% endblock %}

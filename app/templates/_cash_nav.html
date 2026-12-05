@@ -1,0 +1,25 @@
+{#- The Cash tab's sections. Building floats and counting need no login;
+    the daily summary, history and backups need the manager or admin
+    password (marked "sign in" until then); settings are the admin's. -#}
+{% set items = [
+  ("home", "/cash", "Overview", False),
+  ("float", "/cash/float", "Float sheets", False),
+  ("count", "/cash/count", "Count sheets", False),
+  ("summary", "/cash/summary", "Daily summary", True),
+  ("history", "/cash/history", "History", True),
+  ("backups", "/cash/backups", "Backups", True),
+] + ([("settings", "/admin/settings/cash", "Settings", True)] if is_admin else []) %}
+<nav class="-mt-2 mb-5 flex gap-1 overflow-x-auto border-b border-slate-200 text-sm print:hidden" aria-label="Cash sections">
+  {% for key, href, text, locked in items %}
+  <a href="{{ href }}"
+     class="-mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2.5 {% if section == key %}border-emerald-600 font-semibold text-emerald-700{% else %}border-transparent text-slate-600 hover:text-slate-900{% endif %}">
+    {{ text }}
+    {% if locked and not signed_in %}
+    <svg class="h-3.5 w-3.5 text-slate-400" viewBox="0 0 20 20" fill="currentColor" aria-label="needs sign-in"><path fill-rule="evenodd" d="M10 2a4 4 0 00-4 4v2H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-1V6a4 4 0 00-4-4zm2 6V6a2 2 0 10-4 0v2h4z" clip-rule="evenodd"/></svg>
+    {% endif %}
+  </a>
+  {% endfor %}
+  {% if signed_in %}
+  <span class="ml-auto self-center whitespace-nowrap px-2 text-xs text-slate-500">Signed in as {{ 'admin' if is_admin else 'manager' }}</span>
+  {% endif %}
+</nav>

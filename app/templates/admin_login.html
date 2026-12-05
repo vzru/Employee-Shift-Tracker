@@ -10,6 +10,7 @@
        : 'Enter the admin password to continue.'">Enter the admin password to continue.</p>
     {% if err %}<div class="mt-4 rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm text-red-800">{{ err }}</div>{% endif %}
     <form method="post" action="/admin/login" class="mt-6 space-y-4">
+      {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
       <div class="grid grid-cols-2 rounded-lg border border-slate-300 bg-slate-50 p-0.5 text-sm" role="radiogroup" aria-label="Log in as">
         {% for value, label in [("admin", "Admin"), ("manager", "Manager")] %}
         <label class="cursor-pointer rounded-md px-3 py-1.5 text-center font-medium"

@@ -1,0 +1,415 @@
+/*
+ * Cash tab: the float sheet and count sheet pages (saved as you type) and
+ * the cash settings page.
+ *
+ * The browser never does money math. Every change sends the whole form, as
+ * typed, to the server, which reads it with app/cash_calc.py (integer cents)
+ * and sends back the figures to show: line totals, the summary, warnings,
+ * and a message for any field it couldn't read.
+ *
+ * Loaded before Alpine (which is deferred), so x-data="countSheet(...)" can
+ * find these functions.
+ */
+
+function cashNewId() {
+  return Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4);
+}
+
+function cashNowHHMM() {
+  const d = new Date();
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+function cashSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/* Tailwind classes for a Balanced / Over / Short badge. */
+function cashBadge(status) {
+  if (status === 'Over') return 'bg-amber-100 text-amber-800 ring-amber-300';
+  if (status === 'Short') return 'bg-red-100 text-red-800 ring-red-300';
+  return 'bg-emerald-100 text-emerald-800 ring-emerald-300';
+}
+
+/*
+ * Keyboard: Enter moves to the next field like Tab (Shift+Enter goes back),
+ * and a field's text is selected when it gets focus so typing replaces it.
+ */
+function cashKeys(root) {
+  const fieldsIn = () => [...root.querySelectorAll('input, select, textarea, button[data-tabstop]')]
+    .filter((f) => !f.disabled && f.type !== 'hidden' && f.tabIndex >= 0 && f.offsetParent !== null);
+  root.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter' || ev.isComposing || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    const el = ev.target;
+    if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement)) return;
+    if (['checkbox', 'radio', 'file', 'submit', 'button'].includes(el.type)) return;
+    ev.preventDefault();
+    const fields = fieldsIn();
+    const next = fields[fields.indexOf(el) + (ev.shiftKey ? -1 : 1)];
+    if (next) next.focus();
+  });
+  let justFocused = null;
+  root.addEventListener('focusin', (ev) => {
+    const el = ev.target;
+    if (el instanceof HTMLInputElement && ['text', 'search', 'tel'].includes(el.type) && !el.readOnly) {
+      justFocused = el;
+      el.select();
+    }
+  });
+  // A click would otherwise put the caret back where it landed.
+  root.addEventListener('mouseup', (ev) => {
+    if (justFocused && ev.target === justFocused) ev.preventDefault();
+    justFocused = null;
+  });
+}
+
+/*
+ * Save-as-you-type for one sheet. Saves go one at a time: a change made
+ * while one is on its way is sent straight after it, with the new
+ * revision number, so a slow save can never overwrite a newer one.
+ */
+function cashAutosave(cfg) {
+  return {
+    date: cfg.date,
+    drawer: cfg.drawer,
+    rev: cfg.rev,
+    form: cfg.form,
+    view: cfg.view,
+    errors: {},
+    state: cfg.rev ? 'idle' : 'new',  // new | idle | pending | saving | saved | invalid | error | conflict | locked
+    message: '',
+    savedAt: '',
+    timer: null,
+    retryTimer: null,
+    inFlight: false,
+    dirty: false,
+    busy: false,
+
+    init() {
+      cashKeys(this.$el);
+      window.addEventListener('beforeunload', (ev) => {
+        if (this.dirty || this.inFlight) {
+          this.save();
+          ev.preventDefault();
+          ev.returnValue = '';
+        }
+      });
+    },
+    readOnly() { return false; },
+    err(key) { return this.errors[key] || ''; },
+    badge(status) { return cashBadge(status); },
+
+    changed() {
+      if (this.readOnly() || this.state === 'conflict') return;
+      this.dirty = true;
+      this.state = 'pending';
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.save(), 300);
+    },
+
+    async save() {
+      clearTimeout(this.timer);
+      clearTimeout(this.retryTimer);
+      if (this.inFlight || !this.dirty || this.state === 'conflict' || this.state === 'locked') return;
+      this.dirty = false;
+      this.inFlight = true;
+      this.state = 'saving';
+      try {
+        this.applySaved(await this.send(cfg.saveUrl, this.payload()));
+      } catch (e) {
+        this.failed(e);
+      } finally {
+        this.inFlight = false;
+        if (this.dirty && ['pending', 'saving', 'saved', 'invalid'].includes(this.state)) this.save();
+      }
+    },
+
+    payload(extra) {
+      return Object.assign({ date: this.date, drawer: this.drawer, rev: this.rev, form: this.form }, extra || {});
+    },
+
+    async send(url, body) {
+      let r;
+      try {
+        r = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      } catch (e) {
+        const err = new Error("Couldn't reach the app, so the last changes aren't saved yet. "
+          + 'They stay on this page and are saved as soon as it answers.');
+        err.offline = true;
+        throw err;
+      }
+      let out = {};
+      try { out = await r.json(); } catch (e) { /* not JSON */ }
+      if (!r.ok) {
+        const err = new Error(out.error || 'That change could not be saved.');
+        err.out = out;
+        err.status = r.status;
+        throw err;
+      }
+      return out;
+    },
+
+    applySaved(out) {
+      this.rev = out.rev;
+      this.view = out.view;
+      this.errors = out.errors || {};
+      this.savedAt = out.saved_at || '';
+      this.state = Object.keys(this.errors).length ? 'invalid' : 'saved';
+      this.afterSave(out);
+    },
+    afterSave(out) {},
+
+    // Wait for any save on its way, then send what's left.
+    async flush() {
+      clearTimeout(this.timer);
+      while (this.inFlight) await cashSleep(40);
+    },
+
+    failed(e) {
+      const out = e.out || {};
+      this.message = e.message;
+      if (out.conflict) {
+        this.state = 'conflict';
+      } else if (out.locked) {
+        this.state = 'locked';
+      } else {
+        this.state = 'error';
+        this.dirty = true;
+        if (e.offline) this.retryTimer = setTimeout(() => this.save(), 4000);
+      }
+    },
+
+    statusText() {
+      switch (this.state) {
+        case 'new': return 'Nothing saved yet';
+        case 'idle': return 'Saved';
+        case 'pending':
+        case 'saving': return 'Saving…';
+        case 'saved': return 'Saved' + (this.savedAt ? ' at ' + this.savedAt : '');
+        case 'invalid': return 'Saved, except the fields marked in red';
+        default: return this.message;
+      }
+    },
+    statusClass() {
+      if (['error', 'conflict', 'locked'].includes(this.state)) return 'text-red-700';
+      if (this.state === 'invalid') return 'text-amber-700';
+      if (this.state === 'pending' || this.state === 'saving') return 'text-slate-500';
+      return 'text-emerald-700';
+    },
+
+    // Change the business date of this sheet (or, before it's saved, just
+    // open the sheet for that date).
+    moveOpen: false,
+    newDate: '',
+    moveError: '',
+    async moveTo() {
+      this.moveError = '';
+      if (!this.newDate || this.newDate === this.date) { this.moveOpen = false; return; }
+      if (!this.rev) {
+        window.location = cfg.pageUrl + '?date=' + this.newDate + '&drawer=' + encodeURIComponent(this.drawer);
+        return;
+      }
+      await this.flush();
+      try {
+        const out = await this.send(cfg.moveUrl, { date: this.date, drawer: this.drawer, new_date: this.newDate });
+        window.location = out.url;
+      } catch (e) {
+        this.moveError = e.message;
+      }
+    },
+  };
+}
+
+function floatSheet(cfg) {
+  return Object.assign(cashAutosave(cfg), {
+    mix: cfg.mix,
+    loadMix() {
+      for (const id of Object.keys(this.form.counts)) this.form.counts[id] = this.mix[id] || '';
+      this.changed();
+    },
+  });
+}
+
+function countSheet(cfg) {
+  return Object.assign(cashAutosave(cfg), {
+    final: cfg.final,
+    categories: cfg.categories,
+    lineTypes: cfg.lineTypes,
+    signedIn: cfg.signedIn,
+    finalizeError: '',
+    reopenOpen: false,
+    reason: '',
+    reopenError: '',
+
+    readOnly() { return this.final; },
+
+    categoryType(id) {
+      const c = this.categories.find((x) => x.id === id);
+      return c ? this.lineTypes[c.type] : '';
+    },
+    addLine() {
+      this.form.line_items.push({
+        id: cashNewId(), category_id: this.categories.length ? this.categories[0].id : '',
+        amount: '', note: '', time: cashNowHHMM(),
+      });
+      this.changed();
+      this.$nextTick(() => {
+        const rows = this.$root.querySelectorAll('[data-line-category]');
+        if (rows.length) rows[rows.length - 1].focus();
+      });
+    },
+    removeLine(i) {
+      this.form.line_items.splice(i, 1);
+      this.changed();
+    },
+    addItem(tid) {
+      this.form.tenders[tid].items.push({ id: cashNewId(), ref: '', amount: '' });
+      this.changed();
+      this.$nextTick(() => {
+        const refs = this.$root.querySelectorAll('[data-item-ref="' + tid + '"]');
+        if (refs.length) refs[refs.length - 1].focus();
+      });
+    },
+    removeItem(tid, i) {
+      this.form.tenders[tid].items.splice(i, 1);
+      this.changed();
+    },
+    floatTyped() {
+      this.form.float_source = 'entered';
+      this.changed();
+    },
+    useAutoFloat() {
+      this.form.float_source = 'auto';
+      this.changed();
+    },
+    afterSave(out) {
+      if (this.form.float_source !== 'entered' && out.float_text !== undefined) {
+        this.form.float = out.float_text;
+        this.form.float_source = out.view.float_source;
+      }
+    },
+
+    async finalize() {
+      this.finalizeError = '';
+      if (!this.form.counted_by.trim()) {
+        this.errors = Object.assign({}, this.errors, { counted_by: 'Enter who counted the drawer' });
+        this.finalizeError = 'Enter who counted the drawer before finalizing.';
+        this.$root.querySelector('[name=counted_by]').focus();
+        return;
+      }
+      this.busy = true;
+      await this.flush();
+      this.dirty = false;
+      try {
+        const out = await this.send(cfg.finalizeUrl, this.payload());
+        this.applySaved(out);
+        if (out.status === 'final') {
+          window.location.reload();
+          return;
+        }
+        this.finalizeError = 'Not finalized yet: fix the fields marked in red first.';
+      } catch (e) {
+        this.failed(e);
+        this.finalizeError = e.message;
+      } finally {
+        this.busy = false;
+      }
+    },
+
+    async reopen() {
+      this.reopenError = '';
+      if (!this.reason.trim()) {
+        this.reopenError = 'Enter why the sheet is being reopened.';
+        return;
+      }
+      this.busy = true;
+      try {
+        await this.send(cfg.reopenUrl, { date: this.date, drawer: this.drawer, reason: this.reason });
+        window.location.reload();
+      } catch (e) {
+        if (e.out && e.out.login) {
+          window.location = cfg.loginUrl;
+          return;
+        }
+        this.reopenError = e.message;
+      } finally {
+        this.busy = false;
+      }
+    },
+  });
+}
+
+/* Admin > Settings > Cash settings. */
+function cashSettings(cfg) {
+  const blank = {
+    drawers: () => ({ name: '', default_float: '200.00', default_mix: {}, active: true }),
+    tenders: () => ({ name: '', itemized: false, includes_tips: false, active: true }),
+    categories: () => ({ name: '', type: 'SPENT', active: true }),
+    denominations: () => ({ label: '', value: '', kind: 'roll', active: true }),
+  };
+  return {
+    f: cfg.form,
+    kinds: cfg.kinds,
+    lineTypes: cfg.lineTypes,
+    errors: {},
+    message: '',
+    state: '',
+    mixOpen: null,
+    dirty: false,
+
+    init() {
+      cashKeys(this.$el);
+      this.$watch('f', () => { this.dirty = true; this.state = ''; });
+      window.addEventListener('beforeunload', (ev) => {
+        if (this.dirty) { ev.preventDefault(); ev.returnValue = ''; }
+      });
+    },
+    err(key) { return this.errors[key] || ''; },
+    add(list) {
+      const row = Object.assign(blank[list](), { id: cashNewId(), saved: false });
+      this.f[list].push(row);
+      this.$nextTick(() => {
+        const inputs = this.$root.querySelectorAll('[data-name="' + list + '"]');
+        if (inputs.length) inputs[inputs.length - 1].focus();
+      });
+    },
+    remove(list, i) {
+      if (!this.f[list][i].saved) this.f[list].splice(i, 1);
+    },
+    move(list, i, step) {
+      const j = i + step;
+      const rows = this.f[list];
+      if (j < 0 || j >= rows.length) return;
+      [rows[i], rows[j]] = [rows[j], rows[i]];
+    },
+    async save() {
+      this.state = 'saving';
+      this.message = '';
+      try {
+        const r = await fetch(cfg.saveUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(this.f),
+        });
+        const out = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          this.errors = out.errors || {};
+          this.state = 'error';
+          this.message = out.error || 'The settings could not be saved.';
+          return;
+        }
+        this.errors = {};
+        this.f = out.form;
+        this.$nextTick(() => { this.dirty = false; this.state = 'saved'; });
+        this.message = 'Cash settings saved. Sheets already saved keep the settings they were made with.';
+      } catch (e) {
+        this.state = 'error';
+        this.message = "Couldn't reach the app. Is it still running?";
+      }
+    },
+  };
+}

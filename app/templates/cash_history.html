@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Cash history{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+{% include "_cash_nav.html" %}
+{% set badge = {"Balanced": "text-emerald-700", "Over": "text-amber-700", "Short": "text-red-700"} %}
+<div class="flex flex-wrap items-end justify-between gap-3">
+  <h1 class="text-2xl font-bold text-slate-900">History</h1>
+  <a href="/cash/history.csv?{{ query }}" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Export CSV</a>
+</div>
+
+<form method="get" action="/cash/history" class="mt-4 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+  <label class="block"><span class="text-slate-600">From</span>
+    <input type="date" name="start" value="{{ start.isoformat() }}" class="mt-1 block rounded-lg border border-slate-300 px-3 py-1.5"></label>
+  <label class="block"><span class="text-slate-600">To</span>
+    <input type="date" name="end" value="{{ end.isoformat() }}" class="mt-1 block rounded-lg border border-slate-300 px-3 py-1.5"></label>
+  <label class="block"><span class="text-slate-600">Drawer</span>
+    <select name="drawer" class="mt-1 block rounded-lg border border-slate-300 px-3 py-1.5">
+      <option value="">All drawers</option>
+      {% for did, dname in drawers %}<option value="{{ did }}" {% if did == drawer %}selected{% endif %}>{{ dname }}</option>{% endfor %}
+    </select></label>
+  <label class="block"><span class="text-slate-600">Sheets</span>
+    <select name="kind" class="mt-1 block rounded-lg border border-slate-300 px-3 py-1.5">
+      <option value="" {% if not kind %}selected{% endif %}>Count and float</option>
+      <option value="count" {% if kind == 'count' %}selected{% endif %}>Count sheets</option>
+      <option value="float" {% if kind == 'float' %}selected{% endif %}>Float sheets</option>
+    </select></label>
+  <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Show</button>
+</form>
+
+<div class="table-scroll mt-4 rounded-xl border border-slate-200 bg-white">
+  <table class="w-full text-sm">
+    <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+      <tr>
+        <th class="px-3 py-2 font-medium">Business date</th><th class="px-3 py-2 font-medium">Drawer</th>
+        <th class="px-3 py-2 font-medium">Sheet</th><th class="px-3 py-2 font-medium">Status</th>
+        <th class="px-3 py-2 font-medium">By</th>
+        <th class="px-3 py-2 text-right font-medium">Float / total</th>
+        <th class="px-3 py-2 text-right font-medium">Cash over/short</th>
+        <th class="px-3 py-2 text-right font-medium">Grand variance</th>
+        <th class="px-3 py-2 text-right font-medium">Bank deposit</th>
+        <th class="px-3 py-2"></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr class="border-t border-slate-100 hover:bg-slate-50">
+        <td class="whitespace-nowrap px-3 py-2">{{ r.date.strftime('%a %b') }} {{ r.date.day }}, {{ r.date.year }}</td>
+        <td class="px-3 py-2">{{ r.drawer }}</td>
+        <td class="px-3 py-2">{{ r.sheet }}</td>
+        <td class="px-3 py-2 {% if r.status in ('Draft', 'Reopened') %}font-medium text-amber-700{% endif %}">{{ r.status }}</td>
+        <td class="px-3 py-2">{{ r.by }}{% if r.second %} / {{ r.second }}{% endif %}</td>
+        {% if r.result %}
+        <td class="px-3 py-2 text-right tabular-nums">{{ fmt(r.result.float_amount) }}</td>
+        <td class="px-3 py-2 text-right tabular-nums {{ badge[r.result.cash_status] }}">{{ signed(r.result.cash_variance) }} <span class="text-xs">{{ r.result.cash_status }}</span></td>
+        <td class="px-3 py-2 text-right tabular-nums {{ badge[r.result.grand_status] }}">{{ signed(r.result.grand_variance) }} <span class="text-xs">{{ r.result.grand_status }}</span></td>
+        <td class="px-3 py-2 text-right tabular-nums">{{ fmt(r.result.bank_deposit) }}</td>
+        {% else %}
+        <td class="px-3 py-2 text-right tabular-nums">{{ fmt(r.float_result.total) }}
+          {% if r.float_result.warn %}<span class="block text-xs text-amber-700">{{ signed(r.float_result.difference) }} vs target</span>{% endif %}</td>
+        <td></td><td></td><td></td>
+        {% endif %}
+        <td class="px-3 py-2 text-right"><a href="{{ r.url }}" class="font-medium text-indigo-700 hover:underline">Open</a></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="10" class="px-3 py-6 text-center text-slate-500">No sheets in this range.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="mt-2 text-xs text-slate-500">{{ rows|length }} sheet{{ '' if rows|length == 1 else 's' }}. Figures are worked out again from each sheet's own entries and the settings it was made with.</p>
+{% endblock %}

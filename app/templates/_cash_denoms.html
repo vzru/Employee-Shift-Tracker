@@ -1,0 +1,30 @@
+{#- Quantity per denomination with live line totals (from the server), in
+    columns for bills, coins and rolls. Used by the float and count sheets. -#}
+<div class="grid gap-6 sm:grid-cols-3">
+  {% for g in groups %}
+  <div>
+    <h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{{ g.title }}{% if g.kind == 'roll' %} <span class="font-normal normal-case">(number of rolls)</span>{% endif %}</h3>
+    <div class="space-y-1.5">
+      {% for dn in g.denoms %}
+      {% set key = "counts." ~ dn.id %}
+      <div>
+        <label class="grid grid-cols-[4.75rem_minmax(0,1fr)_5.5rem] items-center gap-2">
+          <span class="text-sm font-medium text-slate-700">{{ dn.label }}</span>
+          <input type="text" inputmode="numeric" autocomplete="off" name="count_{{ dn.id }}"
+                 x-model='form.counts[{{ dn.id|tojson }}]' @input="changed()" :disabled="readOnly()"
+                 aria-label="Number of {{ dn.label }}{{ ' rolls' if g.kind == 'roll' and 'roll' not in dn.label else '' }}"
+                 class="w-full rounded-md border px-2 py-1.5 text-right tabular-nums disabled:bg-slate-50 disabled:text-slate-500"
+                 :class='err({{ key|tojson }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
+          <span class="text-right text-sm tabular-nums text-slate-600" x-text='view.lines[{{ dn.id|tojson }}]'></span>
+        </label>
+        <p x-show='err({{ key|tojson }})' x-cloak x-text='err({{ key|tojson }})' class="mt-0.5 text-right text-xs text-red-700"></p>
+      </div>
+      {% endfor %}
+      <div class="flex justify-between border-t border-slate-100 pt-1.5 text-sm">
+        <span class="text-slate-500">{{ g.title }} total</span>
+        <span class="font-medium tabular-nums" x-text='view.group_totals[{{ g.kind|tojson }}]'></span>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>

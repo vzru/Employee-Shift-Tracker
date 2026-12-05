@@ -1,0 +1,120 @@
+<!doctype html>
+{# Printable count sheet: one Letter page, no app chrome. #}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Count sheet {{ drawer_name }} {{ d.isoformat() }}</title>
+  <link rel="icon" href="/static/favicon.ico">
+  {% with part = "styles" %}{% include "_cash_print.html" %}{% endwith %}
+</head>
+<body>
+  {% set s = view.summary %}
+  <div class="toolbar">
+    <span class="orient" role="group" aria-label="Page orientation">
+      <button type="button" data-orient="portrait" aria-pressed="true">Portrait</button>
+      <button type="button" data-orient="landscape" aria-pressed="false">Landscape</button>
+    </span>
+    <button type="button" class="print">Print</button>
+    <a href="{{ back }}">Back to the count sheet</a>
+  </div>
+  <div class="fit-note" hidden>The edit log is left off so the sheet fits on one page; it's on the count sheet in the app.</div>
+
+  <div class="sheet"><div class="content">
+    <header>
+      <div>
+        <div class="biz">{{ business_name or "Cash count" }}</div>
+        <h1>Closing count sheet: {{ drawer_name }}</h1>
+      </div>
+      <div class="period">
+        <strong>{{ label }}</strong>
+        <span class="muted">{{ status }}{% if sheet.finalized_at and status == "Final" %}, finalized {{ sheet.finalized_at[:16].replace('T', ' ') }}{% endif %}</span>
+      </div>
+    </header>
+    {% if status != "Final" %}<div class="warn"><strong>{{ status }}:</strong> this sheet isn't final yet.</div>{% endif %}
+
+    <div class="cols">
+      <div>
+        <h2>Cash count</h2>
+        <table>
+          <thead><tr><th>Denomination</th><th class="num">Qty</th><th class="num">Total</th></tr></thead>
+          <tbody>
+            {% for g in groups %}{% for dn in g.denoms %}
+            {% set q = sheet.counts.get(dn.id, 0) %}
+            <tr><td>{{ dn.label }}</td><td class="num">{{ q or "" }}</td><td class="num">{{ fmt(line_total(q, dn.value)) if q else "" }}</td></tr>
+            {% endfor %}{% endfor %}
+            <tr class="sub"><td colspan="2">Counted cash</td><td class="num">{{ s.counted_cash }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div>
+        <h2>Float</h2>
+        <table><tbody>
+          <tr><td>Float ({{ view.float_source_label|lower }})</td><td class="num">{{ s.float }}</td></tr>
+        </tbody></table>
+
+        <h2>Cash line items</h2>
+        {% if lines %}
+        <table>
+          <thead><tr><th>Category</th><th>Time</th><th>Note</th><th class="num">Amount</th></tr></thead>
+          <tbody>
+            {% for li in lines %}<tr><td>{{ li.category }}</td><td>{{ li.time }}</td><td>{{ li.note }}</td><td class="num">{{ li.amount }}</td></tr>{% endfor %}
+          </tbody>
+        </table>
+        {% else %}<p class="muted">None.</p>{% endif %}
+        <table><tbody>
+          <tr><td>To safe</td><td class="num">{{ s.to_safe }}</td></tr>
+          <tr><td>Spent</td><td class="num">{{ s.spent }}</td></tr>
+          <tr><td>Cash in (from safe)</td><td class="num">{{ s.cash_in }}</td></tr>
+        </tbody></table>
+      </div>
+    </div>
+
+    <h2>Payments</h2>
+    <table>
+      <thead><tr><th>Payment</th><th class="num">POS</th><th class="num">Actual</th><th class="num">Tips</th><th class="num">Actual less tips</th><th class="num">Over/short</th><th>Items</th></tr></thead>
+      <tbody>
+        <tr><td>Cash</td><td class="num">{{ s.pos_cash_sales }}{% if s.pos_net %}<span class="muted"> ({{ s.pos_cash_entered }} + spent)</span>{% endif %}</td>
+          <td class="num"></td><td class="num"></td><td class="num"></td>
+          <td class="num {{ s.cash_status }}">{{ s.cash_variance }} <span class="tag">{{ s.cash_status }}</span></td><td></td></tr>
+        {% for t in s.tenders %}
+        <tr><td>{{ t.name }}</td><td class="num">{{ t.pos }}</td><td class="num">{{ t.actual }}</td>
+          <td class="num">{{ t.tips if t.includes_tips else "" }}</td><td class="num">{{ t.net }}</td>
+          <td class="num {{ t.status }}">{{ t.variance }} <span class="tag">{{ t.status }}</span></td>
+          <td class="muted">{% for ref, amt in tender_items.get(t.id, []) %}{{ ref or "—" }} {{ amt }}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>
+        {% endfor %}
+        <tr class="sub"><td>POS grand total</td><td class="num">{{ s.pos_grand_total }}</td><td class="num" colspan="3">Total collected {{ s.total_collected }}</td>
+          <td class="num {{ s.grand_status }}">{{ s.grand_variance }} <span class="tag">{{ s.grand_status }}</span></td><td></td></tr>
+      </tbody>
+    </table>
+    <p class="muted">Expected cash {{ s.expected_cash }} = float {{ s.float }} + POS cash sales {{ s.pos_cash_sales }} + cash in {{ s.cash_in }} &minus; to safe {{ s.to_safe }} &minus; spent {{ s.spent }}.
+      POS check: {% if s.pos_check_ok %}payments add up to the grand total.{% else %}payments add up to {{ s.pos_tender_sum }}, {{ s.pos_check }} off the grand total.{% endif %}</p>
+    {% for w in s.warnings %}<div class="warn">{{ w }}{% if s.mis_tender and w.startswith('The payment types') %}
+      ({% for o in s.offsetting %}{{ o.name }} {{ o.variance }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}</div>{% endfor %}
+
+    <div class="deposit">
+      <span class="label">Bank deposit</span>
+      <span class="side">Return to change fund {{ s.change_fund_return }}</span>
+      <span class="value">{{ s.bank_deposit }}</span>
+    </div>
+
+    <table style="margin-top:10px"><tbody>
+      <tr><td style="width:25%">Counted by</td><td>{{ sheet.counted_by }}</td><td style="width:20%">Second person</td><td>{{ sheet.second_person }}</td></tr>
+      {% if sheet.notes %}<tr><td>Notes</td><td colspan="3">{{ sheet.notes }}</td></tr>{% endif %}
+    </tbody></table>
+
+    {% if log %}
+    <div class="extra">
+      <h2>Edit log</h2>
+      <table>
+        <thead><tr><th>When</th><th>What</th><th>Was</th><th>Now</th><th>Reason</th></tr></thead>
+        <tbody>{% for e in log %}<tr><td class="num">{{ e.ts }}</td><td>{{ e.field }}{% if e.by %} ({{ e.by }}){% endif %}</td><td>{{ e.old }}</td><td>{{ e.new }}</td><td>{{ e.reason }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    <div class="sign"><div>Counted by (signature)</div><div>Verified by (signature)</div></div>
+  </div></div>
+  {% with part = "script", orient_key = "cashCountOrient", default_orient = "portrait" %}{% include "_cash_print.html" %}{% endwith %}
+</body>
+</html>

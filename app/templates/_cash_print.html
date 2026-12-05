@@ -1,0 +1,111 @@
+{#- Shared by the cash printouts (count sheet, daily summary): the page
+    styles, and a script that shrinks the content to fit one Letter page.
+    Include "styles" in <head> and "script" at the end of <body>. -#}
+{% if part == "styles" %}
+<style id="page-size">@page { size: letter portrait; margin: 0.5in; }</style>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e2e8f0; color: #0f172a; font: 10pt/1.35 "Segoe UI", Arial, sans-serif;
+         -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 12px; }
+  .toolbar button, .toolbar a { font: inherit; font-size: 11pt; padding: 6px 16px; border-radius: 6px;
+         border: 1px solid #94a3b8; background: #fff; color: #0f172a; text-decoration: none; cursor: pointer; }
+  .toolbar button.print { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+  .toolbar .orient { display: inline-flex; }
+  .toolbar .orient button { border-radius: 0; }
+  .toolbar .orient button:first-child { border-radius: 6px 0 0 6px; }
+  .toolbar .orient button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+  .toolbar .orient button[aria-pressed="true"] { background: #e0e7ff; border-color: #4f46e5; font-weight: 600; }
+  .sheet { width: 8.5in; min-height: 11in; margin: 0 auto 24px; padding: 0.5in; background: #fff;
+           box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+  @media screen { html[data-orient="landscape"] .sheet { width: 11in; min-height: 8.5in; } }
+  @media print {
+    body { background: #fff; }
+    .toolbar, .fit-note { display: none; }
+    .sheet { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
+  }
+  .content { zoom: var(--fit, 1); }
+  .fit-note { text-align: center; margin: -4px 0 10px; font-size: 9pt; color: #475569; }
+  .fit-note[hidden], .extra[hidden] { display: none; }
+
+  header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #0f172a; padding-bottom: 6px; }
+  .biz { font-size: 9pt; text-transform: uppercase; letter-spacing: .08em; color: #475569; }
+  h1 { margin: 2px 0 0; font-size: 17pt; }
+  .period { text-align: right; }
+  .period strong { display: block; font-size: 12pt; }
+  .muted { color: #64748b; font-size: 8.5pt; }
+  h2 { font-size: 9.5pt; text-transform: uppercase; letter-spacing: .06em; margin: 12px 0 4px; color: #334155; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 2.5px 6px; border-bottom: 1px solid #e2e8f0; }
+  th { font-size: 8pt; font-weight: 600; text-align: left; color: #475569; border-bottom: 1.5px solid #0f172a; white-space: nowrap; }
+  .num { text-align: right; white-space: nowrap; }
+  tr { break-inside: avoid; }
+  tr.strong td { font-weight: 700; }
+  tr.sub td { border-top: 1.5px solid #0f172a; font-weight: 700; }
+  .Over { color: #92400e; } .Short { color: #b91c1c; } .Balanced { color: #166534; }
+  .tag { font-size: 7.5pt; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .warn { margin-top: 8px; padding: 4px 8px; border: 1px solid #b45309; background: #fffbeb; color: #78350f; font-size: 9pt; }
+  .deposit { margin-top: 10px; display: flex; justify-content: space-between; align-items: center;
+             border: 2.5px solid #0f172a; padding: 8px 12px; }
+  .deposit .label { font-size: 11pt; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+  .deposit .value { font-size: 22pt; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .deposit .side { font-size: 9pt; color: #334155; text-align: right; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .sign { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 24px; }
+  .sign div { border-top: 1px solid #0f172a; padding-top: 3px; font-size: 8.5pt; color: #475569; }
+  footer { margin-top: 12px; font-size: 7.5pt; color: #94a3b8; text-align: center; }
+</style>
+{% else %}
+<script>
+  // Shrink .content so it prints on one Letter page (never below half
+  // size); if it would need to go below 90%, leave off the .extra parts.
+  (function () {
+    const MIN_FIT = 0.5, KEEP_EXTRAS = 0.9, KEY = {{ orient_key|tojson }};
+    function solveFit(content, target) {
+      const root = document.documentElement;
+      let fit = 1;
+      for (let i = 0; i < 8; i++) {
+        root.style.setProperty('--fit', fit.toFixed(3));
+        const h = content.getBoundingClientRect().height;
+        if (h > target && fit > MIN_FIT) fit = Math.max(MIN_FIT, fit * target / h);
+        else if (h < target * 0.97 && fit < 1) fit = Math.min(1, fit * target / h);
+        else break;
+      }
+      root.style.setProperty('--fit', fit.toFixed(3));
+      return fit;
+    }
+    function fitToPage() {
+      const root = document.documentElement;
+      const content = document.querySelector('.content');
+      const extras = document.querySelectorAll('.extra');
+      const target = 0.96 * (root.dataset.orient === 'landscape' ? 7.5 : 10) * 96;
+      extras.forEach(el => { el.hidden = false; });
+      let trimmed = false;
+      if (solveFit(content, target) < KEEP_EXTRAS && extras.length) {
+        extras.forEach(el => { el.hidden = true; });
+        solveFit(content, target);
+        trimmed = true;
+      }
+      const note = document.querySelector('.fit-note');
+      if (note) note.hidden = !trimmed;
+    }
+    function setOrient(orient) {
+      document.documentElement.dataset.orient = orient;
+      document.getElementById('page-size').textContent = `@page { size: letter ${orient}; margin: 0.5in; }`;
+      document.querySelectorAll('.orient button').forEach(b =>
+        b.setAttribute('aria-pressed', String(b.dataset.orient === orient)));
+      fitToPage();
+    }
+    document.querySelectorAll('.orient button').forEach(b => b.addEventListener('click', () => {
+      setOrient(b.dataset.orient);
+      try { localStorage.setItem(KEY, b.dataset.orient); } catch (e) {}
+    }));
+    document.querySelector('button.print').addEventListener('click', () => window.print());
+    let saved = null;
+    try { saved = localStorage.getItem(KEY); } catch (e) {}
+    setOrient(saved === 'landscape' || saved === 'portrait' ? saved : {{ default_orient|tojson }});
+    window.addEventListener('load', fitToPage);
+    window.addEventListener('beforeprint', fitToPage);
+  })();
+</script>
+{% endif %}

@@ -1,0 +1,96 @@
+<!doctype html>
+{# Daily cash summary: every drawer side by side, with totals. Printed for
+   the deposit bag, so the night's bank deposit is the biggest thing on it. #}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daily cash summary {{ d.isoformat() }}</title>
+  <link rel="icon" href="/static/favicon.ico">
+  {% with part = "styles" %}{% include "_cash_print.html" %}{% endwith %}
+  <style>
+    .grid th.num, .grid td.num { min-width: 0.9in; }
+    .grid td.label { white-space: nowrap; }
+    .grid tr.section td { background: #f1f5f9; font-weight: 700; font-size: 8.5pt; text-transform: uppercase;
+                          letter-spacing: .05em; color: #334155; border-bottom: 1px solid #cbd5e1; }
+    .grid td.total, .grid th.total { background: #f8fafc; font-weight: 700; }
+    .grid tr.deposit-row td { font-size: 11pt; border-top: 2px solid #0f172a; }
+    .datebar { display: inline-flex; gap: 4px; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <span class="datebar">
+      <a href="/cash/summary?date={{ prev.isoformat() }}" aria-label="Previous day">&larr;</a>
+      <a href="/cash/summary?date={{ next.isoformat() }}" aria-label="Next day">&rarr;</a>
+    </span>
+    <span class="orient" role="group" aria-label="Page orientation">
+      <button type="button" data-orient="portrait" aria-pressed="true">Portrait</button>
+      <button type="button" data-orient="landscape" aria-pressed="false">Landscape</button>
+    </span>
+    <button type="button" class="print">Print</button>
+    <a href="/cash?date={{ d.isoformat() }}">Back to Cash</a>
+  </div>
+  <div class="fit-note" hidden>The list of line items is left off so the summary fits on one page.</div>
+
+  <div class="sheet"><div class="content">
+    <header>
+      <div>
+        <div class="biz">{{ business_name or "Cash" }}</div>
+        <h1>Daily cash summary</h1>
+      </div>
+      <div class="period"><strong>{{ label }}</strong><span class="muted">Business date</span></div>
+    </header>
+
+    <div class="deposit">
+      <span class="label">Total bank deposit</span>
+      <span class="side">{% if s.drafts %}Includes sheets not yet final{% elif s.missing %}Not every drawer is counted{% else %}All drawers counted and final{% endif %}</span>
+      <span class="value">{{ s.bank_deposit }}</span>
+    </div>
+    {% if s.drafts %}<div class="warn"><strong>Not final yet:</strong> {{ s.drafts|join(', ') }}. These figures can still change.</div>{% endif %}
+    {% if s.missing %}<div class="warn"><strong>Not counted:</strong> {{ s.missing|join(', ') }}.</div>{% endif %}
+    {% if s.bank_negative %}<div class="warn">The total bank deposit is below zero. Check the counts.</div>{% endif %}
+    {% for name, w in s.warnings %}<div class="warn"><strong>{{ name }}:</strong> {{ w }}</div>{% endfor %}
+
+    <table class="grid" style="margin-top:10px">
+      <thead>
+        <tr>
+          <th></th>
+          {% for c in s.columns %}<th class="num">{{ c.name }}<br><span class="muted" style="font-weight:400">{{ c.status }}{% if c.sheet and c.sheet.counted_by %} &middot; {{ c.sheet.counted_by }}{% endif %}</span></th>{% endfor %}
+          <th class="num total">Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for title, rows in s.sections %}
+        <tr class="section"><td colspan="{{ s.columns|length + 2 }}">{{ title }}</td></tr>
+        {% for r in rows %}
+        <tr class="{% if r.label == 'Bank deposit' %}deposit-row strong{% elif r.strong %}strong{% endif %}">
+          <td class="label">{{ r.label }}</td>
+          {% for text in r.cells_text %}
+          {% set st = r.statuses[loop.index0] %}
+          <td class="num {{ st }}">{{ text }}{% if st %} <span class="tag">{{ st }}</span>{% endif %}</td>
+          {% endfor %}
+          <td class="num total {{ r.total_status }}">{{ r.total_text }}{% if r.total_status %} <span class="tag">{{ r.total_status }}</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if not s.columns %}<p class="muted">No drawers are set up.</p>{% endif %}
+
+    {% if s.line_items %}
+    <div class="extra">
+      <h2>Cash line items</h2>
+      <table>
+        <thead><tr><th>Drawer</th><th>Category</th><th>Type</th><th>Time</th><th>Note</th><th class="num">Amount</th></tr></thead>
+        <tbody>{% for li in s.line_items %}<tr><td>{{ li.drawer }}</td><td>{{ li.category }}</td><td>{{ li.type }}</td><td>{{ li.time }}</td><td>{{ li.note }}</td><td class="num">{{ li.amount }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    <div class="sign"><div>Deposit prepared by</div><div>Verified by</div></div>
+    <footer>Over = more than expected, Short = less. Payment actual amounts are shown less any tips.</footer>
+  </div></div>
+  {% with part = "script", orient_key = "cashSummaryOrient", default_orient = ("landscape" if s.columns|length > 3 else "portrait") %}{% include "_cash_print.html" %}{% endwith %}
+</body>
+</html>

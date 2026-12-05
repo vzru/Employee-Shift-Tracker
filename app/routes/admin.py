@@ -60,29 +60,43 @@ def setup_submit(
     return redirect("/admin")
 
 
+def _safe_next(url: str) -> str:
+    """A page in this app to return to after signing in, or "" for the
+    admin home. Only local paths, so the login can't send anyone elsewhere."""
+    url = (url or "").strip()
+    if not url.startswith("/") or url.startswith("//") or "\\" in url or len(url) > 500:
+        return ""
+    return url
+
+
 @router.get("/login")
-def login_form(request: Request, err: str | None = None, as_: str = Query("", alias="as")):
+def login_form(request: Request, err: str | None = None, as_: str = Query("", alias="as"),
+               next_: str = Query("", alias="next")):
     if not security.is_admin_configured():
         return redirect("/admin/setup")
     return templates.TemplateResponse(
         request, "admin_login.html",
-        {"err": err, "login_as": security.MANAGER if as_ == security.MANAGER else security.ADMIN},
+        {"err": err, "login_as": security.MANAGER if as_ == security.MANAGER else security.ADMIN,
+         "next_url": _safe_next(next_)},
     )
 
 
 @router.post("/login")
-def login_submit(request: Request, password: str = Form(...), role: str = Form(security.ADMIN)):
+def login_submit(request: Request, password: str = Form(...), role: str = Form(security.ADMIN),
+                 next_: str = Form("", alias="next")):
     if not security.is_admin_configured():
         return redirect("/admin/setup")
+    back = _safe_next(next_)
+    again = ("&next=" + quote_plus(back)) if back else ""
     if role == security.MANAGER:
         if security.check_manager_password(password):
             security.login_session(request.session, security.MANAGER)
-            return redirect("/admin")
-        return redirect("/admin/login?as=manager&err=Incorrect+password")
+            return redirect(back or "/admin")
+        return redirect("/admin/login?as=manager&err=Incorrect+password" + again)
     if security.check_admin_password(password):
         security.login_session(request.session, security.ADMIN)
-        return redirect("/admin")
-    return redirect("/admin/login?err=Incorrect+password")
+        return redirect(back or "/admin")
+    return redirect("/admin/login?err=Incorrect+password" + again)
 
 
 @router.get("/logout")

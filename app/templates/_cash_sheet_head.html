@@ -1,0 +1,33 @@
+{#- Header for a float or count sheet: drawer, business date (with a way
+    to change it), the save status, and a tab per drawer. -#}
+<div class="flex flex-wrap items-start justify-between gap-3">
+  <div>
+    <p class="text-sm font-medium uppercase tracking-wide text-slate-500">{{ kind_title }}</p>
+    <h1 class="text-2xl font-bold text-slate-900">{{ drawer_name }} <span class="font-normal text-slate-400">&middot;</span> {{ label }}</h1>
+    <div class="mt-1 text-sm">
+      <button type="button" x-show="!readOnly()" @click="moveOpen = !moveOpen; newDate = date; moveError = ''"
+              class="text-indigo-700 hover:underline" x-text="rev ? 'Change this sheet\'s business date' : 'Pick another business date'"></button>
+      {% if final is defined and final %}<span class="text-slate-500">Final: reopen it to change the date.</span>{% endif %}
+    </div>
+    <div x-show="moveOpen" x-cloak class="mt-2 flex flex-wrap items-center gap-2">
+      <input type="date" x-model="newDate" class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm" aria-label="New business date">
+      <button type="button" @click="moveTo()" class="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"
+              x-text="rev ? 'Move sheet' : 'Open'"></button>
+      <button type="button" @click="moveOpen = false" class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">Cancel</button>
+      <p x-show="moveError" x-text="moveError" class="w-full text-sm text-red-700"></p>
+    </div>
+  </div>
+  <div class="text-right">
+    <p class="text-sm font-medium" :class="statusClass()" x-text="statusText()" role="status" aria-live="polite"></p>
+    <button type="button" x-show="state === 'conflict' || state === 'locked'" x-cloak @click="window.location.reload()"
+            class="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-1 text-sm hover:bg-slate-50">Reload</button>
+  </div>
+</div>
+
+<div class="mt-4 flex flex-wrap gap-2 print:hidden" aria-label="Drawers">
+  {% for t in tabs %}
+  <a href="{{ t.url }}" class="rounded-lg border px-3 py-1.5 text-sm {% if t.id == drawer_id %}border-indigo-600 bg-indigo-50 font-semibold text-indigo-800{% else %}border-slate-300 bg-white text-slate-700 hover:bg-slate-50{% endif %}">
+    {{ t.name }} <span class="ml-1 text-xs font-normal {% if t.status in ('Final', 'Built') %}text-emerald-700{% elif t.status in ('Draft', 'Reopened') %}text-amber-700{% else %}text-slate-400{% endif %}">{{ t.status }}</span>
+  </a>
+  {% endfor %}
+</div>

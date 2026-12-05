@@ -122,3 +122,30 @@ def availability_file() -> Path:
 
 def time_off_file() -> Path:
     return data_dir() / "time_off.json"
+
+
+# --- Cash tab (closing count sheets and float sheets) -----------------------
+
+def cash_dir() -> Path:
+    """Everything the Cash tab saves; a cash backup is a zip of this folder."""
+    return data_dir() / "cash"
+
+
+def cash_settings_file() -> Path:
+    return cash_dir() / "settings.json"
+
+
+def cash_names_file() -> Path:
+    """Names typed on earlier sheets, for the "counted by" suggestions."""
+    return cash_dir() / "names.json"
+
+
+def cash_day_file(business_date: date) -> Path:
+    """One business date's float sheets and count sheets."""
+    return cash_dir() / f"{business_date.year:04d}" / f"{business_date.isoformat()}.json"
+
+
+def cash_backups_dir() -> Path:
+    """Cash backups (zips). Beside data/cash, not in it, so restoring never
+    touches them; the daily whole-folder backup skips this folder."""
+    return data_dir() / "cash-backups"

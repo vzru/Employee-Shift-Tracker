@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Cash{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+{% include "_cash_nav.html" %}
+{% set badge = {"Balanced": "bg-emerald-100 text-emerald-800 ring-emerald-300",
+                "Over": "bg-amber-100 text-amber-800 ring-amber-300",
+                "Short": "bg-red-100 text-red-800 ring-red-300"} %}
+{% set status_badge = {"Final": "bg-emerald-100 text-emerald-800", "Draft": "bg-amber-100 text-amber-800",
+                       "Reopened": "bg-orange-100 text-orange-800", "Not counted": "bg-slate-100 text-slate-600"} %}
+
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <p class="text-sm font-medium uppercase tracking-wide text-slate-500">Business date</p>
+    <h1 class="text-2xl font-bold text-slate-900">{{ label }}</h1>
+    {% if d != today %}
+    <p class="mt-1 text-sm text-amber-700">Not today's business date.
+      <a href="/cash" class="font-medium underline">Go to today ({{ today.strftime('%a %b') }} {{ today.day }})</a></p>
+    {% else %}
+    <p class="mt-1 text-sm text-slate-500">Closing after midnight still counts as this date until the business day cutoff.</p>
+    {% endif %}
+  </div>
+  <form method="get" action="/cash" class="flex items-center gap-2">
+    <a href="/cash?date={{ prev.isoformat() }}" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50" aria-label="Previous day">&larr;</a>
+    <input type="date" name="date" value="{{ d.isoformat() }}" onchange="this.form.submit()"
+           class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" aria-label="Business date">
+    <a href="/cash?date={{ next.isoformat() }}" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50" aria-label="Next day">&rarr;</a>
+  </form>
+</div>
+
+<div class="mt-5 flex flex-wrap gap-2">
+  <a href="/cash/float?date={{ tomorrow.isoformat() }}" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500">Build float</a>
+  <a href="/cash/count?date={{ d.isoformat() }}" class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Count drawer</a>
+  <a href="/cash/summary?date={{ d.isoformat() }}" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Daily summary</a>
+  <a href="/cash/history" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">History</a>
+  <a href="/cash/backups" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Backups</a>
+  {% if is_admin %}
+  <a href="/admin/settings/cash" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Settings</a>
+  {% endif %}
+</div>
+{% if not signed_in %}
+<p class="mt-2 text-xs text-slate-500">The daily summary, history and backups ask for the manager or admin password.</p>
+{% endif %}
+
+{% if export_stale %}
+<div class="mt-5 rounded-lg border border-amber-400 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+  <strong>Back up to a USB stick:</strong>
+  {% if last_export %}the last one was {{ last_export.days }} days ago ({{ last_export.at.strftime('%a %b') }} {{ last_export.at.day }}, {{ last_export.at.year }}).
+  {% else %}there hasn't been one yet.{% endif %}
+  Use <a href="/cash/backups" class="font-medium underline">Backups</a> &gt; Export backup.
+</div>
+{% else %}
+<p class="mt-4 text-sm text-slate-500">Last backup to a USB stick: {{ last_export.at.strftime('%a %b') }} {{ last_export.at.day }}, {{ last_export.at.year }}
+  ({% if last_export.days == 0 %}today{% elif last_export.days == 1 %}yesterday{% else %}{{ last_export.days }} days ago{% endif %}).</p>
+{% endif %}
+
+{% if no_drawers %}
+<div class="mt-6 rounded-xl border border-slate-200 bg-white p-6 text-slate-600">
+  No drawers are set up. The admin adds them in Admin &gt; Settings &gt; Cash settings.
+</div>
+{% endif %}
+
+<div class="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+  {% for c in cards %}
+  <div class="flex flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+    <div class="flex items-center justify-between gap-2">
+      <h2 class="text-lg font-semibold text-slate-900">{{ c.name }}{% if not c.active %} <span class="text-xs font-normal text-slate-400">(inactive)</span>{% endif %}</h2>
+      <span class="rounded-full px-2.5 py-0.5 text-xs font-semibold {{ status_badge[c.count_status] }}">{{ c.count_status }}</span>
+    </div>
+
+    {% if c.cash_status %}
+    <dl class="mt-3 space-y-1.5 text-sm">
+      <div class="flex justify-between"><dt class="text-slate-500">Counted cash</dt><dd class="tabular-nums">{{ c.counted_cash }}</dd></div>
+      <div class="flex items-center justify-between"><dt class="text-slate-500">Cash over/short</dt>
+        <dd class="flex items-center gap-2 tabular-nums">{{ c.cash_variance }}
+          <span class="rounded px-1.5 py-0.5 text-xs font-medium ring-1 {{ badge[c.cash_status] }}">{{ c.cash_status }}</span></dd></div>
+      <div class="flex items-center justify-between"><dt class="text-slate-500">Grand total variance</dt>
+        <dd class="flex items-center gap-2 tabular-nums">{{ c.grand_variance }}
+          <span class="rounded px-1.5 py-0.5 text-xs font-medium ring-1 {{ badge[c.grand_status] }}">{{ c.grand_status }}</span></dd></div>
+    </dl>
+    {% else %}
+    <p class="mt-3 text-sm text-slate-500">Not counted yet.</p>
+    {% endif %}
+
+    <dl class="mt-4 space-y-1.5 border-t border-slate-100 pt-3 text-sm">
+      {% for when, f, fdate in [("Tonight's float (" ~ tonight_label ~ ")", c.tonight, d), ("Tomorrow's float (" ~ tomorrow_label ~ ")", c.tomorrow, tomorrow)] %}
+      <div class="flex items-center justify-between gap-2">
+        <dt class="text-slate-500">{{ when }}</dt>
+        <dd class="text-right">
+          {% if f %}
+          <a href="/cash/float?date={{ fdate.isoformat() }}&drawer={{ c.id|urlencode }}" class="tabular-nums hover:underline">{{ f.total }}</a>
+          {% if f.warn %}<span class="ml-1 text-xs font-medium text-amber-700">({{ f.difference }})</span>{% endif %}
+          {% elif c.active %}
+          <a href="/cash/float?date={{ fdate.isoformat() }}&drawer={{ c.id|urlencode }}" class="text-emerald-700 hover:underline">Not built: build</a>
+          {% else %}<span class="text-slate-400">None</span>{% endif %}
+        </dd>
+      </div>
+      {% endfor %}
+    </dl>
+
+    {% if c.active or c.count_status != "Not counted" %}
+    <div class="mt-auto pt-4">
+      <a href="/cash/count?date={{ d.isoformat() }}&drawer={{ c.id|urlencode }}"
+         class="block rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-center text-sm font-medium text-indigo-700 hover:bg-indigo-100">
+        {% if c.count_status == "Not counted" %}Count {{ c.name }}{% else %}Open count sheet{% endif %}</a>
+    </div>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

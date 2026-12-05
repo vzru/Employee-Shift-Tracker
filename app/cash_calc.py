@@ -1,0 +1,360 @@
+"""
+Cash count math: parsing and formatting money, the business date, and the
+float-sheet and count-sheet formulas.
+
+Pure functions over INTEGER CENTS: no floats, no files, no settings lookups.
+Every page, printout, history row, CSV and test gets its numbers from here,
+so there is exactly one place where the cash math lives. Passing a float (or
+a bool) where cents are expected raises TypeError rather than quietly
+rounding.
+
+The count-sheet formulas, all in cents (see compute_count):
+
+    posCashSales      = posCashEntered + (posCashNetOfPaidOuts ? spent : 0)
+    expectedCash      = float + posCashSales + cashIn - toSafe - spent
+    cashVariance      = countedCash - expectedCash
+    netActual[t]      = actual[t] - tips[t]
+    tenderVariance[t] = netActual[t] - pos[t]
+    posTenderSum      = posCashSales + sum(pos[t])
+    posCheck          = posGrandTotal - posTenderSum
+    cashCollected     = countedCash + toSafe + spent - cashIn - float
+    totalCollected    = cashCollected + sum(netActual[t])
+    grandVariance     = totalCollected - posGrandTotal
+    bankDeposit       = countedCash + toSafe - float - cashIn
+    changeFundReturn  = float + cashIn
+
+and countedCash + toSafe == bankDeposit + changeFundReturn always holds.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, time, timedelta
+from typing import Iterable, Mapping, Protocol, Sequence
+
+# --- Line-item types ---------------------------------------------------------
+
+TO_SAFE = "TO_SAFE"     # taken from the drawer to the safe; part of the bank deposit
+SPENT = "SPENT"         # paid out of the drawer and gone (tip payouts, paid-outs)
+CASH_IN = "CASH_IN"     # added to the drawer from the safe (a change top-up)
+LINE_TYPES = (TO_SAFE, SPENT, CASH_IN)
+LINE_TYPE_LABELS = {
+    TO_SAFE: "To safe",
+    SPENT: "Spent",
+    CASH_IN: "Cash in",
+}
+
+# --- Variance status ---------------------------------------------------------
+
+BALANCED = "Balanced"
+OVER = "Over"
+SHORT = "Short"
+
+POS_CHECK_WARNING = ("POS payment totals don't add up to the grand total. "
+                     "Check the POS numbers entered.")
+MIS_TENDER_WARNING = ("The payment types don't match individually, but the total "
+                      "balances. A sale was likely rung under the wrong payment type.")
+NEGATIVE_DEPOSIT_WARNING = ("The bank deposit comes out below zero. Check the float, "
+                            "the cash count and any cash added from the safe.")
+FLOAT_WARNING = "The float doesn't match the target."
+
+
+def _cents(value, what: str = "amount") -> int:
+    """``value`` if it is an int of cents; TypeError for floats, bools, text."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{what} must be integer cents, not {type(value).__name__}")
+    return value
+
+
+# --- Parsing and formatting --------------------------------------------------
+
+class InputError(ValueError):
+    """A money amount or quantity that can't be accepted; the message is
+    written for the person typing it."""
+
+
+_MONEY_RE = re.compile(r"^\$?(?P<whole>[0-9]{1,3}(?:,[0-9]{3})+|[0-9]*)(?:\.(?P<frac>[0-9]*))?$")
+_QTY_RE = re.compile(r"^[0-9]+$")
+_MAX_MONEY_CHARS = 16       # "$9,999,999,999.99"
+_MAX_QTY_DIGITS = 6
+
+
+def parse_money(text) -> int:
+    """
+    Dollars typed by a person -> integer cents. Accepts "12", "12.3",
+    "12.30", "$1,234.50", "0.05" and ".50"; an empty field is 0. Rejects
+    negatives, more than 2 decimal places, misplaced commas and anything
+    that isn't a number, with a message to show next to the field.
+    """
+    if isinstance(text, bool):
+        raise InputError("Enter an amount, like 12.50")
+    if isinstance(text, int):
+        if text < 0:
+            raise InputError("Can't be negative")
+        return text * 100
+    s = (text or "").strip()
+    if not s:
+        return 0
+    if s.startswith(("-", "$-", "(", "−")):
+        raise InputError("Can't be negative")
+    if len(s) > _MAX_MONEY_CHARS:
+        raise InputError("That amount is too large")
+    m = _MONEY_RE.match(s)
+    if not m:
+        raise InputError("Enter an amount, like 12.50")
+    whole, frac = m.group("whole"), m.group("frac")
+    if not whole and not frac:
+        raise InputError("Enter an amount, like 12.50")
+    if frac is not None and len(frac) > 2:
+        raise InputError("Use at most 2 decimal places")
+    dollars = int(whole.replace(",", "")) if whole else 0
+    cents = int((frac or "").ljust(2, "0"))
+    return dollars * 100 + cents
+
+
+def parse_quantity(text) -> int:
+    """A count of bills, coins or rolls: a whole number, 0 or more. Empty is 0."""
+    if isinstance(text, bool):
+        raise InputError("Enter a whole number, 0 or more")
+    if isinstance(text, int):
+        if text < 0:
+            raise InputError("Enter a whole number, 0 or more")
+        return text
+    s = (text or "").strip()
+    if not s:
+        return 0
+    if not _QTY_RE.match(s):
+        raise InputError("Enter a whole number, 0 or more")
+    if len(s) > _MAX_QTY_DIGITS:
+        raise InputError("That number is too large")
+    return int(s)
+
+
+def format_cad(cents: int) -> str:
+    """
+    Cents -> the text Intl.NumberFormat('en-CA', {style: 'currency',
+    currency: 'CAD'}) gives: "$1,234.50", "-$0.25", "$0.00". Done with
+    integer arithmetic so it never rounds.
+    """
+    _cents(cents)
+    sign = "-" if cents < 0 else ""
+    dollars, rest = divmod(abs(cents), 100)
+    return f"{sign}${dollars:,}.{rest:02d}"
+
+
+def plain_dollars(cents: int) -> str:
+    """Cents -> "1234.50" (no $ or commas): for input fields and CSV files."""
+    _cents(cents)
+    sign = "-" if cents < 0 else ""
+    dollars, rest = divmod(abs(cents), 100)
+    return f"{sign}{dollars}.{rest:02d}"
+
+
+def input_dollars(cents: int) -> str:
+    """Cents -> what an empty-means-zero input field shows: "" for 0."""
+    return "" if cents == 0 else plain_dollars(cents)
+
+
+# --- Business date -----------------------------------------------------------
+
+def parse_cutoff(text: str) -> time:
+    """"HH:MM" -> time; anything unreadable falls back to 06:00."""
+    try:
+        hh, mm = (text or "").strip().split(":")
+        return time(int(hh), int(mm))
+    except (ValueError, TypeError):
+        return time(6, 0)
+
+
+def business_date(moment: datetime, cutoff: time) -> date:
+    """
+    The business date a moment belongs to: its calendar date, or the day
+    before when it is earlier than the cutoff (closing runs past midnight).
+    2026-12-05 01:30 with a 06:00 cutoff -> 2026-12-04.
+    """
+    d = moment.date()
+    return d - timedelta(days=1) if moment.time() < cutoff else d
+
+
+# --- Denomination counts -----------------------------------------------------
+
+class Denom(Protocol):
+    id: str
+    value: int
+
+
+def line_total(quantity: int, value: int) -> int:
+    """quantity x denomination value (a roll's value is the whole roll)."""
+    return _cents(quantity, "quantity") * _cents(value, "denomination value")
+
+
+def counted_total(quantities: Mapping[str, int], denominations: Iterable[Denom]) -> int:
+    """Sum of quantity x value over the denominations (missing = 0)."""
+    return sum(line_total(quantities.get(d.id, 0), d.value) for d in denominations)
+
+
+def line_item_totals(items: Iterable[tuple[str, int]]) -> dict[str, int]:
+    """(type, amount) pairs -> {TO_SAFE: .., SPENT: .., CASH_IN: ..}."""
+    totals = {t: 0 for t in LINE_TYPES}
+    for kind, amount in items:
+        if kind not in totals:
+            raise ValueError(f"unknown line-item type {kind!r}")
+        totals[kind] += _cents(amount)
+    return totals
+
+
+def variance_status(variance: int, tolerance: int) -> str:
+    """Balanced when |v| <= tolerance, else Over (v > 0) or Short (v < 0)."""
+    _cents(variance)
+    if abs(variance) <= _cents(tolerance, "tolerance"):
+        return BALANCED
+    return OVER if variance > 0 else SHORT
+
+
+# --- Float sheet -------------------------------------------------------------
+
+@dataclass(frozen=True)
+class FloatResult:
+    total: int
+    target: int
+    difference: int      # total - target
+    warn: bool           # difference != 0
+
+
+def compute_float(target: int, quantities: Mapping[str, int],
+                  denominations: Iterable[Denom]) -> FloatResult:
+    total = counted_total(quantities, denominations)
+    diff = total - _cents(target, "target")
+    return FloatResult(total=total, target=target, difference=diff, warn=diff != 0)
+
+
+# --- Count sheet -------------------------------------------------------------
+
+@dataclass(frozen=True)
+class TenderIn:
+    """One non-cash payment type's figures. ``actual`` is already the sum of
+    the item rows for an itemized tender; ``tips`` is 0 unless the tender
+    includes tips."""
+    id: str
+    name: str
+    pos: int
+    actual: int
+    tips: int = 0
+
+
+@dataclass(frozen=True)
+class TenderOut:
+    id: str
+    name: str
+    pos: int
+    actual: int
+    tips: int
+    net_actual: int
+    variance: int
+    status: str
+
+
+@dataclass(frozen=True)
+class Offset:
+    """A variance that's part of a likely mis-tender."""
+    name: str
+    variance: int
+    status: str
+
+
+@dataclass(frozen=True)
+class CountResult:
+    float_amount: int
+    counted_cash: int
+    to_safe: int
+    spent: int
+    cash_in: int
+    pos_cash_entered: int
+    pos_cash_sales: int
+    expected_cash: int
+    cash_variance: int
+    cash_status: str
+    tenders: tuple[TenderOut, ...]
+    pos_tender_sum: int
+    pos_grand_total: int
+    pos_check: int
+    cash_collected: int
+    total_collected: int
+    grand_variance: int
+    grand_status: str
+    bank_deposit: int
+    change_fund_return: int
+    mis_tender: bool
+    offsetting: tuple[Offset, ...]
+    warnings: tuple[str, ...]
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def tender_actual(item_amounts: Iterable[int]) -> int:
+    """An itemized tender's actual amount: the sum of its rows."""
+    return sum(_cents(a) for a in item_amounts)
+
+
+def compute_count(*, float_amount: int, counted_cash: int, to_safe: int, spent: int,
+                  cash_in: int, pos_cash_entered: int, pos_grand_total: int,
+                  tenders: Sequence[TenderIn], pos_cash_net_of_paid_outs: bool,
+                  tolerance: int, mis_tender_threshold: int) -> CountResult:
+    """Everything the count sheet's summary shows, from its inputs."""
+    for value, what in ((float_amount, "float"), (counted_cash, "counted cash"),
+                        (to_safe, "to safe"), (spent, "spent"), (cash_in, "cash in"),
+                        (pos_cash_entered, "POS cash"), (pos_grand_total, "POS grand total"),
+                        (tolerance, "tolerance"), (mis_tender_threshold, "mis-tender threshold")):
+        _cents(value, what)
+
+    pos_cash_sales = pos_cash_entered + (spent if pos_cash_net_of_paid_outs else 0)
+    expected_cash = float_amount + pos_cash_sales + cash_in - to_safe - spent
+    cash_variance = counted_cash - expected_cash
+    cash_status = variance_status(cash_variance, tolerance)
+
+    outs = []
+    for t in tenders:
+        net = _cents(t.actual, t.name) - _cents(t.tips, t.name)
+        var = net - _cents(t.pos, t.name)
+        outs.append(TenderOut(id=t.id, name=t.name, pos=t.pos, actual=t.actual, tips=t.tips,
+                              net_actual=net, variance=var,
+                              status=variance_status(var, tolerance)))
+
+    pos_tender_sum = pos_cash_sales + sum(t.pos for t in outs)
+    pos_check = pos_grand_total - pos_tender_sum
+
+    cash_collected = counted_cash + to_safe + spent - cash_in - float_amount
+    total_collected = cash_collected + sum(t.net_actual for t in outs)
+    grand_variance = total_collected - pos_grand_total
+    grand_status = variance_status(grand_variance, tolerance)
+
+    bank_deposit = counted_cash + to_safe - float_amount - cash_in
+    change_fund_return = float_amount + cash_in
+
+    variances = [Offset("Cash", cash_variance, cash_status)] + [
+        Offset(t.name, t.variance, t.status) for t in outs]
+    any_over = any(v.status == OVER for v in variances)
+    any_short = any(v.status == SHORT for v in variances)
+    mis_tender = any_over and any_short and abs(grand_variance) <= mis_tender_threshold
+    offsetting = tuple(v for v in variances if v.status != BALANCED) if mis_tender else ()
+
+    warnings = []
+    if pos_check != 0:
+        warnings.append(POS_CHECK_WARNING)
+    if mis_tender:
+        warnings.append(MIS_TENDER_WARNING)
+    if bank_deposit < 0:
+        warnings.append(NEGATIVE_DEPOSIT_WARNING)
+
+    return CountResult(
+        float_amount=float_amount, counted_cash=counted_cash, to_safe=to_safe, spent=spent,
+        cash_in=cash_in, pos_cash_entered=pos_cash_entered, pos_cash_sales=pos_cash_sales,
+        expected_cash=expected_cash, cash_variance=cash_variance, cash_status=cash_status,
+        tenders=tuple(outs), pos_tender_sum=pos_tender_sum, pos_grand_total=pos_grand_total,
+        pos_check=pos_check, cash_collected=cash_collected, total_collected=total_collected,
+        grand_variance=grand_variance, grand_status=grand_status, bank_deposit=bank_deposit,
+        change_fund_return=change_fund_return, mis_tender=mis_tender, offsetting=offsetting,
+        warnings=tuple(warnings),
+    )
