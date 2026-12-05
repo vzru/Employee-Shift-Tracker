@@ -18,7 +18,7 @@
         <button type="button" @click="loadMix()" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">Load default mix</button>
         {% endif %}
       </div>
-      {% include "_cash_denoms.html" %}
+      {% with total_label = "Float total", total_expr = "view.total" %}{% include "_cash_denoms.html" %}{% endwith %}
     </section>
 
     <div class="space-y-6">

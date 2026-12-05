@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}Shift change count: {{ drawer_name }}{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+{% include "_cash_nav.html" %}
+<script src="/static/js/cash.js"></script>
+<datalist id="cash-names">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>
+{% set card = "rounded-xl border border-slate-200 bg-white p-4 shadow-sm" %}
+{% set money_input = "rounded-md border px-2 text-right tabular-nums disabled:bg-slate-50 disabled:text-slate-500" %}
+
+<div x-data='shiftSheet({{ cfg|tojson }})'>
+  {% set kind_title = "Shift change count" %}
+  {% include "_cash_sheet_head.html" %}
+  {% include "_cash_steps.html" %}
+
+  {% if final %}
+  <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+    <span><strong>Signed off</strong> {{ shift.finalized_at[:16].replace('T', ' at ') }} by {{ shift.counted_by }} (handing over) and {{ shift.verified_by }} (taking over).
+      It can't be changed unless it's reopened.</span>
+    {% if signed_in %}
+    <button type="button" @click="reopenOpen = true; $nextTick(() => $refs.reason.focus())" class="rounded-lg bg-slate-800 px-3 py-1.5 font-medium text-white hover:bg-slate-700">Reopen…</button>
+    {% else %}
+    <a href="{{ login_url }}" class="rounded-lg bg-slate-800 px-3 py-1.5 font-medium text-white hover:bg-slate-700">Sign in to reopen</a>
+    {% endif %}
+  </div>
+  {% elif shift.reopen_reason %}
+  <div class="mt-4 rounded-lg border border-orange-300 bg-orange-50 px-4 py-3 text-sm text-orange-900">
+    <strong>Reopened:</strong> {{ shift.reopen_reason }}. Every change is recorded in the edit log below until it's signed off again.
+  </div>
+  {% endif %}
+
+  <div class="mt-4 grid items-start gap-4 md:grid-cols-2 lg:grid-cols-3">
+    <section class="{{ card }}" aria-labelledby="count-h">
+      <h2 id="count-h" class="mb-2 text-base font-semibold text-slate-900">Cash count</h2>
+      {% with total_label = "Counted cash", total_expr = "view.summary.counted_cash" %}{% include "_cash_denoms.html" %}{% endwith %}
+    </section>
+
+    <div class="space-y-4">
+      <section class="{{ card }}" aria-labelledby="handover-h">
+        <h2 id="handover-h" class="text-base font-semibold text-slate-900">Shift change</h2>
+        <p class="text-xs text-slate-500">The person finishing their shift counts the drawer and the person taking over checks the count.
+          The drawer carries on as it is.</p>
+        <label class="mt-2 flex items-center justify-between gap-2">
+          <span class="text-sm text-slate-700">Time of the shift change</span>
+          <input type="text" name="time" autocomplete="off" x-model="form.time" @input="changed()" :disabled="readOnly()" placeholder="15:30"
+                 class="h-8 w-20 rounded-md border px-2 text-sm tabular-nums disabled:bg-slate-50" :class="err('time') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+        </label>
+        <p x-show="err('time')" x-cloak x-text="err('time')" class="mt-1 text-right text-xs text-red-700"></p>
+      </section>
+
+      {% with lines_hint = "During the shift that's ending: drops, payouts, change added.", show_shift_items = False %}{% include "_cash_lines.html" %}{% endwith %}
+
+      <section class="{{ card }}" aria-labelledby="pos-h">
+        <h2 id="pos-h" class="text-base font-semibold text-slate-900">POS figure</h2>
+        <label class="mt-2 flex items-center justify-between gap-2">
+          <span class="text-sm text-slate-700">POS cash total so far today</span>
+          <input type="text" inputmode="decimal" autocomplete="off" name="pos_cash" x-model="form.pos_cash" @input="changed()" :disabled="readOnly()"
+                 class="h-8 w-28 text-sm {{ money_input }}" :class="err('pos_cash') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+        </label>
+        <p x-show="err('pos_cash')" x-cloak x-text="err('pos_cash')" class="mt-1 text-right text-xs text-red-700"></p>
+        <p class="mt-1 text-xs text-slate-500">From a POS report run at the shift change, one that doesn't close the day.
+          {% if prev %}This shift's cash sales are this minus the {{ prev.time }} figure.{% endif %}</p>
+      </section>
+
+      <section class="{{ card }}" aria-labelledby="who-h">
+        <h2 id="who-h" class="text-base font-semibold text-slate-900">Sign-off</h2>
+        <div class="mt-2 space-y-2">
+          <label class="block">
+            <span class="text-xs text-slate-600">Counted by <span class="text-slate-400">(handing the drawer over)</span></span>
+            <input type="text" name="counted_by" list="cash-names" autocomplete="off" x-model="form.counted_by" @input="changed()" :disabled="readOnly()"
+                   class="h-9 w-full rounded-lg border px-3 text-sm disabled:bg-slate-50" :class="err('counted_by') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+            <span x-show="err('counted_by')" x-cloak x-text="err('counted_by')" class="text-xs text-red-700"></span>
+          </label>
+          <label class="block">
+            <span class="text-xs text-slate-600">Verified by <span class="text-slate-400">(taking the drawer over)</span></span>
+            <input type="text" name="verified_by" list="cash-names" autocomplete="off" x-model="form.verified_by" @input="changed()" :disabled="readOnly()"
+                   class="h-9 w-full rounded-lg border px-3 text-sm disabled:bg-slate-50" :class="err('verified_by') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+            <span x-show="err('verified_by')" x-cloak x-text="err('verified_by')" class="text-xs text-red-700"></span>
+          </label>
+          <label class="block">
+            <span class="text-xs text-slate-600">Notes</span>
+            <textarea rows="2" x-model="form.notes" @input="changed()" :disabled="readOnly()" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:bg-slate-50"></textarea>
+          </label>
+        </div>
+        {% if not final %}
+        <div class="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
+          {% if can_delete %}
+          <button type="button" x-show="!deleteAsk" @click="deleteAsk = true" class="mr-auto text-sm text-red-700 hover:underline">Delete…</button>
+          <span x-show="deleteAsk" x-cloak class="mr-auto flex flex-wrap items-center gap-2 text-sm">
+            <span class="text-slate-700">Delete this shift change count?</span>
+            <button type="button" @click="deleteDraft()" :disabled="busy" class="rounded-lg bg-red-600 px-3 py-1 font-medium text-white hover:bg-red-500 disabled:opacity-50">Delete it</button>
+            <button type="button" @click="deleteAsk = false" class="rounded-lg border border-slate-300 px-3 py-1 hover:bg-slate-50">Keep it</button>
+          </span>
+          {% endif %}
+          <button type="button" @click="finalize()" :disabled="busy" data-tabstop
+                  class="rounded-lg bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">Sign off</button>
+        </div>
+        <p x-show="deleteError" x-cloak x-text="deleteError" class="mt-2 text-sm text-red-700" role="alert"></p>
+        <p x-show="finalizeError" x-cloak x-text="finalizeError" class="mt-2 text-sm text-red-700" role="alert"></p>
+        <p class="mt-2 text-xs text-slate-500">Both names are needed, and they have to be two different people. Signing off makes it read-only.</p>
+        {% endif %}
+      </section>
+    </div>
+
+    <aside class="md:col-span-2 lg:sticky lg:top-4 lg:col-span-1" aria-labelledby="summary-h">
+      <div class="{{ card }} lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+        <h2 id="summary-h" class="text-base font-semibold text-slate-900">This shift</h2>
+
+        <div class="mt-2 rounded-lg bg-slate-50 px-3 py-2">
+          {% if first %}
+          <div class="flex items-center justify-between gap-2">
+            <label for="float-input" class="text-sm font-medium text-slate-700">Started with the float</label>
+            <input id="float-input" type="text" inputmode="decimal" autocomplete="off" name="float" x-model="form.float" @input="floatTyped()" :disabled="readOnly()"
+                   class="h-8 w-28 text-sm {{ money_input }}" :class="err('float') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+          </div>
+          <div class="mt-1 flex flex-wrap items-center justify-end gap-x-2 text-xs">
+            <span class="text-slate-500" x-text="form.float_source === 'entered' ? 'Entered' : (view.float_source_label || '')"></span>
+            <button type="button" x-show="form.float_source === 'entered' && !readOnly()" x-cloak @click="useAutoFloat()"
+                    class="text-indigo-700 hover:underline">Use the float sheet / default</button>
+          </div>
+          <p x-show="err('float')" x-cloak x-text="err('float')" class="mt-1 text-right text-xs text-red-700"></p>
+          {% else %}
+          <div class="flex items-center justify-between gap-2 text-sm">
+            <span class="font-medium text-slate-700">Started with</span>
+            <span class="font-medium tabular-nums" x-text="view.summary.start_cash"></span>
+          </div>
+          <p class="mt-1 text-right text-xs text-slate-500" x-text="view.summary.start_label"></p>
+          {% endif %}
+        </div>
+
+        <dl class="mt-2 space-y-1 text-sm">
+          <div class="flex justify-between"><dt class="text-slate-500">+ POS cash sales this shift</dt><dd class="tabular-nums" x-text="view.summary.pos_cash_sales"></dd></div>
+          {% if not first %}
+          <div class="-mt-0.5 flex justify-end text-xs text-slate-400">
+            <span>POS cash <span x-text="view.summary.pos_cash_now"></span> now &minus; <span x-text="view.summary.pos_cash_before"></span> at <span x-text="view.summary.before_label"></span></span>
+          </div>
+          {% endif %}
+          <div class="flex justify-between"><dt class="text-slate-500">+ Cash in (from safe)</dt><dd class="tabular-nums" x-text="view.summary.cash_in"></dd></div>
+          <div class="flex justify-between"><dt class="text-slate-500">&minus; To safe</dt><dd class="tabular-nums" x-text="view.summary.to_safe"></dd></div>
+          <div class="flex justify-between"><dt class="text-slate-500">&minus; Spent</dt><dd class="tabular-nums" x-text="view.summary.spent"></dd></div>
+          <div class="flex justify-between border-t border-slate-100 pt-1"><dt>Expected cash</dt><dd class="font-medium tabular-nums" x-text="view.summary.expected_cash"></dd></div>
+          <div class="flex justify-between"><dt>Counted cash</dt><dd class="font-medium tabular-nums" x-text="view.summary.counted_cash"></dd></div>
+          <div class="flex items-center justify-between rounded-lg bg-slate-50 px-2 py-1.5">
+            <dt class="font-semibold">Over/short this shift</dt>
+            <dd class="flex items-center gap-2"><span class="font-semibold tabular-nums" x-text="view.summary.cash_variance"></span>
+              <span class="rounded px-1.5 py-0.5 text-xs font-semibold ring-1" :class="badge(view.summary.cash_status)" x-text="view.summary.cash_status"></span></dd>
+          </div>
+        </dl>
+
+        <template x-for="w in view.summary.warnings" :key="w">
+          <div class="mt-2 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert"><p x-text="w"></p></div>
+        </template>
+
+        <p class="mt-3 text-xs text-slate-500">The next shift starts with the cash counted here. The closing count still covers the whole day, and shows the over/short shift by shift.</p>
+        <p class="mt-1 text-xs text-slate-400">Balanced means within <span x-text="view.summary.tolerance"></span>.</p>
+      </div>
+    </aside>
+
+    {% include "_cash_log.html" %}
+  </div>
+
+  {% with reopen_what = "shift change count" %}{% include "_cash_reopen.html" %}{% endwith %}
+</div>
+{% endblock %}

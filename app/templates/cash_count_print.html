@@ -58,7 +58,7 @@
         <table>
           <thead><tr><th>Category</th><th>Time</th><th>Note</th><th class="num">Amount</th></tr></thead>
           <tbody>
-            {% for li in lines %}<tr><td>{{ li.category }}</td><td>{{ li.time }}</td><td>{{ li.note }}</td><td class="num">{{ li.amount }}</td></tr>{% endfor %}
+            {% for li in lines %}<tr><td>{{ li.category }}</td><td>{{ li.time }}</td><td>{{ li.note }}{% if li.shift %} <span class="muted">(shift change {{ li.shift }})</span>{% endif %}</td><td class="num">{{ li.amount }}</td></tr>{% endfor %}
           </tbody>
         </table>
         {% else %}<p class="muted">None.</p>{% endif %}
@@ -67,6 +67,16 @@
           <tr><td>Spent</td><td class="num">{{ s.spent }}</td></tr>
           <tr><td>Cash in (from safe)</td><td class="num">{{ s.cash_in }}</td></tr>
         </tbody></table>
+
+        {% if view.shifts %}
+        <h2>Cash by shift</h2>
+        <table>
+          <thead><tr><th>Shift</th><th>Counted by / verified by</th><th class="num">Over/short</th></tr></thead>
+          <tbody>{% for r in view.shifts %}<tr><td>{{ r.label }}{% if not r.final %} <span class="muted">({{ r.status|lower }})</span>{% endif %}</td>
+            <td>{{ r.by }}{% if r.second %} / {{ r.second }}{% endif %}</td>
+            <td class="num {{ r.cash_status }}">{{ r.variance }} <span class="tag">{{ r.cash_status }}</span></td></tr>{% endfor %}</tbody>
+        </table>
+        {% endif %}
       </div>
     </div>
 

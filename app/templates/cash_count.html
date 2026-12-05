@@ -5,12 +5,13 @@
 {% include "_cash_nav.html" %}
 <script src="/static/js/cash.js"></script>
 <datalist id="cash-names">{% for n in names %}<option value="{{ n }}">{% endfor %}</datalist>
-{% set card = "rounded-xl border border-slate-200 bg-white p-5 shadow-sm" %}
-{% set money_input = "rounded-md border px-2 py-1.5 text-right tabular-nums disabled:bg-slate-50 disabled:text-slate-500" %}
+{% set card = "rounded-xl border border-slate-200 bg-white p-4 shadow-sm" %}
+{% set money_input = "rounded-md border px-2 text-right tabular-nums disabled:bg-slate-50 disabled:text-slate-500" %}
 
 <div x-data='countSheet({{ cfg|tojson }})'>
   {% set kind_title = "Closing count sheet" %}
   {% include "_cash_sheet_head.html" %}
+  {% include "_cash_steps.html" %}
 
   {% if final %}
   <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
@@ -30,193 +31,182 @@
   </div>
   {% endif %}
 
-  <div class="mt-6 grid gap-6 lg:grid-cols-3">
-    {# Sections 1-6 (left), the summary (right, stays in view), then 8-9 (left). #}
-    <div class="space-y-6 lg:col-span-2">
+  {# Count (left), everything else that's typed in (middle), the summary
+     with the float (right, stays in view). #}
+  <div class="mt-4 grid items-start gap-4 md:grid-cols-2 lg:grid-cols-3">
+    <section class="{{ card }}" aria-labelledby="count-h">
+      <h2 id="count-h" class="mb-2 text-base font-semibold text-slate-900">Cash count</h2>
+      {% with total_label = "Counted cash", total_expr = "view.summary.counted_cash" %}{% include "_cash_denoms.html" %}{% endwith %}
+    </section>
 
-      <section class="{{ card }}" aria-labelledby="float-h">
-        <h2 id="float-h" class="text-lg font-semibold text-slate-900">Float</h2>
-        <div class="mt-3 flex flex-wrap items-end gap-4">
-          <label class="block w-40">
-            <span class="text-sm text-slate-600">Float in the drawer</span>
-            <input type="text" inputmode="decimal" autocomplete="off" name="float" x-model="form.float" @input="floatTyped()" :disabled="readOnly()"
-                   class="mt-1 w-full {{ money_input }}" :class="err('float') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
-          </label>
-          <div class="pb-2 text-sm">
-            <span class="rounded-full bg-slate-100 px-2.5 py-1 text-slate-700" x-text="form.float_source === 'entered' ? 'Entered' : (view.float_source_label || '')"></span>
-            <button type="button" x-show="form.float_source === 'entered' && !readOnly()" x-cloak @click="useAutoFloat()"
-                    class="ml-2 text-indigo-700 hover:underline">Use the float sheet / default instead</button>
-          </div>
-        </div>
-        <p x-show="err('float')" x-cloak x-text="err('float')" class="mt-1 text-xs text-red-700"></p>
-        <p class="mt-2 text-xs text-slate-500">Filled in from this drawer's float sheet for the same date, or its default float. Type over it if the actual float was different.</p>
-      </section>
+    <div class="space-y-4">
+      {% with lines_hint = "Drops to the safe, payouts, change added from the safe.", show_shift_items = True %}{% include "_cash_lines.html" %}{% endwith %}
 
-      <section class="{{ card }}" aria-labelledby="count-h">
-        <div class="mb-4 flex items-baseline justify-between">
-          <h2 id="count-h" class="text-lg font-semibold text-slate-900">Cash count</h2>
-          <p class="text-sm">Counted cash <span class="ml-1 text-lg font-semibold tabular-nums" x-text="view.summary.counted_cash"></span></p>
-        </div>
-        {% include "_cash_denoms.html" %}
-      </section>
-
-      <section class="{{ card }}" aria-labelledby="lines-h">
-        <div class="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="lines-h" class="text-lg font-semibold text-slate-900">Cash line items</h2>
-          <p class="text-sm text-slate-500">Drops to the safe, payouts, change added from the safe.</p>
-        </div>
-        <div class="mt-3 overflow-x-auto">
-          <table class="w-full text-sm" x-show="form.line_items.length">
-            <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
-              <tr><th class="py-1 pr-2 font-medium">Category</th><th class="w-28 py-1 pr-2 font-medium">Amount</th>
-                  <th class="py-1 pr-2 font-medium">Note</th><th class="w-24 py-1 pr-2 font-medium">Time</th><th class="w-8"></th></tr>
-            </thead>
-            <tbody>
-              <template x-for="(li, i) in form.line_items" :key="li.id">
-                <tr class="align-top">
-                  <td class="py-1 pr-2">
-                    <select x-model="li.category_id" @change="changed()" :disabled="readOnly()" data-line-category aria-label="Category"
-                            class="w-full rounded-md border border-slate-300 px-2 py-1.5 disabled:bg-slate-50">
-                      <template x-for="c in categories" :key="c.id"><option :value="c.id" x-text="c.name" :selected="c.id === li.category_id"></option></template>
-                    </select>
-                    <span class="text-xs text-slate-500" x-text="categoryType(li.category_id)"></span>
-                  </td>
-                  <td class="py-1 pr-2">
-                    <input type="text" inputmode="decimal" autocomplete="off" x-model="li.amount" @input="changed()" :disabled="readOnly()" aria-label="Amount"
-                           class="w-full {{ money_input }}" :class="err('line.' + li.id + '.amount') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
-                    <p x-show="err('line.' + li.id + '.amount')" x-text="err('line.' + li.id + '.amount')" class="text-xs text-red-700"></p>
-                  </td>
-                  <td class="py-1 pr-2"><input type="text" autocomplete="off" x-model="li.note" @input="changed()" :disabled="readOnly()" aria-label="Note"
-                           class="w-full rounded-md border border-slate-300 px-2 py-1.5 disabled:bg-slate-50"></td>
-                  <td class="py-1 pr-2">
-                    <input type="text" autocomplete="off" x-model="li.time" @input="changed()" :disabled="readOnly()" aria-label="Time" placeholder="23:15"
-                           class="w-full rounded-md border px-2 py-1.5 tabular-nums disabled:bg-slate-50" :class="err('line.' + li.id + '.time') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
-                    <p x-show="err('line.' + li.id + '.time')" x-text="err('line.' + li.id + '.time')" class="text-xs text-red-700"></p>
-                  </td>
-                  <td class="py-1 text-right">
-                    <button type="button" x-show="!readOnly()" @click="removeLine(i)" tabindex="-1" class="rounded px-2 py-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700" aria-label="Remove this line item">&times;</button>
-                  </td>
-                </tr>
+      <section class="{{ card }}" aria-labelledby="actual-h">
+        <h2 id="actual-h" class="text-base font-semibold text-slate-900">Actual non-cash amounts</h2>
+        <p class="text-xs text-slate-500">From the terminal batch report, the certificates collected and the booking records.</p>
+        {% if not tenders %}<p class="mt-2 text-sm text-slate-500">No payment types are set up.</p>{% endif %}
+        <div class="mt-2 divide-y divide-slate-100">
+          {% for t in tenders %}
+          {% set tid = t.id|tojson %}
+          <div class="py-2 first:pt-0 last:pb-0">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-medium text-slate-800">{{ t.name }}
+                <span class="block text-xs font-normal text-slate-500">POS <span class="tabular-nums" x-text='view.summary.tenders.find(x => x.id === {{ tid }}).pos'></span></span></h3>
+              {% if t.itemized %}
+              <p class="text-sm">Total <span class="font-medium tabular-nums" x-text='view.summary.tenders.find(x => x.id === {{ tid }}).actual'></span></p>
+              {% else %}
+              {% set key = "tender." ~ t.id ~ ".actual" %}
+              <label class="flex items-center gap-2 text-xs text-slate-600">Actual{% if t.includes_tips %} (with tips){% endif %}
+                <input type="text" inputmode="decimal" autocomplete="off" x-model='form.tenders[{{ tid }}].actual' @input="changed()" :disabled="readOnly()"
+                       class="h-8 w-28 text-sm {{ money_input }}" :class='err({{ key|tojson }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
+              </label>
+              {% endif %}
+            </div>
+            {% if not t.itemized %}{% set key = "tender." ~ t.id ~ ".actual" %}
+            <p x-show='err({{ key|tojson }})' x-cloak x-text='err({{ key|tojson }})' class="text-right text-xs text-red-700"></p>{% endif %}
+            {% if t.itemized %}
+            <div class="mt-1.5 space-y-1.5">
+              <template x-for='(it, i) in form.tenders[{{ tid }}].items' :key="it.id">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <input type="text" autocomplete="off" x-model="it.ref" @input="changed()" :disabled="readOnly()" data-item-ref="{{ t.id }}"
+                           placeholder="# or name" aria-label="{{ t.name }} reference"
+                           class="h-8 min-w-0 flex-1 rounded-md border border-slate-300 px-2 text-sm disabled:bg-slate-50">
+                    <input type="text" inputmode="decimal" autocomplete="off" x-model="it.amount" @input="changed()" :disabled="readOnly()" aria-label="Amount"
+                           class="h-8 w-24 text-sm {{ money_input }}" :class='err("titem." + {{ tid }} + "." + it.id + ".amount") ? "border-red-500 bg-red-50" : "border-slate-300"'>
+                    <button type="button" x-show="!readOnly()" @click='removeItem({{ tid }}, i)' tabindex="-1" class="rounded px-1.5 text-lg leading-none text-slate-400 hover:bg-red-50 hover:text-red-700" aria-label="Remove this row">&times;</button>
+                  </div>
+                  <p x-show='err("titem." + {{ tid }} + "." + it.id + ".amount")' x-text='err("titem." + {{ tid }} + "." + it.id + ".amount")' class="text-right text-xs text-red-700"></p>
+                </div>
               </template>
-            </tbody>
-          </table>
-        </div>
-        <p x-show="!form.line_items.length" class="mt-2 text-sm text-slate-500">None yet.</p>
-        <div class="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <button type="button" x-show="!readOnly()" @click="addLine()" data-tabstop
-                  class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">+ Add line item</button>
-          <dl class="flex flex-wrap gap-x-5 gap-y-1 text-sm">
-            {% for t, tlabel in line_types %}
-            <div class="flex gap-1.5"><dt class="text-slate-500">{{ tlabel }}</dt><dd class="font-medium tabular-nums" x-text='view.line_totals[{{ t|tojson }}]'></dd></div>
-            {% endfor %}
-          </dl>
+              <button type="button" x-show="!readOnly()" @click='addItem({{ tid }})' data-tabstop
+                      class="rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">+ Add {{ t.name.lower() }} row</button>
+            </div>
+            {% endif %}
+            {% if t.includes_tips %}
+            {% set key = "tender." ~ t.id ~ ".tips" %}
+            <div class="mt-1.5 flex items-center justify-between gap-2">
+              <p class="text-xs text-slate-600">Less tips <span class="font-medium tabular-nums" x-text='view.summary.tenders.find(x => x.id === {{ tid }}).net'></span></p>
+              <label class="flex items-center gap-2 text-xs text-slate-600">Tips included
+                <input type="text" inputmode="decimal" autocomplete="off" x-model='form.tenders[{{ tid }}].tips' @input="changed()" :disabled="readOnly()"
+                       class="h-8 w-28 text-sm {{ money_input }}" :class='err({{ key|tojson }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
+              </label>
+            </div>
+            <p x-show='err({{ key|tojson }})' x-cloak x-text='err({{ key|tojson }})' class="text-right text-xs text-red-700"></p>
+            {% endif %}
+          </div>
+          {% endfor %}
         </div>
       </section>
 
       <section class="{{ card }}" aria-labelledby="pos-h">
-        <h2 id="pos-h" class="text-lg font-semibold text-slate-900">POS figures</h2>
-        {% if pos_net_note %}<p class="mt-1 text-xs text-slate-500">Set up so the POS cash total already has tip payouts and paid-outs taken off; they're added back for cash sales.</p>{% endif %}
-        <div class="mt-3 grid gap-4 sm:grid-cols-2 md:grid-cols-3">
+        <h2 id="pos-h" class="text-base font-semibold text-slate-900">POS figures</h2>
+        {% if pos_net_note %}<p class="text-xs text-slate-500">Set up so the POS cash total already has tip payouts and paid-outs taken off; they're added back for cash sales.</p>{% endif %}
+        <div class="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
           {% for key, text in [("pos_cash", "POS cash total"), ("pos_grand_total", "POS grand total")] %}
           <label class="block">
-            <span class="text-sm text-slate-600">{{ text }}</span>
+            <span class="text-xs text-slate-600">{{ text }}</span>
             <input type="text" inputmode="decimal" autocomplete="off" name="{{ key }}" x-model="form.{{ key }}" @input="changed()" :disabled="readOnly()"
-                   class="mt-1 w-full {{ money_input }}" :class="err('{{ key }}') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+                   class="h-8 w-full text-sm {{ money_input }}" :class="err('{{ key }}') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
             <span x-show="err('{{ key }}')" x-cloak x-text="err('{{ key }}')" class="text-xs text-red-700"></span>
           </label>
           {% endfor %}
           {% for t in tenders %}
           {% set key = "tender." ~ t.id ~ ".pos" %}
           <label class="block">
-            <span class="text-sm text-slate-600">POS {{ t.name }}</span>
+            <span class="text-xs text-slate-600">POS {{ t.name }}</span>
             <input type="text" inputmode="decimal" autocomplete="off" x-model='form.tenders[{{ t.id|tojson }}].pos' @input="changed()" :disabled="readOnly()"
-                   class="mt-1 w-full {{ money_input }}" :class='err({{ key|tojson }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
+                   class="h-8 w-full text-sm {{ money_input }}" :class='err({{ key|tojson }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
             <span x-show='err({{ key|tojson }})' x-cloak x-text='err({{ key|tojson }})' class="text-xs text-red-700"></span>
           </label>
           {% endfor %}
         </div>
       </section>
 
-      <section class="{{ card }}" aria-labelledby="actual-h">
-        <h2 id="actual-h" class="text-lg font-semibold text-slate-900">Actual non-cash amounts</h2>
-        <p class="mt-1 text-sm text-slate-500">From the terminal batch report, the certificates collected and the booking records.</p>
-        {% if not tenders %}<p class="mt-3 text-sm text-slate-500">No payment types are set up.</p>{% endif %}
-        <div class="mt-3 space-y-5">
-          {% for t in tenders %}
-          {% set tid = t.id|tojson %}
-          <div class="border-t border-slate-100 pt-4 first:border-0 first:pt-0">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 class="font-medium text-slate-800">{{ t.name }}</h3>
-              <p class="text-sm text-slate-500">POS <span class="tabular-nums" x-text='view.summary.tenders.find(x => x.id === {{ tid }}).pos'></span></p>
-            </div>
-            {% if t.itemized %}
-            <div class="mt-2 space-y-1.5">
-              <template x-for='(it, i) in form.tenders[{{ tid }}].items' :key="it.id">
-                <div>
-                  <div class="flex items-center gap-2">
-                    <input type="text" autocomplete="off" x-model="it.ref" @input="changed()" :disabled="readOnly()" data-item-ref="{{ t.id }}"
-                           placeholder="# or name" aria-label="{{ t.name }} reference"
-                           class="min-w-0 flex-1 rounded-md border border-slate-300 px-2 py-1.5 disabled:bg-slate-50">
-                    <input type="text" inputmode="decimal" autocomplete="off" x-model="it.amount" @input="changed()" :disabled="readOnly()" aria-label="Amount"
-                           class="w-28 {{ money_input }}" :class='err("titem." + {{ tid }} + "." + it.id + ".amount") ? "border-red-500 bg-red-50" : "border-slate-300"'>
-                    <button type="button" x-show="!readOnly()" @click='removeItem({{ tid }}, i)' tabindex="-1" class="rounded px-2 py-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700" aria-label="Remove this row">&times;</button>
-                  </div>
-                  <p x-show='err("titem." + {{ tid }} + "." + it.id + ".amount")' x-text='err("titem." + {{ tid }} + "." + it.id + ".amount")' class="text-right text-xs text-red-700"></p>
-                </div>
-              </template>
-              <div class="flex items-center justify-between">
-                <button type="button" x-show="!readOnly()" @click='addItem({{ tid }})' data-tabstop
-                        class="rounded-lg border border-slate-300 bg-white px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-50">+ Add {{ t.name.lower() }} row</button>
-                <p class="ml-auto text-sm">Total <span class="font-medium tabular-nums" x-text='view.summary.tenders.find(x => x.id === {{ tid }}).actual'></span></p>
-              </div>
-            </div>
-            {% else %}
-            {% set key = "tender." ~ t.id ~ ".actual" %}
-            <label class="mt-2 block w-40">
-              <span class="text-sm text-slate-600">Actual{% if t.includes_tips %} (with tips){% endif %}</span>
-              <input type="text" inputmode="decimal" autocomplete="off" x-model='form.tenders[{{ tid }}].actual' @input="changed()" :disabled="readOnly()"
-                     class="mt-1 w-full {{ money_input }}" :class='err({{ key|tojson }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
-              <span x-show='err({{ key|tojson }})' x-cloak x-text='err({{ key|tojson }})' class="text-xs text-red-700"></span>
-            </label>
-            {% endif %}
-            {% if t.includes_tips %}
-            {% set key = "tender." ~ t.id ~ ".tips" %}
-            <div class="mt-2 flex flex-wrap items-end gap-4">
-              <label class="block w-40">
-                <span class="text-sm text-slate-600">Tips included</span>
-                <input type="text" inputmode="decimal" autocomplete="off" x-model='form.tenders[{{ tid }}].tips' @input="changed()" :disabled="readOnly()"
-                       class="mt-1 w-full {{ money_input }}" :class='err({{ key|tojson }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
-                <span x-show='err({{ key|tojson }})' x-cloak x-text='err({{ key|tojson }})' class="text-xs text-red-700"></span>
-              </label>
-              <p class="pb-2 text-sm text-slate-600">Less tips <span class="font-medium tabular-nums" x-text='view.summary.tenders.find(x => x.id === {{ tid }}).net'></span></p>
-            </div>
-            {% endif %}
-          </div>
-          {% endfor %}
+      <section class="{{ card }}" aria-labelledby="who-h">
+        <h2 id="who-h" class="text-base font-semibold text-slate-900">Counted by</h2>
+        <div class="mt-2 space-y-2">
+          <label class="block">
+            <span class="text-xs text-slate-600">Counted by <span class="text-slate-400">(needed to finalize)</span></span>
+            <input type="text" name="counted_by" list="cash-names" autocomplete="off" x-model="form.counted_by" @input="changed()" :disabled="readOnly()"
+                   class="h-9 w-full rounded-lg border px-3 text-sm disabled:bg-slate-50" :class="err('counted_by') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+            <span x-show="err('counted_by')" x-cloak x-text="err('counted_by')" class="text-xs text-red-700"></span>
+          </label>
+          <label class="block">
+            <span class="text-xs text-slate-600">Second person <span class="text-slate-400">(optional)</span></span>
+            <input type="text" name="second_person" list="cash-names" autocomplete="off" x-model="form.second_person" @input="changed()" :disabled="readOnly()"
+                   class="h-9 w-full rounded-lg border border-slate-300 px-3 text-sm disabled:bg-slate-50">
+          </label>
+          <label class="block">
+            <span class="text-xs text-slate-600">Notes</span>
+            <textarea rows="2" x-model="form.notes" @input="changed()" :disabled="readOnly()" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm disabled:bg-slate-50"></textarea>
+          </label>
         </div>
+        {% if not final %}
+        <div class="mt-3 flex items-center justify-end gap-2 border-t border-slate-100 pt-3">
+          {% if saved %}<a href="/cash/count/print?date={{ d.isoformat() }}&drawer={{ drawer_id|urlencode }}" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Print</a>{% endif %}
+          <button type="button" @click="finalize()" :disabled="busy" data-tabstop
+                  class="rounded-lg bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">Finalize</button>
+        </div>
+        <p x-show="finalizeError" x-cloak x-text="finalizeError" class="mt-2 text-sm text-red-700" role="alert"></p>
+        <p class="mt-2 text-xs text-slate-500">Finalizing makes the sheet read-only and backs up the cash data.</p>
+        {% endif %}
       </section>
     </div>
 
-    {# 7. Summary #}
-    <aside class="lg:col-start-3 lg:row-span-2 lg:row-start-1" aria-labelledby="summary-h">
-      <div class="{{ card }} lg:sticky lg:top-4">
-        <h2 id="summary-h" class="text-lg font-semibold text-slate-900">Summary</h2>
-        <dl class="mt-3 space-y-1.5 text-sm">
-          <div class="flex justify-between"><dt class="text-slate-500">Float</dt><dd class="tabular-nums" x-text="view.summary.float"></dd></div>
+    <aside class="md:col-span-2 lg:sticky lg:top-4 lg:col-span-1" aria-labelledby="summary-h">
+      <div class="{{ card }} lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+        <h2 id="summary-h" class="text-base font-semibold text-slate-900">Summary</h2>
+
+        <div class="mt-2 rounded-lg bg-slate-50 px-3 py-2">
+          <div class="flex items-center justify-between gap-2">
+            <label for="float-input" class="text-sm font-medium text-slate-700">Float</label>
+            <input id="float-input" type="text" inputmode="decimal" autocomplete="off" name="float" x-model="form.float" @input="floatTyped()"
+                   x-show="!view.float_locked" :disabled="readOnly()"
+                   class="h-8 w-28 text-sm {{ money_input }}" :class="err('float') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+            <span x-show="view.float_locked" x-cloak class="text-sm font-medium tabular-nums" x-text="view.summary.float"></span>
+          </div>
+          <div class="mt-1 flex flex-wrap items-center justify-end gap-x-2 text-xs">
+            <span class="text-slate-500" x-text="form.float_source === 'entered' && !view.float_locked ? 'Entered' : (view.float_source_label || '')"></span>
+            <button type="button" x-show="form.float_source === 'entered' && !readOnly() && !view.float_locked" x-cloak @click="useAutoFloat()"
+                    class="text-indigo-700 hover:underline">Use the float sheet / default</button>
+          </div>
+          <p x-show="err('float')" x-cloak x-text="err('float')" class="mt-1 text-right text-xs text-red-700"></p>
+          <p x-show="view.float_locked" x-cloak class="mt-1 text-right text-xs text-slate-500">Change it on the first shift change count.</p>
+        </div>
+
+        <dl class="mt-2 space-y-1 text-sm">
           <div class="flex justify-between"><dt class="text-slate-500">+ POS cash sales</dt><dd class="tabular-nums" x-text="view.summary.pos_cash_sales"></dd></div>
           <div class="flex justify-between"><dt class="text-slate-500">+ Cash in (from safe)</dt><dd class="tabular-nums" x-text="view.summary.cash_in"></dd></div>
           <div class="flex justify-between"><dt class="text-slate-500">&minus; To safe</dt><dd class="tabular-nums" x-text="view.summary.to_safe"></dd></div>
           <div class="flex justify-between"><dt class="text-slate-500">&minus; Spent</dt><dd class="tabular-nums" x-text="view.summary.spent"></dd></div>
-          <div class="flex justify-between border-t border-slate-100 pt-1.5"><dt>Expected cash</dt><dd class="font-medium tabular-nums" x-text="view.summary.expected_cash"></dd></div>
+          <div class="flex justify-between border-t border-slate-100 pt-1"><dt>Expected cash</dt><dd class="font-medium tabular-nums" x-text="view.summary.expected_cash"></dd></div>
           <div class="flex justify-between"><dt>Counted cash</dt><dd class="font-medium tabular-nums" x-text="view.summary.counted_cash"></dd></div>
           <div class="flex items-center justify-between rounded-lg bg-slate-50 px-2 py-1.5">
-            <dt class="font-semibold">Cash over/short</dt>
+            <dt class="font-semibold"><span x-text="view.shifts.length ? 'Cash over/short, whole day' : 'Cash over/short'"></span></dt>
             <dd class="flex items-center gap-2"><span class="font-semibold tabular-nums" x-text="view.summary.cash_variance"></span>
               <span class="rounded px-1.5 py-0.5 text-xs font-semibold ring-1" :class="badge(view.summary.cash_status)" x-text="view.summary.cash_status"></span></dd>
           </div>
         </dl>
 
-        <table class="mt-4 w-full text-sm" x-show="view.summary.tenders.length">
+        <div x-show="view.shifts.length" x-cloak class="mt-2">
+          <p class="text-xs font-semibold uppercase tracking-wide text-slate-500">By shift</p>
+          <table class="mt-1 w-full text-sm">
+            <tbody>
+              <template x-for="s in view.shifts" :key="s.label">
+                <tr class="border-t border-slate-100 align-top">
+                  <td class="py-1 pr-1"><span x-text="s.label"></span>
+                    <span class="block text-xs text-slate-500" x-text="[s.by, s.second].filter(Boolean).join(' → ')"></span></td>
+                  <td class="py-1 text-right"><span class="rounded px-1 py-0.5 text-xs font-semibold tabular-nums ring-1" :class="badge(s.cash_status)" x-text="s.variance"></span>
+                    <span x-show="!s.final" class="block text-xs text-amber-700" x-text="s.status"></span></td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
+
+        <table class="mt-3 w-full text-sm" x-show="view.summary.tenders.length">
           <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
             <tr><th class="py-1 font-medium">Payment</th><th class="py-1 text-right font-medium">POS</th><th class="py-1 text-right font-medium">Actual</th><th class="py-1 text-right font-medium">Over/short</th></tr>
           </thead>
@@ -232,7 +222,7 @@
           </tbody>
         </table>
 
-        <dl class="mt-4 space-y-1.5 text-sm">
+        <dl class="mt-3 space-y-1 text-sm">
           <div class="flex justify-between"><dt class="text-slate-500">POS payments add up to</dt><dd class="tabular-nums" x-text="view.summary.pos_tender_sum"></dd></div>
           <div class="flex justify-between"><dt class="text-slate-500">POS grand total</dt><dd class="tabular-nums" x-text="view.summary.pos_grand_total"></dd></div>
           <div class="flex justify-between"><dt class="text-slate-500">POS check</dt>
@@ -247,7 +237,7 @@
         </dl>
 
         <template x-for="w in view.summary.warnings" :key="w">
-          <div class="mt-3 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert">
+          <div class="mt-2 rounded-lg border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-900" role="alert">
             <p x-text="w"></p>
             <ul x-show="view.summary.mis_tender && w.startsWith('The payment types')" class="mt-1 list-disc pl-5">
               <template x-for="o in view.summary.offsetting" :key="o.name">
@@ -257,7 +247,7 @@
           </div>
         </template>
 
-        <div class="mt-4 rounded-lg border-2 p-3" :class="view.summary.bank_negative ? 'border-red-300 bg-red-50' : 'border-emerald-300 bg-emerald-50'">
+        <div class="mt-3 rounded-lg border-2 p-3" :class="view.summary.bank_negative ? 'border-red-300 bg-red-50' : 'border-emerald-300 bg-emerald-50'">
           <div class="flex items-baseline justify-between">
             <span class="font-semibold">Bank deposit</span>
             <span class="text-xl font-bold tabular-nums" x-text="view.summary.bank_deposit"></span>
@@ -271,84 +261,9 @@
       </div>
     </aside>
 
-    <div class="space-y-6 lg:col-span-2">
-      <section class="{{ card }}" aria-labelledby="who-h">
-        <h2 id="who-h" class="text-lg font-semibold text-slate-900">Counted by</h2>
-        <div class="mt-3 grid gap-4 sm:grid-cols-2">
-          <label class="block">
-            <span class="text-sm text-slate-600">Counted by <span class="text-slate-400">(needed to finalize)</span></span>
-            <input type="text" name="counted_by" list="cash-names" autocomplete="off" x-model="form.counted_by" @input="changed()" :disabled="readOnly()"
-                   class="mt-1 w-full rounded-lg border px-3 py-2 disabled:bg-slate-50" :class="err('counted_by') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
-            <span x-show="err('counted_by')" x-cloak x-text="err('counted_by')" class="text-xs text-red-700"></span>
-          </label>
-          <label class="block">
-            <span class="text-sm text-slate-600">Second person <span class="text-slate-400">(optional)</span></span>
-            <input type="text" name="second_person" list="cash-names" autocomplete="off" x-model="form.second_person" @input="changed()" :disabled="readOnly()"
-                   class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-50">
-          </label>
-        </div>
-        <label class="mt-4 block">
-          <span class="text-sm text-slate-600">Notes</span>
-          <textarea rows="3" x-model="form.notes" @input="changed()" :disabled="readOnly()" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-50"></textarea>
-        </label>
-      </section>
-
-      {% if not final %}
-      <section class="{{ card }}">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <p class="text-sm text-slate-600">Finalizing makes the sheet read-only and backs up the cash data.</p>
-          <div class="flex gap-2">
-            {% if saved %}<a href="/cash/count/print?date={{ d.isoformat() }}&drawer={{ drawer_id|urlencode }}" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Print</a>{% endif %}
-            <button type="button" @click="finalize()" :disabled="busy" data-tabstop
-                    class="rounded-lg bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">Finalize</button>
-          </div>
-        </div>
-        <p x-show="finalizeError" x-cloak x-text="finalizeError" class="mt-2 text-sm text-red-700" role="alert"></p>
-      </section>
-      {% endif %}
-
-      {% if log %}
-      <section class="{{ card }}" aria-labelledby="log-h">
-        <h2 id="log-h" class="text-lg font-semibold text-slate-900">Edit log</h2>
-        <div class="mt-3 overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
-              <tr><th class="py-1 pr-3 font-medium">When</th><th class="py-1 pr-3 font-medium">What</th><th class="py-1 pr-3 font-medium">Was</th><th class="py-1 pr-3 font-medium">Now</th><th class="py-1 font-medium">Reason</th></tr>
-            </thead>
-            <tbody>
-              {% for e in log %}
-              <tr class="border-t border-slate-100 align-top {% if e.kind != 'change' %}bg-slate-50 font-medium{% endif %}">
-                <td class="whitespace-nowrap py-1 pr-3 tabular-nums">{{ e.ts }}</td>
-                <td class="py-1 pr-3">{{ e.field }}{% if e.by %} <span class="font-normal text-slate-500">({{ e.by }})</span>{% endif %}</td>
-                <td class="py-1 pr-3 text-slate-600">{{ e.old }}</td>
-                <td class="py-1 pr-3">{{ e.new }}</td>
-                <td class="py-1 text-slate-600">{{ e.reason }}</td>
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      {% endif %}
-    </div>
+    {% include "_cash_log.html" %}
   </div>
 
-  {# Reopen dialog #}
-  <div x-show="reopenOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4" @keydown.escape.window="reopenOpen = false">
-    <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="reopen-h" @click.outside="reopenOpen = false">
-      <h2 id="reopen-h" class="text-lg font-semibold text-slate-900">Reopen this count sheet?</h2>
-      <p class="mt-1 text-sm text-slate-600">Every change after reopening is recorded with this reason, the time, and the old and new values.</p>
-      <label class="mt-4 block">
-        <span class="text-sm font-medium text-slate-700">Reason</span>
-        <input type="text" x-ref="reason" x-model="reason" maxlength="300" @keydown.enter.prevent.stop="reopen()"
-               class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="e.g. Found a $20 drop slip">
-      </label>
-      <p x-show="reopenError" x-text="reopenError" class="mt-2 text-sm text-red-700"></p>
-      <div class="mt-5 flex justify-end gap-2">
-        <button type="button" @click="reopenOpen = false" class="rounded-lg border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50">Cancel</button>
-        <button type="button" @click="reopen()" :disabled="busy" class="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50">Reopen</button>
-      </div>
-    </div>
-  </div>
+  {% with reopen_what = "count sheet" %}{% include "_cash_reopen.html" %}{% endwith %}
 </div>
 {% endblock %}

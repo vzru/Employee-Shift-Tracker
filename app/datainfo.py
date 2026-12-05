@@ -185,13 +185,14 @@ deletes, shift edits/deletes (with old -> new values), and every clock in/out.
 self-service clock in/out. This file is never rewritten, only appended to.
 
 ### cash/  and  cash-backups/
-The Cash tab: closing count sheets and float sheets for the cash drawers, all
-money in CENTS. cash/settings.json holds the drawers, payment types, line-item
-categories and denominations; cash/<YYYY>/<YYYY-MM-DD>.json holds one business
-date's float and count sheets. cash/README.md describes them in full.
+The Cash tab: closing count sheets, shift change counts and float sheets for
+the cash drawers, all money in CENTS. cash/settings.json holds the drawers,
+payment types, line-item categories and denominations;
+cash/<YYYY>/<YYYY-MM-DD>.json holds one business date's float sheets, count
+sheets and shift change counts. cash/README.md describes them in full.
 cash-backups/ holds zipped backups of the cash folder (made when the app
-starts, after each count sheet is finalized, and when it closes; newest 90
-kept). The daily backups of this whole folder leave cash-backups/ out.
+starts, after each count sheet is finalized or shift change count is signed
+off, and when it closes; newest 90 kept). The daily backups of this whole folder leave cash-backups/ out.
 
 ## Reminder
 Payroll figures produced by the app are configurable ESTIMATES, not legal or

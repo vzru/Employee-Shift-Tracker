@@ -24,6 +24,21 @@ The count-sheet formulas, all in cents (see compute_count):
     changeFundReturn  = float + cashIn
 
 and countedCash + toSafe == bankDeposit + changeFundReturn always holds.
+
+A shift change count covers one shift: from the opening float (or the cash
+counted at the shift change before) to the handover (see compute_shift):
+
+    posCashSales  = (posCashNow - posCashBefore) + (posCashNetOfPaidOuts ? spent : 0)
+    expectedCash  = startCash + posCashSales + cashIn - toSafe - spent
+    cashVariance  = countedCash - expectedCash
+
+posCashNow is the POS cash total for the day so far, from a POS report run at
+the handover; posCashBefore is the same figure at the shift change before (0
+for the day's first shift). The closing count's own last shift is worked out
+the same way. When each shift starts with the cash counted at the handover
+before it, and the closing count has the day's float and all of the day's
+line items, the shifts' cash variances add up exactly to the closing count's
+cashVariance.
 """
 
 from __future__ import annotations
@@ -58,6 +73,8 @@ MIS_TENDER_WARNING = ("The payment types don't match individually, but the total
 NEGATIVE_DEPOSIT_WARNING = ("The bank deposit comes out below zero. Check the float, "
                             "the cash count and any cash added from the safe.")
 FLOAT_WARNING = "The float doesn't match the target."
+POS_CASH_DOWN_WARNING = ("The POS cash total is lower than at the shift change before. "
+                         "Check the figure from the POS report.")
 
 
 def _cents(value, what: str = "amount") -> int:
@@ -357,4 +374,50 @@ def compute_count(*, float_amount: int, counted_cash: int, to_safe: int, spent: 
         grand_variance=grand_variance, grand_status=grand_status, bank_deposit=bank_deposit,
         change_fund_return=change_fund_return, mis_tender=mis_tender, offsetting=offsetting,
         warnings=tuple(warnings),
+    )
+
+
+# --- Shift change count ------------------------------------------------------
+
+@dataclass(frozen=True)
+class ShiftResult:
+    """One shift's cash, from its start (the float, or the cash counted at
+    the shift change before) to its end (a handover, or the close)."""
+    start_cash: int
+    pos_cash_now: int
+    pos_cash_before: int
+    pos_cash_entered: int      # now - before: this shift's share of the POS cash total
+    pos_cash_sales: int
+    to_safe: int
+    spent: int
+    cash_in: int
+    expected_cash: int
+    counted_cash: int
+    cash_variance: int
+    cash_status: str
+    warnings: tuple[str, ...]
+
+    def as_dict(self) -> dict:
+        return asdict(self)
+
+
+def compute_shift(*, start_cash: int, counted_cash: int, pos_cash_now: int,
+                  pos_cash_before: int, to_safe: int, spent: int, cash_in: int,
+                  pos_cash_net_of_paid_outs: bool, tolerance: int) -> ShiftResult:
+    """A shift's expected cash and over/short (see the module docstring)."""
+    for value, what in ((start_cash, "start cash"), (counted_cash, "counted cash"),
+                        (pos_cash_now, "POS cash now"), (pos_cash_before, "POS cash before"),
+                        (to_safe, "to safe"), (spent, "spent"), (cash_in, "cash in"),
+                        (tolerance, "tolerance")):
+        _cents(value, what)
+    pos_cash_entered = pos_cash_now - pos_cash_before
+    pos_cash_sales = pos_cash_entered + (spent if pos_cash_net_of_paid_outs else 0)
+    expected_cash = start_cash + pos_cash_sales + cash_in - to_safe - spent
+    cash_variance = counted_cash - expected_cash
+    return ShiftResult(
+        start_cash=start_cash, pos_cash_now=pos_cash_now, pos_cash_before=pos_cash_before,
+        pos_cash_entered=pos_cash_entered, pos_cash_sales=pos_cash_sales, to_safe=to_safe,
+        spent=spent, cash_in=cash_in, expected_cash=expected_cash, counted_cash=counted_cash,
+        cash_variance=cash_variance, cash_status=variance_status(cash_variance, tolerance),
+        warnings=(POS_CASH_DOWN_WARNING,) if pos_cash_entered < 0 else (),
     )

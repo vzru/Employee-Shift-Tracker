@@ -21,8 +21,9 @@
     </select></label>
   <label class="block"><span class="text-slate-600">Sheets</span>
     <select name="kind" class="mt-1 block rounded-lg border border-slate-300 px-3 py-1.5">
-      <option value="" {% if not kind %}selected{% endif %}>Count and float</option>
+      <option value="" {% if not kind %}selected{% endif %}>All sheets</option>
       <option value="count" {% if kind == 'count' %}selected{% endif %}>Count sheets</option>
+      <option value="shift" {% if kind == 'shift' %}selected{% endif %}>Shift change counts</option>
       <option value="float" {% if kind == 'float' %}selected{% endif %}>Float sheets</option>
     </select></label>
   <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Show</button>
@@ -55,6 +56,10 @@
         <td class="px-3 py-2 text-right tabular-nums {{ badge[r.result.cash_status] }}">{{ signed(r.result.cash_variance) }} <span class="text-xs">{{ r.result.cash_status }}</span></td>
         <td class="px-3 py-2 text-right tabular-nums {{ badge[r.result.grand_status] }}">{{ signed(r.result.grand_variance) }} <span class="text-xs">{{ r.result.grand_status }}</span></td>
         <td class="px-3 py-2 text-right tabular-nums">{{ fmt(r.result.bank_deposit) }}</td>
+        {% elif r.shift_result %}
+        <td class="px-3 py-2 text-right tabular-nums">{{ fmt(r.shift_result.start_cash) }}<span class="block text-xs text-slate-500">started with</span></td>
+        <td class="px-3 py-2 text-right tabular-nums {{ badge[r.shift_result.cash_status] }}">{{ signed(r.shift_result.cash_variance) }} <span class="text-xs">{{ r.shift_result.cash_status }}</span></td>
+        <td></td><td></td>
         {% else %}
         <td class="px-3 py-2 text-right tabular-nums">{{ fmt(r.float_result.total) }}
           {% if r.float_result.warn %}<span class="block text-xs text-amber-700">{{ signed(r.float_result.difference) }} vs target</span>{% endif %}</td>

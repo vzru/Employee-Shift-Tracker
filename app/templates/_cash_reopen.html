@@ -1,0 +1,18 @@
+{#- The reopen dialog for a final count sheet or a signed-off shift change
+    count. Set reopen_what ("count sheet", "shift change count"). -#}
+<div x-show="reopenOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4" @keydown.escape.window="reopenOpen = false">
+  <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" role="dialog" aria-modal="true" aria-labelledby="reopen-h" @click.outside="reopenOpen = false">
+    <h2 id="reopen-h" class="text-lg font-semibold text-slate-900">Reopen this {{ reopen_what }}?</h2>
+    <p class="mt-1 text-sm text-slate-600">Every change after reopening is recorded with this reason, the time, and the old and new values.</p>
+    <label class="mt-4 block">
+      <span class="text-sm font-medium text-slate-700">Reason</span>
+      <input type="text" x-ref="reason" x-model="reason" maxlength="300" @keydown.enter.prevent.stop="reopen()"
+             class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" placeholder="e.g. Found a $20 drop slip">
+    </label>
+    <p x-show="reopenError" x-text="reopenError" class="mt-2 text-sm text-red-700"></p>
+    <div class="mt-5 flex justify-end gap-2">
+      <button type="button" @click="reopenOpen = false" class="rounded-lg border border-slate-300 px-4 py-2 text-sm hover:bg-slate-50">Cancel</button>
+      <button type="button" @click="reopen()" :disabled="busy" class="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50">Reopen</button>
+    </div>
+  </div>
+</div>

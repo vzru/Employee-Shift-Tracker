@@ -268,3 +268,93 @@ class TestBackups:
         [snap] = list((tmp_path / "temp" / backup.BACKUP_DIRNAME).iterdir())
         assert (snap / "cash" / "2026" / "2026-12-04.json").exists()
         assert not (snap / "cash-backups").exists()
+
+
+class TestShiftChangeRoutes:
+    @pytest.fixture(autouse=True)
+    def three_pm(self, monkeypatch):
+        from datetime import datetime
+        monkeypatch.setattr(cash, "now_local", lambda: datetime(2026, 12, 4, 15, 0))
+
+    def start(self, client):
+        r = client.post("/cash/shift/new", data={"date": D, "drawer": "bowling"})
+        assert r.status_code == 303
+        loc = r.headers["location"]
+        assert loc.startswith(f"/cash/shift?date={D}&drawer=bowling&id=")
+        return loc, loc.rsplit("=", 1)[1]
+
+    def send(self, client, sid, url="/cash/shift/save", rev=1, **form):
+        body = {"time": "15:00", "counts": {"b20": "10"}, "pos_cash": "", "line_items": [],
+                "counted_by": "Alex P.", "verified_by": "Sam K.", "float_source": "default"}
+        body.update(form)
+        return client.post(url, json={"date": D, "drawer": "bowling", "id": sid, "rev": rev,
+                                      "form": body})
+
+    def test_start_open_and_save(self, client):
+        loc, sid = self.start(client)
+        page = client.get(loc)
+        assert page.status_code == 200
+        assert "Shift change count" in page.text and "Sign off" in page.text
+        assert "default-src 'self'" in page.headers["content-security-policy"]
+        out = self.send(client, sid).json()
+        assert out["ok"] and out["rev"] == 2 and out["errors"] == {}
+        assert out["view"]["summary"]["cash_variance"] == "$0.00"
+        assert out["float_text"] == "200.00"
+        # The count page lists it before the closing count.
+        count = client.get(f"/cash/count?date={D}&drawer=bowling").text
+        assert "Shift change 15:00" in count and f"id={sid}" in count
+        assert "Change this sheet" not in count     # can't move while there are shift changes
+
+    def test_sign_off_rules_and_lock(self, client):
+        _, sid = self.start(client)
+        out = self.send(client, sid, url="/cash/shift/finalize", verified_by="alex p.").json()
+        assert out["status"] != FINAL and "verified_by" in out["errors"]
+        out = self.send(client, sid, url="/cash/shift/finalize", rev=out["rev"]).json()
+        assert out["status"] == FINAL
+        assert cash_backup.list_backups()[0]["reason"] == "Sheet finalized"
+        r = self.send(client, sid, rev=out["rev"], notes="later")
+        assert r.status_code == 409 and r.json()["locked"]
+
+    def test_closing_finalize_waits_for_the_shift_change(self, client):
+        self.start(client)
+        out = save(client, example_a_form(), drawer="bowling", url="/cash/count/finalize").json()
+        assert out["status"] != FINAL
+        assert out["errors"]["_finalize"].startswith("Sign off the shift change count at 15:00")
+
+    def test_reopen_needs_login(self, client, data_dir):
+        _, sid = self.start(client)
+        self.send(client, sid, url="/cash/shift/finalize")
+        body = {"date": D, "drawer": "bowling", "id": sid, "reason": "Recount"}
+        r = client.post("/cash/shift/reopen", json=body)
+        assert r.status_code == 401 and r.json()["login"]
+        _write_admin(data_dir)
+        _login(client, "manager", MANAGER_PASSWORD)
+        assert client.post("/cash/shift/reopen", json=body).json()["ok"]
+        assert cash.shift_status(cash.shifts_of(cash.load_day(date(2026, 12, 4)), "bowling")[0]) == "Reopened"
+
+    def test_delete_a_draft(self, client):
+        _, sid = self.start(client)
+        out = client.post("/cash/shift/delete", json={"date": D, "drawer": "bowling", "id": sid}).json()
+        assert out["url"] == f"/cash/count?date={D}&drawer=bowling"
+        assert cash.load_day(date(2026, 12, 4)).shifts == {}
+        # A page for a deleted one goes back to the count sheet.
+        r = client.get(f"/cash/shift?date={D}&drawer=bowling&id={sid}")
+        assert r.status_code == 303 and r.headers["location"].startswith("/cash/count?")
+
+    def test_no_shift_change_after_the_close(self, client):
+        save(client, example_a_form(), drawer="bowling", url="/cash/count/finalize")
+        r = client.post("/cash/shift/new", data={"date": D, "drawer": "bowling"})
+        assert r.status_code == 303 and "&err=" in r.headers["location"]
+        page = client.get(r.headers["location"]).text
+        assert "so a shift change can&#39;t be added" in page
+
+    def test_home_summary_and_history(self, manager_client):
+        _, sid = self.start(manager_client)
+        self.send(manager_client, sid, url="/cash/shift/finalize")
+        home = manager_client.get(f"/cash?date={D}").text
+        assert "Opening to 15:00" in home
+        assert "Cash by shift" in manager_client.get(f"/cash/summary?date={D}").text
+        r = manager_client.get("/cash/history?start=2026-12-01&end=2026-12-31&kind=shift")
+        assert "Shift change 15:00" in r.text
+        r = manager_client.get("/cash/history.csv?start=2026-12-01&end=2026-12-31&kind=shift")
+        assert r.text.splitlines()[1].startswith("2026-12-04,Bowling,Shift change 15:00,Signed off")

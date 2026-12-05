@@ -1,9 +1,11 @@
-{#- Header for a float or count sheet: drawer, business date (with a way
-    to change it), the save status, and a tab per drawer. -#}
+{#- Header for a float, count or shift change sheet: drawer, business date
+    (with a way to change it unless can_move is false), the save status, and
+    a tab per drawer. -#}
 <div class="flex flex-wrap items-start justify-between gap-3">
   <div>
     <p class="text-sm font-medium uppercase tracking-wide text-slate-500">{{ kind_title }}</p>
     <h1 class="text-2xl font-bold text-slate-900">{{ drawer_name }} <span class="font-normal text-slate-400">&middot;</span> {{ label }}</h1>
+    {% if can_move is not defined or can_move %}
     <div class="mt-1 text-sm">
       <button type="button" x-show="!readOnly()" @click="moveOpen = !moveOpen; newDate = date; moveError = ''"
               class="text-indigo-700 hover:underline" x-text="rev ? 'Change this sheet\'s business date' : 'Pick another business date'"></button>
@@ -16,6 +18,7 @@
       <button type="button" @click="moveOpen = false" class="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-50">Cancel</button>
       <p x-show="moveError" x-text="moveError" class="w-full text-sm text-red-700"></p>
     </div>
+    {% endif %}
   </div>
   <div class="text-right">
     <p class="text-sm font-medium" :class="statusClass()" x-text="statusText()" role="status" aria-live="polite"></p>

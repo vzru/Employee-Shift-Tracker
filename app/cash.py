@@ -12,6 +12,12 @@ The Cash tab's data: float sheets and closing count sheets.
   "12.345") keeps its last good value and comes back as an error to show.
 * Finalize locks a count sheet. Reopening needs a reason, and while it is
   reopened every change is written to the sheet's edit log.
+* Shift change counts: at a handover the person finishing counts the
+  drawer, enters the POS cash total so far, and both people sign it off
+  (two different names). Each one is checked on its own (its shift's
+  over/short); the closing count still covers the whole day, taking in the
+  shift changes' line items, and the day's first shift change holds the
+  float. They are kept in order and signed off in order.
 
 All money is integer cents and all math is in cash_calc; this module only
 gathers its inputs and formats its results.
@@ -30,8 +36,8 @@ from . import audit, cash_calc as cc, paths, repo, storage
 from .cash_models import (
     BILL, COIN, DENOM_KINDS, DRAFT, ENTERED, FINAL, FROM_DEFAULT, FROM_FLOAT_SHEET, ROLL,
     CashDay, CashSettings, CountSheet, CountSnapshot, Denomination, Drawer, FloatSheet,
-    FloatSnapshot, LineCategory, LineItem, LogEntry, Tender, TenderEntry, TenderItem,
-    default_settings,
+    FloatSnapshot, LineCategory, LineItem, LogEntry, ShiftCount, ShiftSnapshot, Tender,
+    TenderEntry, TenderItem, default_settings,
 )
 from .timeutil import now_local, to_iso
 
@@ -40,6 +46,7 @@ MAX_NAME = 80
 MAX_NOTE = 2000
 MAX_REF = 120
 MAX_NAMES_KEPT = 100
+MAX_SHIFTS = 10         # shift change counts per drawer per business date
 
 FLOAT_SOURCE_LABELS = {
     FROM_FLOAT_SHEET: "From the float sheet",
@@ -121,7 +128,7 @@ def load_day(d: date) -> CashDay:
 
 def _write_day(d: date, day: CashDay) -> None:
     f = paths.cash_day_file(d)
-    if not day.floats and not day.counts:
+    if not day.floats and not day.counts and not day.shifts:
         if f.exists():
             f.unlink()
         return
@@ -200,11 +207,23 @@ def _follow_float(sheet: CountSheet, day: CashDay) -> None:
         sheet.float_amount, sheet.float_source = _auto_float(sheet, day)
 
 
+def _sync_float(sheet: CountSheet, day: CashDay) -> None:
+    """A count sheet's float. Once the drawer has a shift change count that
+    day, the float is the one on the first shift change (it's entered
+    there, since that shift started with it); otherwise it follows the
+    float sheet (see _follow_float)."""
+    shifts = shifts_of(day, sheet.drawer_id)
+    if shifts and sheet.status == DRAFT:
+        sheet.float_amount, sheet.float_source = shifts[0].float_amount, shifts[0].float_source
+    else:
+        _follow_float(sheet, day)
+
+
 def get_count(d: date, drawer_id: str) -> Optional[CountSheet]:
     day = load_day(d)
     sheet = day.counts.get(drawer_id)
     if sheet is not None:
-        _follow_float(sheet, day)
+        _sync_float(sheet, day)
     return sheet
 
 
@@ -213,10 +232,10 @@ def count_or_blank(d: date, drawer: Drawer, settings: CashSettings) -> tuple[Cou
     day = load_day(d)
     sheet = day.counts.get(drawer.id)
     if sheet is not None:
-        _follow_float(sheet, day)
+        _sync_float(sheet, day)
         return sheet, True
     sheet = new_count_sheet(d, drawer, settings)
-    _follow_float(sheet, day)
+    _sync_float(sheet, day)
     return sheet, False
 
 
@@ -227,13 +246,138 @@ def float_or_blank(d: date, drawer: Drawer, settings: CashSettings) -> tuple[Flo
     return new_float_sheet(d, drawer, settings), False
 
 
+# --- Shift change counts -----------------------------------------------------
+
+def new_shift_count(d: date, drawer: Drawer, settings: CashSettings, when: str) -> ShiftCount:
+    now = _now_iso()
+    return ShiftCount(
+        id=new_id(), drawer_id=drawer.id, business_date=d.isoformat(),
+        snapshot=ShiftSnapshot(
+            drawer_name=drawer.name, default_float=drawer.default_float,
+            denominations=_active_denominations(settings),
+            categories=[c.model_copy() for c in settings.categories if c.active],
+            pos_cash_net_of_paid_outs=settings.pos_cash_net_of_paid_outs,
+            tolerance=settings.tolerance, day_cutoff=settings.day_cutoff,
+        ),
+        time=when, float_amount=drawer.default_float, float_source=FROM_DEFAULT,
+        created_at=now, updated_at=now,
+    )
+
+
+def shifts_of(day: CashDay, drawer_id: str) -> list[ShiftCount]:
+    """A drawer's shift change counts for the day, in handover order. The
+    first one's float follows the float sheet the way a count sheet's does."""
+    shifts = day.shifts.get(drawer_id) or []
+    if shifts:
+        _follow_float(shifts[0], day)
+    return shifts
+
+
+def _minutes_into_day(hhmm: str, cutoff: str) -> int:
+    """A time's place in the business day: minutes after the cutoff (with
+    06:00, 06:00 -> 0 and 05:59 -> 1439), so 01:30 comes after 23:00."""
+    t, c = cc.parse_cutoff(hhmm), cc.parse_cutoff(cutoff)
+    return ((t.hour * 60 + t.minute) - (c.hour * 60 + c.minute)) % (24 * 60)
+
+
+def shift_status(sh: ShiftCount) -> str:
+    if sh.status == FINAL:
+        return "Signed off"
+    return "Reopened" if sh.reopen_reason else "Draft"
+
+
+def _shift_counted(sh: ShiftCount) -> int:
+    return cc.counted_total(sh.counts, sh.snapshot.denominations)
+
+
+def _items_totals(items: list[LineItem], categories: list[LineCategory]) -> dict[str, int]:
+    types = {c.id: c.type for c in categories}
+    return cc.line_item_totals((types[li.category_id], li.amount)
+                               for li in items if li.category_id in types)
+
+
+def shift_result(shifts: list[ShiftCount], i: int) -> cc.ShiftResult:
+    """Shift change i: it started with the float (the first) or with the
+    cash counted at the shift change before."""
+    sh = shifts[i]
+    if i == 0:
+        start, before = sh.float_amount, 0
+    else:
+        start, before = _shift_counted(shifts[i - 1]), shifts[i - 1].pos_cash
+    totals = _items_totals(sh.line_items, sh.snapshot.categories)
+    return cc.compute_shift(
+        start_cash=start, counted_cash=_shift_counted(sh), pos_cash_now=sh.pos_cash,
+        pos_cash_before=before, to_safe=totals[cc.TO_SAFE], spent=totals[cc.SPENT],
+        cash_in=totals[cc.CASH_IN], pos_cash_net_of_paid_outs=sh.snapshot.pos_cash_net_of_paid_outs,
+        tolerance=sh.snapshot.tolerance,
+    )
+
+
+def closing_shift_result(sheet: CountSheet, shifts: list[ShiftCount]) -> Optional[cc.ShiftResult]:
+    """The last shift of the day, from the last shift change to the close
+    (None without shift changes: then the count sheet is the whole day)."""
+    if not shifts:
+        return None
+    last, snap = shifts[-1], sheet.snapshot
+    totals = _items_totals(sheet.line_items, snap.categories)
+    return cc.compute_shift(
+        start_cash=_shift_counted(last),
+        counted_cash=cc.counted_total(sheet.counts, snap.denominations),
+        pos_cash_now=sheet.pos_cash, pos_cash_before=last.pos_cash,
+        to_safe=totals[cc.TO_SAFE], spent=totals[cc.SPENT], cash_in=totals[cc.CASH_IN],
+        pos_cash_net_of_paid_outs=snap.pos_cash_net_of_paid_outs, tolerance=snap.tolerance,
+    )
+
+
+def shift_segments(sheet: Optional[CountSheet], shifts: list[ShiftCount]) -> list[dict]:
+    """The day by shift, for showing: one row per shift change, then the
+    last shift up to the close when there's a count sheet."""
+    f = cc.format_cad
+    rows, prev = [], ""
+
+    def row(label, r, by, second, status, sid, final):
+        return {"label": label, "id": sid, "by": by, "second": second, "status": status,
+                "final": final, "start": f(r.start_cash), "counted": f(r.counted_cash),
+                "expected": f(r.expected_cash), "variance": signed(r.cash_variance),
+                "cash_status": r.cash_status}
+
+    for i, sh in enumerate(shifts):
+        rows.append(row(f"{prev or 'Opening'} to {sh.time or '?'}", shift_result(shifts, i),
+                        sh.counted_by, sh.verified_by, shift_status(sh), sh.id, sh.status == FINAL))
+        prev = sh.time
+    if shifts and sheet is not None:
+        rows.append(row(f"{prev or '?'} to close", closing_shift_result(sheet, shifts),
+                        sheet.counted_by, sheet.second_person, status_label(sheet), None,
+                        sheet.status == FINAL))
+    return rows
+
+
+def _shift_item_rows(shifts: list[ShiftCount]) -> list[dict]:
+    """The shift changes' line items, as text, for the count sheet."""
+    rows = []
+    for sh in shifts:
+        cats = {c.id: c for c in sh.snapshot.categories}
+        for li in sh.line_items:
+            cat = cats.get(li.category_id)
+            rows.append({"shift": sh.time, "category": cat.name if cat else "",
+                         "type": cc.LINE_TYPE_LABELS.get(cat.type, "") if cat else "",
+                         "amount": cc.format_cad(li.amount), "note": li.note, "time": li.time})
+    return rows
+
+
 # --- Results -----------------------------------------------------------------
 
-def count_result(sheet: CountSheet) -> cc.CountResult:
+def count_result(sheet: CountSheet, shifts: Iterable[ShiftCount] = ()) -> cc.CountResult:
+    """The whole day for one drawer. The shift changes' line items happened
+    that day too, so they count here as well as on their own sheets."""
     snap = sheet.snapshot
     types = {c.id: c.type for c in snap.categories}
-    totals = cc.line_item_totals(
-        (types[li.category_id], li.amount) for li in sheet.line_items if li.category_id in types)
+    items = [(types[li.category_id], li.amount) for li in sheet.line_items if li.category_id in types]
+    for sh in shifts:
+        stypes = {c.id: c.type for c in sh.snapshot.categories}
+        items += [(stypes[li.category_id], li.amount) for li in sh.line_items
+                  if li.category_id in stypes]
+    totals = cc.line_item_totals(items)
     tenders = []
     for t in snap.tenders:
         e = sheet.tenders.get(t.id) or TenderEntry()
@@ -299,6 +443,15 @@ def float_view(sheet: FloatSheet) -> dict:
     }
 
 
+def _counts_form(counts: dict[str, int], denominations: list[Denomination]) -> dict:
+    return {d.id: str(counts[d.id]) if counts.get(d.id) else "" for d in denominations}
+
+
+def _lines_form(items: list[LineItem]) -> list[dict]:
+    return [{"id": li.id, "category_id": li.category_id, "amount": cc.input_dollars(li.amount),
+             "note": li.note, "time": li.time} for li in items]
+
+
 def count_form(sheet: CountSheet) -> dict:
     snap = sheet.snapshot
     tenders = {}
@@ -312,11 +465,8 @@ def count_form(sheet: CountSheet) -> dict:
         }
     return {
         "float": cc.plain_dollars(sheet.float_amount), "float_source": sheet.float_source,
-        "counts": {d.id: str(sheet.counts[d.id]) if sheet.counts.get(d.id) else ""
-                   for d in snap.denominations},
-        "line_items": [{"id": li.id, "category_id": li.category_id,
-                        "amount": cc.input_dollars(li.amount), "note": li.note, "time": li.time}
-                       for li in sheet.line_items],
+        "counts": _counts_form(sheet.counts, snap.denominations),
+        "line_items": _lines_form(sheet.line_items),
         "pos_cash": cc.input_dollars(sheet.pos_cash),
         "pos_grand_total": cc.input_dollars(sheet.pos_grand_total),
         "tenders": tenders,
@@ -325,10 +475,12 @@ def count_form(sheet: CountSheet) -> dict:
     }
 
 
-def count_view(sheet: CountSheet) -> dict:
-    """The live figures for the count page, as display text."""
+def count_view(sheet: CountSheet, shifts: list[ShiftCount] = ()) -> dict:
+    """The live figures for the count page, as display text. ``shifts`` are
+    the drawer's shift change counts that day (see shifts_of)."""
     snap = sheet.snapshot
-    r = count_result(sheet)
+    shifts = list(shifts)
+    r = count_result(sheet, shifts)
     f = cc.format_cad
     tenders = []
     for t, out in zip(snap.tenders, r.tenders):
@@ -344,8 +496,12 @@ def count_view(sheet: CountSheet) -> dict:
                          for g in _grouped(snap.denominations)},
         "line_totals": {cc.TO_SAFE: f(r.to_safe), cc.SPENT: f(r.spent), cc.CASH_IN: f(r.cash_in)},
         "float_source": sheet.float_source,
-        "float_source_label": FLOAT_SOURCE_LABELS.get(sheet.float_source, ""),
+        "float_source_label": (f"From the {shifts[0].time or 'first'} shift change count"
+                               if shifts else FLOAT_SOURCE_LABELS.get(sheet.float_source, "")),
         "float_text": cc.plain_dollars(sheet.float_amount),
+        "float_locked": bool(shifts),
+        "shift_items": _shift_item_rows(shifts),
+        "shifts": shift_segments(sheet, shifts),
         "summary": {
             "float": f(r.float_amount), "counted_cash": f(r.counted_cash),
             "to_safe": f(r.to_safe), "spent": f(r.spent), "cash_in": f(r.cash_in),
@@ -364,6 +520,48 @@ def count_view(sheet: CountSheet) -> dict:
             "warnings": list(r.warnings), "mis_tender": r.mis_tender,
             "offsetting": [{"name": o.name, "variance": signed(o.variance), "status": o.status}
                            for o in r.offsetting],
+        },
+    }
+
+
+def shift_form(sh: ShiftCount) -> dict:
+    return {
+        "time": sh.time,
+        "float": cc.plain_dollars(sh.float_amount), "float_source": sh.float_source,
+        "counts": _counts_form(sh.counts, sh.snapshot.denominations),
+        "line_items": _lines_form(sh.line_items),
+        "pos_cash": cc.input_dollars(sh.pos_cash),
+        "counted_by": sh.counted_by, "verified_by": sh.verified_by, "notes": sh.notes,
+    }
+
+
+def shift_view(shifts: list[ShiftCount], i: int) -> dict:
+    """The live figures for shift change count i, as display text."""
+    sh, f = shifts[i], cc.format_cad
+    snap = sh.snapshot
+    r = shift_result(shifts, i)
+    prev = shifts[i - 1] if i else None
+    return {
+        "lines": {d.id: f(cc.line_total(sh.counts.get(d.id, 0), d.value))
+                  for d in snap.denominations},
+        "group_totals": {g["kind"]: f(cc.counted_total(sh.counts, g["denoms"]))
+                         for g in _grouped(snap.denominations)},
+        "line_totals": {cc.TO_SAFE: f(r.to_safe), cc.SPENT: f(r.spent), cc.CASH_IN: f(r.cash_in)},
+        "float_source": sh.float_source,
+        "float_source_label": FLOAT_SOURCE_LABELS.get(sh.float_source, ""),
+        "float_text": cc.plain_dollars(sh.float_amount),
+        "summary": {
+            "start_cash": f(r.start_cash),
+            "start_label": ("Float" if prev is None
+                            else f"Counted at the {prev.time} shift change"),
+            "before_label": "" if prev is None else prev.time,
+            "pos_cash_now": f(r.pos_cash_now), "pos_cash_before": f(r.pos_cash_before),
+            "pos_cash_entered": f(r.pos_cash_entered), "pos_cash_sales": f(r.pos_cash_sales),
+            "pos_net": snap.pos_cash_net_of_paid_outs,
+            "to_safe": f(r.to_safe), "spent": f(r.spent), "cash_in": f(r.cash_in),
+            "expected_cash": f(r.expected_cash), "counted_cash": f(r.counted_cash),
+            "cash_variance": signed(r.cash_variance), "cash_status": r.cash_status,
+            "warnings": list(r.warnings), "tolerance": f(snap.tolerance),
         },
     }
 
@@ -409,6 +607,31 @@ def _read_counts(rd: _Reader, raw: dict, current: dict[str, int],
     return out
 
 
+def _read_line_items(rd: _Reader, rows, current: list[LineItem],
+                     categories: list[LineCategory]) -> list[LineItem]:
+    cat_ids = {c.id for c in categories}
+    old_items = {li.id: li for li in current}
+    items = []
+    for row in _list(rows)[:MAX_ROWS]:
+        row = _dict(row)
+        lid = _clean_id(row.get("id"))
+        prev = old_items.get(lid)
+        cat = str(row.get("category_id") or "")
+        if cat not in cat_ids:
+            rd.errors[f"line.{lid}.category_id"] = "Pick a category"
+            cat = prev.category_id if prev else (categories[0].id if categories else "")
+        when = _text(row.get("time"), 5)
+        if when and not _TIME_RE.match(when):
+            rd.errors[f"line.{lid}.time"] = "Use a time like 23:15"
+            when = prev.time if prev else ""
+        items.append(LineItem(
+            id=lid, category_id=cat,
+            amount=rd.money(f"line.{lid}.amount", row.get("amount"), prev.amount if prev else 0),
+            note=_text(row.get("note"), MAX_REF), time=when,
+        ))
+    return [li for li in items if li.category_id]
+
+
 def apply_float_form(sheet: FloatSheet, form: dict) -> dict[str, str]:
     rd = _Reader()
     sheet.counts = _read_counts(rd, _dict(form.get("counts")), sheet.counts,
@@ -432,28 +655,8 @@ def apply_count_form(sheet: CountSheet, form: dict, auto_float: tuple[int, str])
         sheet.float_amount, sheet.float_source = auto_float
 
     sheet.counts = _read_counts(rd, _dict(form.get("counts")), sheet.counts, snap.denominations)
-
-    categories = {c.id for c in snap.categories}
-    old_items = {li.id: li for li in sheet.line_items}
-    items = []
-    for row in _list(form.get("line_items"))[:MAX_ROWS]:
-        row = _dict(row)
-        lid = _clean_id(row.get("id"))
-        prev = old_items.get(lid)
-        cat = str(row.get("category_id") or "")
-        if cat not in categories:
-            rd.errors[f"line.{lid}.category_id"] = "Pick a category"
-            cat = prev.category_id if prev else (snap.categories[0].id if snap.categories else "")
-        when = _text(row.get("time"), 5)
-        if when and not _TIME_RE.match(when):
-            rd.errors[f"line.{lid}.time"] = "Use a time like 23:15"
-            when = prev.time if prev else ""
-        items.append(LineItem(
-            id=lid, category_id=cat,
-            amount=rd.money(f"line.{lid}.amount", row.get("amount"), prev.amount if prev else 0),
-            note=_text(row.get("note"), MAX_REF), time=when,
-        ))
-    sheet.line_items = [li for li in items if li.category_id]
+    sheet.line_items = _read_line_items(rd, form.get("line_items"), sheet.line_items,
+                                        snap.categories)
 
     sheet.pos_cash = rd.money("pos_cash", form.get("pos_cash"), sheet.pos_cash)
     sheet.pos_grand_total = rd.money("pos_grand_total", form.get("pos_grand_total"),
@@ -489,23 +692,56 @@ def apply_count_form(sheet: CountSheet, form: dict, auto_float: tuple[int, str])
     return rd.errors
 
 
+def apply_shift_form(sh: ShiftCount, form: dict, auto_float: tuple[int, str], first: bool,
+                     prev_time: str = "", next_time: str = "") -> dict[str, str]:
+    """Copy a shift change count's typed form onto it, like apply_count_form.
+    The handover time has to fall between the shift changes either side."""
+    rd = _Reader()
+    snap = sh.snapshot
+
+    def place(t: str) -> int:
+        return _minutes_into_day(t, snap.day_cutoff)
+
+    when = _text(form.get("time"), 5)
+    if not when:
+        sh.time = ""
+    elif not _TIME_RE.match(when):
+        rd.errors["time"] = "Use a time like 15:30"
+    elif prev_time and place(when) <= place(prev_time):
+        rd.errors["time"] = f"Has to be after the shift change before it ({prev_time})"
+    elif next_time and place(when) >= place(next_time):
+        rd.errors["time"] = f"Has to be before the next shift change ({next_time})"
+    else:
+        sh.time = when
+
+    if first:
+        source = form.get("float_source")
+        if source == ENTERED:
+            sh.float_amount = rd.money("float", form.get("float"), sh.float_amount)
+            sh.float_source = ENTERED
+        elif source == "auto":
+            sh.float_amount, sh.float_source = auto_float
+
+    sh.counts = _read_counts(rd, _dict(form.get("counts")), sh.counts, snap.denominations)
+    sh.line_items = _read_line_items(rd, form.get("line_items"), sh.line_items, snap.categories)
+    sh.pos_cash = rd.money("pos_cash", form.get("pos_cash"), sh.pos_cash)
+    sh.counted_by = _text(form.get("counted_by"), MAX_NAME)
+    sh.verified_by = _text(form.get("verified_by"), MAX_NAME)
+    sh.notes = _text(form.get("notes"), MAX_NOTE)
+    return rd.errors
+
+
 # --- Edit log ----------------------------------------------------------------
 
 def _fields(sheet: CountSheet) -> dict[str, tuple[str, str]]:
     """Every editable value as {key: (label, text)}, for the edit log."""
     snap = sheet.snapshot
     f = cc.format_cad
-    cats = {c.id: c.name for c in snap.categories}
     out: dict[str, tuple[str, str]] = {
         "business_date": ("Business date", sheet.business_date),
         "float": ("Float", f(sheet.float_amount)),
     }
-    for d in snap.denominations:
-        out[f"count.{d.id}"] = (f"Cash count: {d.label}", str(sheet.counts.get(d.id, 0)))
-    for li in sheet.line_items:
-        parts = [cats.get(li.category_id, li.category_id), f(li.amount)]
-        parts += [p for p in (li.time, li.note) if p]
-        out[f"line.{li.id}"] = ("Cash line item", ", ".join(parts))
+    out.update(_count_and_line_fields(sheet.counts, sheet.line_items, snap))
     out["pos_cash"] = ("POS cash total", f(sheet.pos_cash))
     out["pos_grand_total"] = ("POS grand total", f(sheet.pos_grand_total))
     for t in snap.tenders:
@@ -525,7 +761,35 @@ def _fields(sheet: CountSheet) -> dict[str, tuple[str, str]]:
     return out
 
 
-def _log_changes(sheet: CountSheet, before: dict, after: dict, by: str) -> None:
+def _count_and_line_fields(counts: dict[str, int], items: list[LineItem],
+                           snap) -> dict[str, tuple[str, str]]:
+    f = cc.format_cad
+    cats = {c.id: c.name for c in snap.categories}
+    out = {}
+    for d in snap.denominations:
+        out[f"count.{d.id}"] = (f"Cash count: {d.label}", str(counts.get(d.id, 0)))
+    for li in items:
+        parts = [cats.get(li.category_id, li.category_id), f(li.amount)]
+        parts += [p for p in (li.time, li.note) if p]
+        out[f"line.{li.id}"] = ("Cash line item", ", ".join(parts))
+    return out
+
+
+def _shift_fields(sh: ShiftCount, first: bool) -> dict[str, tuple[str, str]]:
+    """A shift change count's editable values, for its edit log."""
+    f = cc.format_cad
+    out: dict[str, tuple[str, str]] = {"time": ("Shift change time", sh.time)}
+    if first:
+        out["float"] = ("Float", f(sh.float_amount))
+    out.update(_count_and_line_fields(sh.counts, sh.line_items, sh.snapshot))
+    out["pos_cash"] = ("POS cash total so far", f(sh.pos_cash))
+    out["counted_by"] = ("Handed over by", sh.counted_by)
+    out["verified_by"] = ("Taken over by", sh.verified_by)
+    out["notes"] = ("Notes", sh.notes)
+    return out
+
+
+def _log_changes(sheet, before: dict, after: dict, by: str) -> None:
     """Add a log line per changed value. Saving as someone types gives many
     small saves, so a change to the field the last line is about updates
     that line instead (one "12 -> 125" line, not "12 -> 125" in steps)."""
@@ -610,9 +874,11 @@ def save_float(d: date, drawer_id: str, form: dict, rev: Optional[int]) -> tuple
         sheet.rev += 1
         sheet.updated_at = _now_iso()
         day.floats[drawer_id] = sheet
-        # A draft count for the same date follows its float sheet.
+        # A draft count (or first shift change) for the same date follows
+        # its float sheet.
+        shifts_of(day, drawer_id)
         if drawer_id in day.counts:
-            _follow_float(day.counts[drawer_id], day)
+            _sync_float(day.counts[drawer_id], day)
         _write_day(d, day)
     _remember_names(sheet.built_by)
     return sheet, errors
@@ -635,7 +901,7 @@ def _save_count_locked(d: date, drawer_id: str, form: dict, rev: Optional[int],
         raise Locked("This sheet is final. Reopen it to make changes.")
     before = _fields(sheet) if sheet.reopen_reason else None
     errors = apply_count_form(sheet, form, _auto_float(sheet, day))
-    _follow_float(sheet, day)
+    _sync_float(sheet, day)
     if before is not None:
         _log_changes(sheet, before, _fields(sheet), by)
     sheet.rev += 1
@@ -659,12 +925,19 @@ def finalize_count(d: date, drawer_id: str, form: dict, rev: Optional[int],
     complete. Returns (sheet, errors); with errors it stays a draft."""
     with storage.locked():
         day, sheet, errors = _save_count_locked(d, drawer_id, form, rev, by)
+        shifts = shifts_of(day, drawer_id)
         if not errors and not sheet.counted_by:
             errors = {"counted_by": "Enter who counted the drawer"}
+        open_shift = next((s for s in shifts if s.status != FINAL), None)
+        if not errors and open_shift is not None:
+            errors = {"_finalize": f"Sign off the shift change count at {open_shift.time or '(no time)'} "
+                                   "first, or delete it if it was started by mistake."}
         if not errors:
             sheet.status = FINAL
             sheet.finalized_at = _now_iso()
-            sheet.summary = count_result(sheet).as_dict()
+            sheet.summary = count_result(sheet, shifts).as_dict()
+            if shifts:
+                sheet.summary["last_shift"] = closing_shift_result(sheet, shifts).as_dict()
             sheet.log.append(LogEntry(ts=sheet.finalized_at, kind="finalized",
                                       field="Finalized", reason=sheet.reopen_reason, by=by))
             sheet.reopen_reason = ""
@@ -710,13 +983,16 @@ def move_count(d: date, drawer_id: str, new_d: date, by: str = "") -> CountSheet
             return sheet
         if sheet.status == FINAL:
             raise Locked("This sheet is final. Reopen it to change its date.")
+        if day.shifts.get(drawer_id):
+            raise CashError(f"{sheet.snapshot.drawer_name} has shift change counts on this date, so "
+                            "its count sheet has to stay on this date too.")
         target = load_day(new_d)
         if drawer_id in target.counts:
             raise CashError(f"{sheet.snapshot.drawer_name} already has a count sheet for "
                             f"{long_date(new_d)}.")
         before = _fields(sheet) if sheet.reopen_reason else None
         sheet.business_date = new_d.isoformat()
-        _follow_float(sheet, target)
+        _sync_float(sheet, target)
         if before is not None:
             _log_changes(sheet, before, _fields(sheet), by)
         sheet.rev += 1
@@ -748,13 +1024,199 @@ def move_float(d: date, drawer_id: str, new_d: date, by: str = "") -> FloatSheet
         del day.floats[drawer_id]
         target.floats[drawer_id] = sheet
         for dday in (day, target):
+            shifts_of(dday, drawer_id)
             if drawer_id in dday.counts:
-                _follow_float(dday.counts[drawer_id], dday)
+                _sync_float(dday.counts[drawer_id], dday)
         _write_day(new_d, target)
         _write_day(d, day)
     audit.log("cash_sheet_moved", by or "kiosk", sheet="float", drawer=sheet.snapshot.drawer_name,
               old_date=d.isoformat(), new_date=new_d.isoformat())
     return sheet
+
+
+# --- Shift change counts: writes ---------------------------------------------
+
+def _find_shift(day: CashDay, drawer_id: str, sid: str) -> tuple[list[ShiftCount], int]:
+    shifts = shifts_of(day, drawer_id)
+    for i, sh in enumerate(shifts):
+        if sh.id == sid:
+            return shifts, i
+    raise Conflict("This shift change count has been deleted or replaced since the page was "
+                   "opened. Reload the page.")
+
+
+def _same_person(a: str, b: str) -> bool:
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+def start_shift(d: date, drawer_id: str) -> ShiftCount:
+    """Start the drawer's next shift change count for the day, timed now.
+    If one isn't signed off yet, that one is returned instead."""
+    settings = load_settings()
+    with storage.locked():
+        day = load_day(d)
+        shifts = shifts_of(day, drawer_id)
+        open_shift = next((s for s in shifts if s.status != FINAL), None)
+        if open_shift is not None:
+            return open_shift
+        closing = day.counts.get(drawer_id)
+        if closing is not None and closing.status == FINAL:
+            raise CashError(f"The closing count for {closing.snapshot.drawer_name} on "
+                            f"{long_date(d)} is final, so a shift change can't be added. "
+                            "Reopen the count sheet first.")
+        if len(shifts) >= MAX_SHIFTS:
+            raise CashError(f"A drawer can have at most {MAX_SHIFTS} shift changes a day.")
+        drawer = drawer_by_id(settings, drawer_id)
+        if drawer is None or not drawer.active:
+            raise CashError("That drawer isn't set up in the cash settings.")
+        when = f"{now_local():%H:%M}"
+        if shifts and _minutes_into_day(when, settings.day_cutoff) <= _minutes_into_day(
+                shifts[-1].time, settings.day_cutoff):
+            when = ""       # e.g. filling in an earlier day: they type the time
+        sh = new_shift_count(d, drawer, settings, when)
+        if not shifts:
+            # The first shift started with the day's float.
+            if closing is not None:
+                _sync_float(closing, day)
+                sh.float_amount, sh.float_source = closing.float_amount, closing.float_source
+            else:
+                _follow_float(sh, day)
+        sh.rev = 1
+        day.shifts[drawer_id] = shifts + [sh]
+        if closing is not None:
+            _sync_float(closing, day)
+        _write_day(d, day)
+    return sh
+
+
+def _save_shift_locked(d: date, drawer_id: str, sid: str, form: dict, rev: Optional[int],
+                       by: str) -> tuple[CashDay, list[ShiftCount], int, dict]:
+    day = load_day(d)
+    shifts, i = _find_shift(day, drawer_id, sid)
+    sh = shifts[i]
+    _check_rev(rev, sh.rev)
+    if sh.status == FINAL:
+        raise Locked("This shift change count is signed off. Reopen it to make changes.")
+    before = _shift_fields(sh, i == 0) if sh.reopen_reason else None
+    prev_time = shifts[i - 1].time if i else ""
+    next_time = shifts[i + 1].time if i + 1 < len(shifts) else ""
+    errors = apply_shift_form(sh, form, _auto_float(sh, day), i == 0, prev_time, next_time)
+    if i == 0:
+        _follow_float(sh, day)
+    if before is not None:
+        _log_changes(sh, before, _shift_fields(sh, i == 0), by)
+    sh.rev += 1
+    sh.updated_at = _now_iso()
+    if drawer_id in day.counts:
+        _sync_float(day.counts[drawer_id], day)
+    return day, shifts, i, errors
+
+
+def save_shift(d: date, drawer_id: str, sid: str, form: dict, rev: Optional[int],
+               by: str = "") -> tuple[list[ShiftCount], int, dict]:
+    with storage.locked():
+        day, shifts, i, errors = _save_shift_locked(d, drawer_id, sid, form, rev, by)
+        _write_day(d, day)
+    _remember_names(shifts[i].counted_by, shifts[i].verified_by)
+    return shifts, i, errors
+
+
+def _sign_off_problems(day: CashDay, shifts: list[ShiftCount], i: int) -> dict[str, str]:
+    sh = shifts[i]
+    errors = {}
+    if not sh.time:
+        errors["time"] = "Enter the time of the shift change"
+    if not sh.counted_by:
+        errors["counted_by"] = "Enter who is handing the drawer over"
+    if not sh.verified_by:
+        errors["verified_by"] = "Enter who is taking the drawer over"
+    elif sh.counted_by and _same_person(sh.counted_by, sh.verified_by):
+        errors["verified_by"] = "Has to be someone other than the person handing over"
+    if errors:
+        return errors
+    open_before = next((s for s in shifts[:i] if s.status != FINAL), None)
+    if open_before is not None:
+        return {"_finalize": f"Sign off the shift change count at {open_before.time} first."}
+    closing = day.counts.get(sh.drawer_id)
+    if closing is not None and closing.status == FINAL:
+        return {"_finalize": "The closing count for this drawer is final. Reopen it first."}
+    return {}
+
+
+def finalize_shift(d: date, drawer_id: str, sid: str, form: dict, rev: Optional[int],
+                   by: str = "") -> tuple[list[ShiftCount], int, dict]:
+    """Save the form, then sign the shift change count off (read-only) if
+    it's complete: a time and two different names."""
+    with storage.locked():
+        day, shifts, i, errors = _save_shift_locked(d, drawer_id, sid, form, rev, by)
+        sh = shifts[i]
+        if not errors:
+            errors = _sign_off_problems(day, shifts, i)
+        if not errors:
+            sh.status = FINAL
+            sh.finalized_at = _now_iso()
+            sh.summary = shift_result(shifts, i).as_dict()
+            sh.log.append(LogEntry(ts=sh.finalized_at, kind="finalized", field="Signed off",
+                                   reason=sh.reopen_reason, by=by))
+            sh.reopen_reason = ""
+            sh.rev += 1
+            if drawer_id in day.counts:
+                _sync_float(day.counts[drawer_id], day)
+        _write_day(d, day)
+    _remember_names(sh.counted_by, sh.verified_by)
+    if not errors:
+        audit.log("cash_shift_count_signed_off", by or "kiosk", business_date=d.isoformat(),
+                  drawer=sh.snapshot.drawer_name, time=sh.time, handed_over_by=sh.counted_by,
+                  taken_over_by=sh.verified_by)
+    return shifts, i, errors
+
+
+def reopen_shift(d: date, drawer_id: str, sid: str, reason: str, by: str) -> ShiftCount:
+    reason = _text(reason, 300)
+    if not reason:
+        raise CashError("Enter why the shift change count is being reopened.")
+    with storage.locked():
+        day = load_day(d)
+        shifts, i = _find_shift(day, drawer_id, sid)
+        sh = shifts[i]
+        if sh.status != FINAL:
+            raise CashError("This shift change count isn't signed off, so it's already open for "
+                            "changes.")
+        closing = day.counts.get(drawer_id)
+        if closing is not None and closing.status == FINAL:
+            raise CashError("The closing count for this drawer is final. Reopen it first.")
+        later = next((s for s in shifts[i + 1:] if s.status == FINAL), None)
+        if later is not None:
+            raise CashError(f"The shift change count at {later.time} comes after this one and is "
+                            "signed off. Reopen that one first.")
+        sh.status = DRAFT
+        sh.reopen_reason = reason
+        sh.log.append(LogEntry(ts=_now_iso(), kind="reopened", field="Reopened",
+                               reason=reason, by=by))
+        sh.rev += 1
+        _write_day(d, day)
+    audit.log("cash_shift_count_reopened", by or "kiosk", business_date=d.isoformat(),
+              drawer=sh.snapshot.drawer_name, time=sh.time, reason=reason)
+    return sh
+
+
+def delete_shift(d: date, drawer_id: str, sid: str, by: str = "") -> None:
+    """Delete a shift change count that was never signed off (started by
+    mistake). One that was signed off stays; it can only be reopened."""
+    with storage.locked():
+        day = load_day(d)
+        shifts, i = _find_shift(day, drawer_id, sid)
+        sh = shifts[i]
+        if sh.status == FINAL or sh.finalized_at:
+            raise CashError("Only a shift change count that was never signed off can be deleted.")
+        del shifts[i]
+        if not shifts:
+            day.shifts.pop(drawer_id, None)
+        if drawer_id in day.counts:
+            _sync_float(day.counts[drawer_id], day)
+        _write_day(d, day)
+    audit.log("cash_shift_count_deleted", by or "kiosk", business_date=d.isoformat(),
+              drawer=sh.snapshot.drawer_name, time=sh.time)
 
 
 # --- Home, daily summary, history -------------------------------------------
@@ -773,11 +1235,14 @@ def _drawer_columns(settings: CashSettings, days: Iterable[CashDay]) -> list[tup
     cols = [(d.id, d.name) for d in active_drawers(settings)]
     seen = {i for i, _ in cols}
     for day in days:
-        for sheets in (day.counts, day.floats):
-            for did, s in sheets.items():
-                if did not in seen:
-                    seen.add(did)
-                    cols.append((did, s.snapshot.drawer_name))
+        named = [(did, s.snapshot.drawer_name) for sheets in (day.counts, day.floats)
+                 for did, s in sheets.items()]
+        named += [(did, shifts[0].snapshot.drawer_name) for did, shifts in day.shifts.items()
+                  if shifts]
+        for did, name in named:
+            if did not in seen:
+                seen.add(did)
+                cols.append((did, name))
     return cols
 
 
@@ -786,15 +1251,23 @@ def home_cards(d: date, settings: CashSettings) -> list[dict]:
     cards = []
     for did, name in _drawer_columns(settings, (today, tomorrow)):
         count = today.counts.get(did)
+        shifts = shifts_of(today, did)
         if count is not None:
-            _follow_float(count, today)
+            _sync_float(count, today)
+        drawer = drawer_by_id(settings, did)
+        active = drawer is not None and drawer.active
+        open_shift = next((s for s in shifts if s.status != FINAL), None)
         card = {"id": did, "name": name, "count_status": status_label(count),
                 "tonight": _float_card(today.floats.get(did)),
                 "tomorrow": _float_card(tomorrow.floats.get(did)),
-                "active": drawer_by_id(settings, did) is not None
-                and drawer_by_id(settings, did).active}
+                "active": active,
+                "shifts": shift_segments(None, shifts),
+                "open_shift": ({"id": open_shift.id, "time": open_shift.time}
+                               if open_shift is not None else None),
+                "can_start_shift": (active and open_shift is None and len(shifts) < MAX_SHIFTS
+                                    and (count is None or count.status != FINAL))}
         if count is not None:
-            r = count_result(count)
+            r = count_result(count, shifts)
             card.update(cash_variance=signed(r.cash_variance), cash_status=r.cash_status,
                         grand_variance=signed(r.grand_variance), grand_status=r.grand_status,
                         counted_cash=cc.format_cad(r.counted_cash))
@@ -816,13 +1289,16 @@ def daily_summary(d: date) -> dict:
     day = load_day(d)
     f = cc.format_cad
     cols = []
+    shift_rows = []
     for did, name in _drawer_columns(settings, [day]):
         sheet = day.counts.get(did)
+        shifts = shifts_of(day, did)
         if sheet is not None:
-            _follow_float(sheet, day)
-        cols.append({"id": did, "name": name, "sheet": sheet,
-                     "result": count_result(sheet) if sheet else None,
+            _sync_float(sheet, day)
+        cols.append({"id": did, "name": name, "sheet": sheet, "shifts": shifts,
+                     "result": count_result(sheet, shifts) if sheet else None,
                      "status": status_label(sheet)})
+        shift_rows += [{"drawer": name, **seg} for seg in shift_segments(sheet, shifts)]
     counted = [c for c in cols if c["result"] is not None]
 
     # Payment types: in settings order, then any only found on old sheets.
@@ -891,27 +1367,35 @@ def daily_summary(d: date) -> dict:
     line_items = []
     for c in counted:
         cats = {cat.id: cat for cat in c["sheet"].snapshot.categories}
+        for row in _shift_item_rows(c["shifts"]):
+            line_items.append({"drawer": c["name"], **row})
         for li in c["sheet"].line_items:
             cat = cats.get(li.category_id)
             line_items.append({"drawer": c["name"], "category": cat.name if cat else "",
                                "type": cc.LINE_TYPE_LABELS.get(cat.type, "") if cat else "",
-                               "amount": f(li.amount), "note": li.note, "time": li.time})
+                               "amount": f(li.amount), "note": li.note, "time": li.time,
+                               "shift": ""})
 
     deposit = sum(c["result"].bank_deposit for c in counted)
     return {
         "date": d, "columns": cols, "sections": sections, "line_items": line_items,
+        "shift_rows": shift_rows,
         "bank_deposit": f(deposit), "bank_negative": deposit < 0,
-        "drafts": [c["name"] for c in cols if c["sheet"] is not None and c["sheet"].status != FINAL],
+        "drafts": [c["name"] for c in cols if c["sheet"] is not None and c["sheet"].status != FINAL]
+        + [f"{c['name']} shift change {s.time}".rstrip() for c in cols for s in c["shifts"]
+           if s.status != FINAL],
         "missing": [c["name"] for c in cols if c["sheet"] is None],
         "warnings": [(c["name"], w) for c in counted for w in c["result"].warnings],
     }
 
 
-HISTORY_KINDS = ("count", "float")
+HISTORY_KINDS = ("count", "shift", "float")
+_KIND_ORDER = {"shift": 0, "count": 1, "float": 2}
 
 
 def history(start: date, end: date, drawer_id: str = "", kind: str = "") -> list[dict]:
-    """Count and float sheets from start to end (inclusive), newest first."""
+    """Count, shift change and float sheets from start to end (inclusive),
+    newest first."""
     settings = load_settings()
     order = {d.id: i for i, d in enumerate(settings.drawers)}
     rows = []
@@ -922,15 +1406,29 @@ def history(start: date, end: date, drawer_id: str = "", kind: str = "") -> list
             for did, s in day.counts.items():
                 if drawer_id and did != drawer_id:
                     continue
-                _follow_float(s, day)
-                r = count_result(s)
+                _sync_float(s, day)
+                r = count_result(s, shifts_of(day, did))
                 group.append({
                     "date": d, "drawer_id": did, "drawer": s.snapshot.drawer_name,
                     "kind": "count", "sheet": "Count", "status": status_label(s),
                     "by": s.counted_by, "second": s.second_person,
-                    "result": r, "float_result": None,
+                    "result": r, "float_result": None, "shift_result": None, "seq": 0,
                     "url": f"/cash/count?date={d.isoformat()}&drawer={did}",
                 })
+        if kind in ("", "shift"):
+            for did in list(day.shifts):
+                if drawer_id and did != drawer_id:
+                    continue
+                shifts = shifts_of(day, did)
+                for i, sh in enumerate(shifts):
+                    group.append({
+                        "date": d, "drawer_id": did, "drawer": sh.snapshot.drawer_name,
+                        "kind": "shift", "sheet": f"Shift change {sh.time}".rstrip(),
+                        "status": shift_status(sh), "by": sh.counted_by, "second": sh.verified_by,
+                        "result": None, "float_result": None,
+                        "shift_result": shift_result(shifts, i), "seq": i,
+                        "url": f"/cash/shift?date={d.isoformat()}&drawer={did}&id={sh.id}",
+                    })
         if kind in ("", "float"):
             for did, s in day.floats.items():
                 if drawer_id and did != drawer_id:
@@ -939,11 +1437,11 @@ def history(start: date, end: date, drawer_id: str = "", kind: str = "") -> list
                     "date": d, "drawer_id": did, "drawer": s.snapshot.drawer_name,
                     "kind": "float", "sheet": "Float", "status": "Built",
                     "by": s.built_by, "second": "", "result": None,
-                    "float_result": float_result(s),
+                    "float_result": float_result(s), "shift_result": None, "seq": 0,
                     "url": f"/cash/float?date={d.isoformat()}&drawer={did}",
                 })
         group.sort(key=lambda r: (order.get(r["drawer_id"], len(order)), r["drawer"].lower(),
-                                  r["kind"] != "count"))
+                                  _KIND_ORDER[r["kind"]], r["seq"]))
         rows.extend(group)
     return rows
 
@@ -957,7 +1455,8 @@ def history_csv(rows: list[dict]) -> str:
                 "Second person", "Float", "Counted cash", "To safe", "Spent", "Cash in",
                 "Expected cash", "Cash over/short", "Cash status", "POS grand total",
                 "Total collected", "Grand total over/short", "Grand status", "Bank deposit",
-                "Change fund return", "Float sheet total", "Float target", "Float difference"])
+                "Change fund return", "Float sheet total", "Float target", "Float difference",
+                "Shift start cash"])
     for r in rows:
         base = [r["date"].isoformat(), r["drawer"], r["sheet"], r["status"], r["by"], r["second"]]
         if r["result"] is not None:
@@ -966,10 +1465,16 @@ def history_csv(rows: list[dict]) -> str:
                 p(c.float_amount), p(c.counted_cash), p(c.to_safe), p(c.spent), p(c.cash_in),
                 p(c.expected_cash), p(c.cash_variance), c.cash_status, p(c.pos_grand_total),
                 p(c.total_collected), p(c.grand_variance), c.grand_status, p(c.bank_deposit),
-                p(c.change_fund_return), "", "", ""])
+                p(c.change_fund_return), "", "", "", ""])
+        elif r["shift_result"] is not None:
+            sr = r["shift_result"]
+            w.writerow(base + [
+                "", p(sr.counted_cash), p(sr.to_safe), p(sr.spent), p(sr.cash_in),
+                p(sr.expected_cash), p(sr.cash_variance), sr.cash_status]
+                + [""] * 9 + [p(sr.start_cash)])
         else:
             fr = r["float_result"]
-            w.writerow(base + [""] * 14 + [p(fr.total), p(fr.target), p(fr.difference)])
+            w.writerow(base + [""] * 14 + [p(fr.total), p(fr.target), p(fr.difference), ""])
     return out.getvalue()
 
 
@@ -1100,7 +1605,7 @@ def settings_form(settings: CashSettings) -> dict:
 # --- README in data/cash -----------------------------------------------------
 
 CASH_README = """\
-# Cash folder - closing count sheets and float sheets
+# Cash folder - closing count sheets, shift change counts and float sheets
 
 Written by the Cash tab of Employee Shift Tracker. Plain JSON; all money is
 in CENTS (20000 = $200.00).
@@ -1110,12 +1615,20 @@ settings.json         drawers, payment types ("tenders"), cash line-item
                       tolerance, mis-tender threshold, business-day cutoff.
 names.json            names typed on earlier sheets (for suggestions).
 <YYYY>/<date>.json    one business date: {"floats": {drawer id: sheet},
-                      "counts": {drawer id: sheet}}. Each sheet keeps a
-                      "snapshot" of the settings it was made with, so changing
-                      a setting never changes a saved sheet. A count sheet's
+                      "counts": {drawer id: sheet}, "shifts": {drawer id:
+                      [shift change counts, in handover order]}}. Each sheet
+                      keeps a "snapshot" of the settings it was made with, so
+                      changing a setting never changes a saved sheet. A count sheet's
                       "summary" is the computed result stored when it was
                       finalized; "log" is its edit log (changes made after it
                       was reopened, with the reason).
+
+                      A shift change count: "time" of the handover, the cash
+                      "counts", "line_items" during the shift that ended,
+                      "pos_cash" (the POS cash total for the day so far),
+                      "counted_by" (handing over) and "verified_by" (taking
+                      over). Only the day's first one uses its "float_amount".
+                      The next shift starts with the cash it counted.
 
 Backups of this folder are zips in ../cash-backups (see the Cash > Backups
 page, which can also restore one).

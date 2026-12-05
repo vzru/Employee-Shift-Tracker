@@ -348,3 +348,74 @@ class TestBusinessDate:
     def test_parse_cutoff(self):
         assert cc.parse_cutoff("04:30") == time(4, 30)
         assert cc.parse_cutoff("nonsense") == time(6, 0)
+
+
+class TestShiftChange:
+    """A shift change count: from the float (or the last handover) to a handover."""
+
+    def shift(self, **over):
+        args = dict(start_cash=20000, counted_cash=39500, pos_cash_now=30000, pos_cash_before=0,
+                    to_safe=10000, spent=0, cash_in=0, pos_cash_net_of_paid_outs=False,
+                    tolerance=0)
+        args.update(over)
+        return cc.compute_shift(**args)
+
+    def test_first_shift(self):
+        r = self.shift()
+        # 200.00 float + 300.00 cash sales - 100.00 drop = 400.00 expected; 395.00 counted.
+        assert (r.pos_cash_sales, r.expected_cash, r.cash_variance) == (30000, 40000, -500)
+        assert r.cash_status == cc.SHORT and r.warnings == ()
+
+    def test_later_shift_takes_the_pos_difference(self):
+        r = self.shift(start_cash=39500, counted_cash=57700, pos_cash_now=50000,
+                       pos_cash_before=30000, to_safe=0, spent=2000)
+        assert (r.pos_cash_entered, r.pos_cash_sales) == (20000, 20000)
+        assert (r.expected_cash, r.cash_variance, r.cash_status) == (57500, 200, cc.OVER)
+
+    def test_pos_net_of_paid_outs_adds_spent_back(self):
+        r = self.shift(to_safe=0, spent=2000, pos_cash_now=28000, counted_cash=48000,
+                       pos_cash_net_of_paid_outs=True)
+        assert (r.pos_cash_sales, r.expected_cash, r.cash_variance) == (30000, 48000, 0)
+        assert r.cash_status == cc.BALANCED
+
+    def test_tolerance(self):
+        assert self.shift(tolerance=500).cash_status == cc.BALANCED
+        assert self.shift(tolerance=499).cash_status == cc.SHORT
+
+    def test_pos_total_going_down_warns(self):
+        r = self.shift(pos_cash_now=10000, pos_cash_before=30000)
+        assert r.pos_cash_entered == -20000
+        assert r.warnings == (cc.POS_CASH_DOWN_WARNING,)
+
+    def test_rejects_floats(self):
+        with pytest.raises(TypeError):
+            self.shift(start_cash=200.0)
+        with pytest.raises(TypeError):
+            self.shift(pos_cash_before=True)
+
+    @pytest.mark.parametrize("net", [False, True])
+    def test_shifts_add_up_to_the_closing_count(self, net):
+        """Each shift starts with the cash counted at the handover before it.
+        The day's float, all of the day's line items and the final POS total
+        go on the closing count. Then the shifts' over/shorts add up exactly
+        to the closing count's cash over/short, whatever the numbers."""
+        rng = random.Random(7)
+        for _ in range(200):
+            float_amount = rng.randrange(0, 50000)
+            start, pos_before, total = float_amount, 0, 0
+            all_safe = all_spent = all_in = 0
+            for _shift in range(rng.randrange(1, 5)):      # the last one is the close
+                pos_now = pos_before + rng.randrange(0, 100000)
+                safe, spent, cin = (rng.randrange(0, 30000) for _ in range(3))
+                counted = rng.randrange(0, 150000)
+                r = cc.compute_shift(start_cash=start, counted_cash=counted, pos_cash_now=pos_now,
+                                     pos_cash_before=pos_before, to_safe=safe, spent=spent,
+                                     cash_in=cin, pos_cash_net_of_paid_outs=net, tolerance=0)
+                total += r.cash_variance
+                all_safe, all_spent, all_in = all_safe + safe, all_spent + spent, all_in + cin
+                start, pos_before = counted, pos_now
+            day = cc.compute_count(
+                float_amount=float_amount, counted_cash=start, to_safe=all_safe, spent=all_spent,
+                cash_in=all_in, pos_cash_entered=pos_before, pos_grand_total=0, tenders=[],
+                pos_cash_net_of_paid_outs=net, tolerance=0, mis_tender_threshold=100)
+            assert total == day.cash_variance

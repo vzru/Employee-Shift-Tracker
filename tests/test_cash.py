@@ -46,7 +46,7 @@ def example_a_form(**over) -> dict:
 class TestSettings:
     def test_seeded_defaults(self, data_dir):
         s = cash.load_settings()
-        assert [d.name for d in s.drawers] == ["Bar 1", "Bar 2", "Bowling"]
+        assert [d.name for d in s.drawers] == ["Bowling", "Bar 1", "Bar 2"]   # Bowling goes live first
         assert {d.default_float for d in s.drawers} == {20000}
         assert [(t.name, t.itemized) for t in s.tenders] == [
             ("Interac", False), ("Credit card", False), ("Gift certificates", True),
@@ -78,12 +78,12 @@ class TestSettings:
         form = cash.settings_form(current)
         form["tolerance"] = "1.234"
         form["day_cutoff"] = "25:00"
-        form["drawers"][1]["name"] = "bar 1"
+        form["drawers"][2]["name"] = "bar 1"
         form["denominations"][0]["value"] = "0"
         form["categories"][0]["type"] = "NOPE"
         new, errors = cash.settings_from_form(form, current)
         assert new is None
-        assert set(errors) == {"tolerance", "day_cutoff", "drawers.1.name",
+        assert set(errors) == {"tolerance", "day_cutoff", "drawers.2.name",
                                "denominations.0.value", "categories.0.type"}
 
     def test_saved_rows_are_kept_inactive_not_deleted(self, data_dir):
@@ -98,7 +98,7 @@ class TestSettings:
         new, errors = cash.settings_from_form(form, current)
         assert errors == {}
         names = [(d.name, d.active) for d in new.drawers]
-        assert names == [("Bar 1", True), ("Bar 2", True), ("Patio", True), ("Bowling", False)]
+        assert names == [("Bowling", True), ("Bar 1", True), ("Patio", True), ("Bar 2", False)]
         assert new.drawers[2].default_float == 15000
         assert new.drawers[2].default_mix == {"b20": 5}
 
@@ -153,7 +153,7 @@ class TestCountSheet:
     def test_inactive_drawer_gets_no_new_sheets(self, data_dir):
         cash.save_count(D, "bar2", example_a_form(), 0)
         s = cash.load_settings()
-        s.drawers[1].active = False
+        cash.drawer_by_id(s, "bar2").active = False
         cash.save_settings(s)
         with pytest.raises(cash.CashError):
             cash.save_count(date(2026, 12, 5), "bar2", example_a_form(), 0)
@@ -167,8 +167,8 @@ class TestCountSheet:
         s = cash.load_settings()
         s.tenders[0].name = "Debit"
         s.tenders[0].includes_tips = True
-        s.drawers[0].name = "Main bar"
-        s.drawers[0].default_float = 30000
+        cash.drawer_by_id(s, "bar1").name = "Main bar"
+        cash.drawer_by_id(s, "bar1").default_float = 30000
         s.tolerance = 500
         s.pos_cash_net_of_paid_outs = True
         s.denominations[0].value = 1
@@ -320,22 +320,22 @@ class TestSummaryAndHistory:
 
     def test_daily_summary(self, night):
         s = cash.daily_summary(D)
-        assert [c["name"] for c in s["columns"]] == ["Bar 1", "Bar 2", "Bowling"]
+        assert [c["name"] for c in s["columns"]] == ["Bowling", "Bar 1", "Bar 2"]
         assert s["bank_deposit"] == "$1,085.00"       # 805.00 + 280.00
         assert s["drafts"] == ["Bar 2"]
         assert s["missing"] == ["Bowling"]
         cash_rows = dict((r["label"], r) for r in s["sections"][0][1])
-        assert cash_rows["Cash over/short"]["cells_text"] == ["$0.00", "-$20.00", ""]
+        assert cash_rows["Cash over/short"]["cells_text"] == ["", "$0.00", "-$20.00"]
         assert cash_rows["Cash over/short"]["total_text"] == "-$20.00"
-        assert cash_rows["Float"]["cells_text"][2] == ""
+        assert cash_rows["Float"]["cells_text"][0] == ""
         interac = dict(s["sections"])["Interac"]
-        assert interac[2]["cells_text"] == ["$0.00", "+$20.00", ""]
+        assert interac[2]["cells_text"] == ["", "$0.00", "+$20.00"]
         assert any("wrong payment type" in w for _, w in s["warnings"])
 
     def test_history_filters(self, night):
         rows = cash.history(date(2026, 12, 1), date(2026, 12, 31))
         assert [(r["drawer"], r["sheet"]) for r in rows] == [
-            ("Bar 1", "Count"), ("Bar 2", "Count"), ("Bowling", "Float")]
+            ("Bowling", "Float"), ("Bar 1", "Count"), ("Bar 2", "Count")]
         assert [r["drawer"] for r in cash.history(D, D, drawer_id="bar2")] == ["Bar 2"]
         assert [r["sheet"] for r in cash.history(D, D, kind="float")] == ["Float"]
         assert cash.history(date(2026, 11, 1), date(2026, 11, 30)) == []
@@ -343,9 +343,9 @@ class TestSummaryAndHistory:
     def test_history_csv(self, night):
         text = cash.history_csv(cash.history(D, D))
         rows = list(csv.DictReader(io.StringIO(text)))
-        assert rows[0]["Drawer"] == "Bar 1" and rows[0]["Bank deposit"] == "805.00"
-        assert rows[1]["Cash over/short"] == "-20.00" and rows[1]["Cash status"] == "Short"
-        assert rows[2]["Sheet"] == "Float" and rows[2]["Float sheet total"] == "200.00"
+        assert rows[0]["Sheet"] == "Float" and rows[0]["Float sheet total"] == "200.00"
+        assert rows[1]["Drawer"] == "Bar 1" and rows[1]["Bank deposit"] == "805.00"
+        assert rows[2]["Cash over/short"] == "-20.00" and rows[2]["Cash status"] == "Short"
 
     def test_home_cards(self, night):
         cards = {c["name"]: c for c in cash.home_cards(D, cash.load_settings())}
@@ -365,3 +365,249 @@ class TestNames:
         cash.save_count(D, "bar1", example_a_form(counted_by="Pat Q.", second_person="Jane D."), 0)
         names = cash.name_suggestions()
         assert names == ["Pat Q.", "Jane D.", "Rob J."]
+
+
+# --- Shift change counts ------------------------------------------------------
+
+def shift_form(**over) -> dict:
+    form = {"time": "15:00", "float_source": "default", "counts": {}, "line_items": [],
+            "pos_cash": "", "counted_by": "Alex P.", "verified_by": "Sam K.", "notes": ""}
+    form.update(over)
+    return form
+
+
+# A Bowling day with two handovers. Float 200.00 (the default).
+#   Opening to 15:00: 300.00 cash sales, 100.00 drop -> 400.00 expected, 395.00 counted: -5.00
+#   15:00 to 19:00: 200.00 cash sales, 20.00 tip payout -> 575.00 expected, 577.00: +2.00
+#   19:00 to close: 300.00 cash sales, 300.00 drop -> 577.00 expected, 577.00: 0.00
+# Whole day: 200 + 800 - 400 - 20 = 580.00 expected, 577.00 counted: -3.00 = -5 + 2 + 0.
+SHIFT1 = dict(time="15:00", counts={"b20": "19", "b10": "1", "b5": "1"}, pos_cash="300",
+              line_items=[{"id": "s1", "category_id": "drop", "amount": "100", "note": "",
+                           "time": "13:00"}])
+SHIFT2 = dict(time="19:00", counts={"b100": "5", "b20": "3", "b10": "1", "b5": "1", "c2": "1"},
+              pos_cash="500", counted_by="Sam K.", verified_by="Lee",
+              line_items=[{"id": "s2", "category_id": "tips", "amount": "20", "note": "Kim",
+                           "time": "18:00"}])
+CLOSE = {"float_source": "default",
+         "counts": {"b100": "5", "b20": "3", "b10": "1", "b5": "1", "c2": "1"},
+         "line_items": [{"id": "c1", "category_id": "drop", "amount": "300", "note": "",
+                         "time": "23:00"}],
+         "pos_cash": "800", "pos_grand_total": "800", "counted_by": "Lee"}
+
+
+class TestShiftChanges:
+    @pytest.fixture
+    def at(self, monkeypatch):
+        """Set the clock: at(15, 5) makes it 15:05 on business date D."""
+        def set_clock(hh, mm=0):
+            monkeypatch.setattr(cash, "now_local", lambda: datetime(D.year, D.month, D.day, hh, mm))
+        return set_clock
+
+    def sign(self, at, hh, form):
+        at(hh)
+        sh = cash.start_shift(D, "bowling")
+        shifts, i, errors = cash.finalize_shift(D, "bowling", sh.id, form, sh.rev)
+        assert errors == {}
+        return shifts
+
+    def two_shift_day(self, at):
+        self.sign(at, 15, shift_form(**SHIFT1))
+        return self.sign(at, 19, shift_form(**SHIFT2))
+
+    def test_start_is_timed_now_and_starts_with_the_float(self, data_dir, at):
+        at(15, 5)
+        sh = cash.start_shift(D, "bowling")
+        assert (sh.time, sh.float_amount, sh.float_source, sh.rev) == ("15:05", 20000, FROM_DEFAULT, 1)
+        assert cash.start_shift(D, "bowling").id == sh.id      # still open: the same one
+        raw = json.loads((data_dir / "cash" / "2026" / "2026-12-04.json").read_text("utf-8"))
+        assert [s["id"] for s in raw["shifts"]["bowling"]] == [sh.id]
+
+    def test_first_shift_float_follows_the_float_sheet(self, data_dir, at):
+        at(15)
+        sh = cash.start_shift(D, "bowling")
+        cash.save_float(D, "bowling", {"counts": {"b20": "9"}}, 0)
+        first = cash.shifts_of(cash.load_day(D), "bowling")[0]
+        assert (first.float_amount, first.float_source) == (18000, FROM_FLOAT_SHEET)
+        shifts, i, _ = cash.save_shift(D, "bowling", sh.id, shift_form(float_source=ENTERED,
+                                                                       float="190"), first.rev)
+        assert shifts[0].float_amount == 19000
+        cash.save_float(D, "bowling", {"counts": {"b20": "10"}}, 1)
+        assert cash.shifts_of(cash.load_day(D), "bowling")[0].float_amount == 19000
+
+    def test_one_shift_result(self, data_dir, at):
+        at(15)
+        sh = cash.start_shift(D, "bowling")
+        shifts, i, errors = cash.save_shift(D, "bowling", sh.id, shift_form(**SHIFT1), sh.rev)
+        assert errors == {}
+        view = cash.shift_view(shifts, i)["summary"]
+        assert (view["start_label"], view["start_cash"]) == ("Float", "$200.00")
+        assert (view["expected_cash"], view["counted_cash"]) == ("$400.00", "$395.00")
+        assert (view["cash_variance"], view["cash_status"]) == ("-$5.00", "Short")
+        assert cash.shift_view(shifts, i)["line_totals"][cc.TO_SAFE] == "$100.00"
+
+    def test_sign_off_needs_a_time_and_two_different_people(self, data_dir, at):
+        at(15)
+        sh = cash.start_shift(D, "bowling")
+        _, _, errors = cash.finalize_shift(D, "bowling", sh.id,
+                                           shift_form(time="", counted_by="", verified_by=""), 1)
+        assert set(errors) == {"time", "counted_by", "verified_by"}
+        _, _, errors = cash.finalize_shift(D, "bowling", sh.id,
+                                           shift_form(counted_by="alex  p.", verified_by="Alex P."), 2)
+        assert errors == {"verified_by": "Has to be someone other than the person handing over"}
+        shifts, i, errors = cash.finalize_shift(D, "bowling", sh.id, shift_form(), 3)
+        assert errors == {} and shifts[i].status == FINAL
+        assert shifts[i].summary["start_cash"] == 20000
+        with pytest.raises(cash.Locked):
+            cash.save_shift(D, "bowling", sh.id, shift_form(notes="later"), shifts[i].rev)
+        assert {"Alex P.", "Sam K."} <= set(cash.name_suggestions())
+
+    def test_two_shift_changes_and_the_close_add_up(self, data_dir, at):
+        shifts = self.two_shift_day(at)
+        r2 = cash.shift_result(shifts, 1)
+        assert (r2.start_cash, r2.pos_cash_sales, r2.expected_cash) == (39500, 20000, 57500)
+        assert (r2.cash_variance, r2.cash_status) == (200, "Over")
+
+        sheet, errors = cash.save_count(D, "bowling", CLOSE, 0)
+        assert errors == {}
+        r = cash.count_result(sheet, shifts)      # the whole day, shift line items included
+        assert (r.float_amount, r.to_safe, r.spent) == (20000, 40000, 2000)
+        assert (r.expected_cash, r.counted_cash, r.cash_variance) == (58000, 57700, -300)
+        last = cash.closing_shift_result(sheet, shifts)
+        assert (last.start_cash, last.pos_cash_sales, last.cash_variance) == (57700, 30000, 0)
+
+        segs = cash.shift_segments(sheet, shifts)
+        assert [(s["label"], s["variance"], s["by"], s["second"]) for s in segs] == [
+            ("Opening to 15:00", "-$5.00", "Alex P.", "Sam K."),
+            ("15:00 to 19:00", "+$2.00", "Sam K.", "Lee"),
+            ("19:00 to close", "$0.00", "Lee", ""),
+        ]
+        view = cash.count_view(sheet, shifts)
+        assert [i["category"] for i in view["shift_items"]] == ["Cash drop to safe", "Tip payout"]
+        assert view["line_totals"][cc.TO_SAFE] == "$400.00"
+
+        sheet, errors = cash.finalize_count(D, "bowling", CLOSE, sheet.rev)
+        assert errors == {} and sheet.summary["cash_variance"] == -300
+        assert sheet.summary["last_shift"]["cash_variance"] == 0
+
+    def test_later_shift_waits_and_times_stay_in_order(self, data_dir, at):
+        at(15)
+        first = cash.start_shift(D, "bowling")
+        at(16)
+        assert cash.start_shift(D, "bowling").id == first.id
+        cash.finalize_shift(D, "bowling", first.id, shift_form(), first.rev)
+        at(14)                          # a clock earlier than the last handover
+        sh = cash.start_shift(D, "bowling")
+        assert sh.time == ""
+        shifts, i, errors = cash.save_shift(D, "bowling", sh.id, shift_form(time="14:30"), sh.rev)
+        assert errors == {"time": "Has to be after the shift change before it (15:00)"}
+        shifts, i, errors = cash.save_shift(D, "bowling", sh.id, shift_form(time="3pm"), shifts[i].rev)
+        assert errors == {"time": "Use a time like 15:30"}
+        # After midnight is later in the business day (cutoff 06:00).
+        shifts, i, errors = cash.save_shift(D, "bowling", sh.id, shift_form(time="01:30"), shifts[i].rev)
+        assert errors == {} and shifts[i].time == "01:30"
+
+    def test_pos_total_going_down_warns(self, data_dir, at):
+        self.sign(at, 15, shift_form(**SHIFT1))
+        at(19)
+        sh = cash.start_shift(D, "bowling")
+        shifts, i, _ = cash.save_shift(D, "bowling", sh.id, shift_form(time="19:00", pos_cash="250"), sh.rev)
+        assert cash.shift_view(shifts, i)["summary"]["warnings"] == [cc.POS_CASH_DOWN_WARNING]
+
+    def test_closing_count_waits_for_the_shift_change(self, data_dir, at):
+        at(15)
+        cash.start_shift(D, "bowling")
+        sheet, errors = cash.finalize_count(D, "bowling", CLOSE, 0)
+        assert errors["_finalize"].startswith("Sign off the shift change count at 15:00 first")
+        assert sheet.status != FINAL
+
+    def test_no_shift_change_after_the_close(self, data_dir, at):
+        cash.finalize_count(D, "bowling", CLOSE, 0)
+        at(15)
+        with pytest.raises(cash.CashError, match="is final"):
+            cash.start_shift(D, "bowling")
+
+    def test_closing_float_is_the_first_shift_changes(self, data_dir, at):
+        cash.save_count(D, "bowling", dict(CLOSE, float_source=ENTERED, float="250"), 0)
+        at(15)
+        sh = cash.start_shift(D, "bowling")
+        assert (sh.float_amount, sh.float_source) == (25000, ENTERED)
+        sheet = cash.get_count(D, "bowling")
+        sheet, _ = cash.save_count(D, "bowling", dict(CLOSE, float_source=ENTERED, float="300"), sheet.rev)
+        assert sheet.float_amount == 25000             # typed on the count sheet: ignored
+        cash.save_shift(D, "bowling", sh.id, shift_form(float_source=ENTERED, float="210"), sh.rev)
+        assert cash.get_count(D, "bowling").float_amount == 21000
+        view = cash.count_view(cash.get_count(D, "bowling"), cash.shifts_of(cash.load_day(D), "bowling"))
+        assert view["float_locked"] and view["float_source_label"] == "From the 15:00 shift change count"
+
+    def test_delete_only_a_never_signed_off_draft(self, data_dir, at):
+        at(15)
+        sh = cash.start_shift(D, "bowling")
+        cash.delete_shift(D, "bowling", sh.id)
+        assert cash.load_day(D).shifts == {}
+        assert not (data_dir / "cash" / "2026" / "2026-12-04.json").exists()
+        shifts = self.sign(at, 15, shift_form())
+        with pytest.raises(cash.CashError, match="never signed off"):
+            cash.delete_shift(D, "bowling", shifts[0].id)
+        cash.reopen_shift(D, "bowling", shifts[0].id, "Recount", "manager")
+        with pytest.raises(cash.CashError, match="never signed off"):
+            cash.delete_shift(D, "bowling", shifts[0].id)
+        with pytest.raises(cash.Conflict):
+            cash.delete_shift(D, "bowling", "nope")
+
+    def test_reopen_rules_and_edit_log(self, data_dir, at):
+        shifts = self.two_shift_day(at)
+        first, second = shifts
+        with pytest.raises(cash.CashError, match="Reopen that one first"):
+            cash.reopen_shift(D, "bowling", first.id, "Recount", "manager")
+        with pytest.raises(cash.CashError, match="Enter why"):
+            cash.reopen_shift(D, "bowling", second.id, " ", "manager")
+        sh = cash.reopen_shift(D, "bowling", second.id, "Missed a payout", "manager")
+        assert cash.shift_status(sh) == "Reopened"
+        with pytest.raises(cash.CashError, match="already open"):
+            cash.reopen_shift(D, "bowling", second.id, "again", "manager")
+        form = shift_form(**SHIFT2)
+        form["pos_cash"] = "510"
+        shifts, i, _ = cash.save_shift(D, "bowling", second.id, form, sh.rev, "manager")
+        shifts, i, errors = cash.finalize_shift(D, "bowling", second.id, form, shifts[i].rev, "manager")
+        assert errors == {}
+        log = [(e.kind, e.field, e.old, e.new, e.reason) for e in shifts[i].log]
+        assert log == [
+            ("finalized", "Signed off", "", "", ""),
+            ("reopened", "Reopened", "", "", "Missed a payout"),
+            ("change", "POS cash total so far", "$500.00", "$510.00", "Missed a payout"),
+            ("finalized", "Signed off", "", "", "Missed a payout"),
+        ]
+        cash.finalize_count(D, "bowling", CLOSE, 0)
+        with pytest.raises(cash.CashError, match="closing count for this drawer is final"):
+            cash.reopen_shift(D, "bowling", second.id, "Recount", "manager")
+
+    def test_count_sheet_stays_on_its_date(self, data_dir, at):
+        cash.save_count(D, "bowling", CLOSE, 0)
+        self.sign(at, 15, shift_form())
+        with pytest.raises(cash.CashError, match="has to stay on this date"):
+            cash.move_count(D, "bowling", date(2026, 12, 3))
+
+    def test_summary_history_and_home(self, data_dir, at):
+        self.two_shift_day(at)
+        cash.save_count(D, "bowling", CLOSE, 0)
+        s = cash.daily_summary(D)
+        assert [(r["drawer"], r["label"], r["variance"]) for r in s["shift_rows"]] == [
+            ("Bowling", "Opening to 15:00", "-$5.00"), ("Bowling", "15:00 to 19:00", "+$2.00"),
+            ("Bowling", "19:00 to close", "$0.00")]
+        assert s["drafts"] == ["Bowling"]
+        assert [li["shift"] for li in s["line_items"]] == ["15:00", "19:00", ""]
+
+        rows = cash.history(D, D)
+        assert [(r["sheet"], r["status"]) for r in rows] == [
+            ("Shift change 15:00", "Signed off"), ("Shift change 19:00", "Signed off"),
+            ("Count", "Draft")]
+        assert [r["sheet"] for r in cash.history(D, D, kind="shift")] == [
+            "Shift change 15:00", "Shift change 19:00"]
+        csv_rows = list(csv.DictReader(io.StringIO(cash.history_csv(rows))))
+        assert [(r["Shift start cash"], r["Cash over/short"]) for r in csv_rows] == [
+            ("200.00", "-5.00"), ("395.00", "2.00"), ("", "-3.00")]
+
+        card = {c["name"]: c for c in cash.home_cards(D, cash.load_settings())}["Bowling"]
+        assert [x["label"] for x in card["shifts"]] == ["Opening to 15:00", "15:00 to 19:00"]
+        assert card["can_start_shift"] and card["open_shift"] is None
+        assert card["cash_variance"] == "-$3.00"

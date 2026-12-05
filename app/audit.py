@@ -23,8 +23,10 @@ schedule_draft_restored, schedule_shifts_released, schedule_template_edited,
 schedule_rotation_applied, attendance_absence_set; manager access:
 manager_access_turned_on, manager_password_changed, manager_access_turned_off;
 the Cash tab: cash_count_finalized, cash_count_reopened (with the reason),
-cash_sheet_moved, cash_settings_saved, cash_backup_exported,
-cash_backup_restored. (Each count sheet also keeps its own, visible edit log.)
+cash_shift_count_signed_off, cash_shift_count_reopened (with the reason),
+cash_shift_count_deleted, cash_sheet_moved, cash_settings_saved,
+cash_backup_exported, cash_backup_restored. (Each count sheet and shift change
+count also keeps its own, visible edit log.)
 "actor" is "admin" or "manager" (whoever was signed in) or "kiosk" (nobody
 signed in: the kiosk, or the Cash tab's open pages).
 Shifts added or corrected from the Attendance page are logged as shift_added /

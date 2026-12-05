@@ -1,0 +1,57 @@
+{#- Cash line items (drops to the safe, payouts, change from the safe), as
+    compact two-line rows for a narrow column. Set lines_hint; set
+    show_shift_items on the count sheet to list the shift change counts'
+    line items too (read-only: they're changed on their own sheets). -#}
+<section class="{{ card }}" aria-labelledby="lines-h">
+  <div class="flex flex-wrap items-baseline justify-between gap-x-2">
+    <h2 id="lines-h" class="text-base font-semibold text-slate-900">Cash line items</h2>
+    <p class="text-xs text-slate-500">{{ lines_hint }}</p>
+  </div>
+  {% if show_shift_items %}
+  <div x-show="view.shift_items.length" x-cloak class="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+    <p class="font-medium text-slate-700">On the shift change counts</p>
+    <template x-for="(si, k) in view.shift_items" :key="k">
+      <div class="mt-0.5 flex justify-between gap-2">
+        <span><span x-text="si.category"></span><span x-show="si.note" x-text="', ' + si.note"></span>
+          <span class="text-slate-400" x-text="si.time"></span></span>
+        <span class="tabular-nums" x-text="si.amount"></span>
+      </div>
+    </template>
+  </div>
+  {% endif %}
+  <div class="mt-2 space-y-2" x-show="form.line_items.length">
+    <template x-for="(li, i) in form.line_items" :key="li.id">
+      <div class="rounded-lg border border-slate-200 p-2" data-line-row>
+        <div class="flex items-center gap-2">
+          <select x-model="li.category_id" @change="changed()" :disabled="readOnly()" data-line-category aria-label="Category"
+                  :title="categoryType(li.category_id)"
+                  class="h-8 min-w-0 flex-1 rounded-md border border-slate-300 px-2 text-sm disabled:bg-slate-50">
+            <template x-for="c in categories" :key="c.id"><option :value="c.id" x-text="c.name" :selected="c.id === li.category_id"></option></template>
+          </select>
+          <input type="text" inputmode="decimal" autocomplete="off" x-model="li.amount" @input="changed()" :disabled="readOnly()" aria-label="Amount" placeholder="0.00"
+                 class="h-8 w-24 {{ money_input }}" :class="err('line.' + li.id + '.amount') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+          <button type="button" x-show="!readOnly()" @click="removeLine(i)" tabindex="-1" aria-label="Remove this line item"
+                  class="rounded px-1.5 text-lg leading-none text-slate-400 hover:bg-red-50 hover:text-red-700">&times;</button>
+        </div>
+        <div class="mt-1.5 flex items-center gap-2">
+          <input type="text" autocomplete="off" x-model="li.time" @input="changed()" :disabled="readOnly()" aria-label="Time" placeholder="23:15"
+                 class="h-8 w-16 rounded-md border px-2 text-sm tabular-nums disabled:bg-slate-50" :class="err('line.' + li.id + '.time') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+          <input type="text" autocomplete="off" x-model="li.note" @input="changed()" :disabled="readOnly()" aria-label="Note" placeholder="Note"
+                 class="h-8 min-w-0 flex-1 rounded-md border border-slate-300 px-2 text-sm disabled:bg-slate-50">
+        </div>
+        <p x-show="err('line.' + li.id + '.amount')" x-text="err('line.' + li.id + '.amount')" class="mt-1 text-xs text-red-700"></p>
+        <p x-show="err('line.' + li.id + '.time')" x-text="err('line.' + li.id + '.time')" class="mt-1 text-xs text-red-700"></p>
+      </div>
+    </template>
+  </div>
+  <p x-show="!form.line_items.length" class="mt-2 text-sm text-slate-500">None yet.</p>
+  <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+    <button type="button" x-show="!readOnly()" @click="addLine()" data-tabstop
+            class="rounded-lg border border-slate-300 bg-white px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-50">+ Add line item</button>
+    <dl class="ml-auto flex flex-wrap gap-x-3 text-xs">
+      {% for t, tlabel in line_types %}
+      <div class="flex gap-1"><dt class="text-slate-500">{{ tlabel }}</dt><dd class="font-medium tabular-nums" x-text='view.line_totals[{{ t|tojson }}]'></dd></div>
+      {% endfor %}
+    </dl>
+  </div>
+</section>

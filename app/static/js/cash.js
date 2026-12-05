@@ -1,6 +1,6 @@
 /*
- * Cash tab: the float sheet and count sheet pages (saved as you type) and
- * the cash settings page.
+ * Cash tab: the float sheet, count sheet and shift change count pages
+ * (saved as you type) and the cash settings page.
  *
  * The browser never does money math. Every change sends the whole form, as
  * typed, to the server, which reads it with app/cash_calc.py (integer cents)
@@ -125,7 +125,9 @@ function cashAutosave(cfg) {
     },
 
     payload(extra) {
-      return Object.assign({ date: this.date, drawer: this.drawer, rev: this.rev, form: this.form }, extra || {});
+      const base = { date: this.date, drawer: this.drawer, rev: this.rev, form: this.form };
+      if (cfg.id) base.id = cfg.id;
+      return Object.assign(base, extra || {});
     },
 
     async send(url, body) {
@@ -158,7 +160,9 @@ function cashAutosave(cfg) {
       this.view = out.view;
       this.errors = out.errors || {};
       this.savedAt = out.saved_at || '';
-      this.state = Object.keys(this.errors).length ? 'invalid' : 'saved';
+      // Keys starting with "_" are about the whole sheet, not a field.
+      const fieldErrors = Object.keys(this.errors).filter((k) => !k.startsWith('_'));
+      this.state = fieldErrors.length ? 'invalid' : 'saved';
       this.afterSave(out);
     },
     afterSave(out) {},
@@ -234,7 +238,12 @@ function floatSheet(cfg) {
   });
 }
 
-function countSheet(cfg) {
+/*
+ * What the count sheet and the shift change count share: line items, the
+ * float (typed over or taken from the float sheet), finalize / sign off,
+ * and reopening (which needs the manager or admin password).
+ */
+function cashSheet(cfg) {
   return Object.assign(cashAutosave(cfg), {
     final: cfg.final,
     categories: cfg.categories,
@@ -266,18 +275,6 @@ function countSheet(cfg) {
       this.form.line_items.splice(i, 1);
       this.changed();
     },
-    addItem(tid) {
-      this.form.tenders[tid].items.push({ id: cashNewId(), ref: '', amount: '' });
-      this.changed();
-      this.$nextTick(() => {
-        const refs = this.$root.querySelectorAll('[data-item-ref="' + tid + '"]');
-        if (refs.length) refs[refs.length - 1].focus();
-      });
-    },
-    removeItem(tid, i) {
-      this.form.tenders[tid].items.splice(i, 1);
-      this.changed();
-    },
     floatTyped() {
       this.form.float_source = 'entered';
       this.changed();
@@ -293,14 +290,12 @@ function countSheet(cfg) {
       }
     },
 
+    // A message to show instead of finalizing, or '' to go ahead.
+    checkBeforeFinalize() { return ''; },
+
     async finalize() {
-      this.finalizeError = '';
-      if (!this.form.counted_by.trim()) {
-        this.errors = Object.assign({}, this.errors, { counted_by: 'Enter who counted the drawer' });
-        this.finalizeError = 'Enter who counted the drawer before finalizing.';
-        this.$root.querySelector('[name=counted_by]').focus();
-        return;
-      }
+      this.finalizeError = this.checkBeforeFinalize();
+      if (this.finalizeError) return;
       this.busy = true;
       await this.flush();
       this.dirty = false;
@@ -311,7 +306,8 @@ function countSheet(cfg) {
           window.location.reload();
           return;
         }
-        this.finalizeError = 'Not finalized yet: fix the fields marked in red first.';
+        this.finalizeError = (out.errors && out.errors._finalize) || cfg.notFinalMessage
+          || 'Not finalized yet: fix the fields marked in red first.';
       } catch (e) {
         this.failed(e);
         this.finalizeError = e.message;
@@ -323,12 +319,12 @@ function countSheet(cfg) {
     async reopen() {
       this.reopenError = '';
       if (!this.reason.trim()) {
-        this.reopenError = 'Enter why the sheet is being reopened.';
+        this.reopenError = 'Enter why it is being reopened.';
         return;
       }
       this.busy = true;
       try {
-        await this.send(cfg.reopenUrl, { date: this.date, drawer: this.drawer, reason: this.reason });
+        await this.send(cfg.reopenUrl, { date: this.date, drawer: this.drawer, id: cfg.id, reason: this.reason });
         window.location.reload();
       } catch (e) {
         if (e.out && e.out.login) {
@@ -336,6 +332,73 @@ function countSheet(cfg) {
           return;
         }
         this.reopenError = e.message;
+      } finally {
+        this.busy = false;
+      }
+    },
+  });
+}
+
+/* Field errors set in the browser, merged with the server's. */
+function cashSetErrors(sheet, errs) {
+  sheet.errors = Object.assign({}, sheet.errors, errs);
+}
+
+function countSheet(cfg) {
+  return Object.assign(cashSheet(cfg), {
+    addItem(tid) {
+      this.form.tenders[tid].items.push({ id: cashNewId(), ref: '', amount: '' });
+      this.changed();
+      this.$nextTick(() => {
+        const refs = this.$root.querySelectorAll('[data-item-ref="' + tid + '"]');
+        if (refs.length) refs[refs.length - 1].focus();
+      });
+    },
+    removeItem(tid, i) {
+      this.form.tenders[tid].items.splice(i, 1);
+      this.changed();
+    },
+    checkBeforeFinalize() {
+      if (this.form.counted_by.trim()) return '';
+      cashSetErrors(this, { counted_by: 'Enter who counted the drawer' });
+      this.$root.querySelector('[name=counted_by]').focus();
+      return 'Enter who counted the drawer before finalizing.';
+    },
+  });
+}
+
+/* A shift change count: the person finishing counts, the person taking over signs too. */
+function shiftSheet(cfg) {
+  return Object.assign(cashSheet(cfg), {
+    deleteAsk: false,
+    deleteError: '',
+
+    checkBeforeFinalize() {
+      const by = this.form.counted_by.trim();
+      const to = this.form.verified_by.trim();
+      const same = (a, b) => a.split(/\s+/).join(' ').toLowerCase() === b.split(/\s+/).join(' ').toLowerCase();
+      let field = '';
+      let msg = '';
+      if (!by) { field = 'counted_by'; msg = 'Enter who is handing the drawer over'; }
+      else if (!to) { field = 'verified_by'; msg = 'Enter who is taking the drawer over'; }
+      else if (same(by, to)) { field = 'verified_by'; msg = 'Has to be someone other than the person handing over'; }
+      if (!field) return '';
+      cashSetErrors(this, { [field]: msg });
+      this.$root.querySelector('[name=' + field + ']').focus();
+      return msg + '.';
+    },
+
+    async deleteDraft() {
+      this.deleteError = '';
+      this.busy = true;
+      clearTimeout(this.timer);
+      await this.flush();
+      try {
+        const out = await this.send(cfg.deleteUrl, { date: this.date, drawer: this.drawer, id: cfg.id });
+        this.dirty = false;
+        window.location = out.url;
+      } catch (e) {
+        this.deleteError = e.message;
       } finally {
         this.busy = false;
       }

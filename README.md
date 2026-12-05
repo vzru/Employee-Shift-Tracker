@@ -232,12 +232,12 @@ payroll export.
 ## Cash tab: count sheets and floats
 
 Replaces the paper float sheet and closing count sheet for the cash drawers
-(seeded as Bar 1, Bar 2 and Bowling with a $200.00 float; change them in
+(seeded as Bowling, Bar 1 and Bar 2 with a $200.00 float; change them in
 Admin > Settings > Cash settings). Canadian money, no pennies.
 
 **Who can use what.** Anyone at the PC can open **Cash** in the top bar, build
-floats, count drawers, finalize a count and print it: no login, no blind
-counting. The **daily summary**, **history** (and its CSV), **reopening** a
+floats, count drawers, do shift change counts, finalize a count and print it:
+no login, no blind counting. The **daily summary**, **history** (and its CSV), **reopening** a
 final sheet and **backups** ask for the manager or admin password, then come
 back to the page. **Cash settings** are the admin's.
 
@@ -265,6 +265,22 @@ back to the page. **Cash settings** are the admin's.
    **total bank deposit** in large type, for the deposit bag. Drawers still in
    draft, or not counted, are flagged.
 
+**Shift change counts.** When the drawer changes hands during the day (once or
+twice), use **+ Shift change count** on the count page or the drawer's card.
+The person handing over counts the drawer, enters that shift's line items and
+the POS cash total so far (from a POS report that doesn't close the day), and
+sees that shift's over/short. They sign it off as *Counted by*; the person
+taking over checks the count and signs as *Verified by*, and the two names have
+to be different. The drawer carries on as it is: the next shift starts with
+the cash counted at the handover. The closing count still covers the whole day
+(its float comes from the first shift change count, and the shift changes'
+line items are included), and its summary shows the over/short shift by shift;
+the shifts add up to the whole day's figure. Shift change counts are signed
+off in order, and all of them before the closing count can be finalized. A
+draft that was started by mistake can be deleted; a signed-off one can only be
+reopened (with a reason, like a count sheet). The daily summary, the printout
+and History list them too.
+
 Everything saves as you type ("Saved at 1:32 AM" in the corner). A field that
 can't be read (like `12.345`) is marked in red and keeps its last good value.
 Enter moves to the next field. If the same sheet is open in two windows, the
@@ -279,7 +295,7 @@ saved sheet.
 
 **Backups (Cash > Backups).** The cash data is zipped into
 `data/cash-backups/` when the app starts, after each count sheet is finalized
-and when the app is closed. The newest 90 are kept, and one that would be the
+or shift change count is signed off, and when the app is closed. The newest 90 are kept, and one that would be the
 same as the newest is skipped. **Export backup** saves a zip to a USB stick
 (found drives are listed) or any folder, or downloads it; the Overview page
 highlights the last export once it's more than a week old. **Restore** takes

@@ -7,7 +7,8 @@ categories and the denominations. Each sheet takes a SNAPSHOT of the
 settings it uses when it is created, so changing a setting later never
 alters a saved sheet. Sheets are filed one JSON file per business date
 (data/cash/<YYYY>/<YYYY-MM-DD>.json), holding that date's float sheets and
-count sheets keyed by drawer id.
+count sheets keyed by drawer id, plus its shift change counts (a list per
+drawer, in handover order).
 """
 
 from __future__ import annotations
@@ -163,9 +164,49 @@ class CountSheet(BaseModel):
     rev: int = 0
 
 
+class ShiftSnapshot(BaseModel):
+    drawer_name: str
+    default_float: int
+    denominations: list[Denomination]
+    categories: list[LineCategory]
+    pos_cash_net_of_paid_outs: bool
+    tolerance: int
+    day_cutoff: str
+
+
+class ShiftCount(BaseModel):
+    """A count at a shift change. The person finishing counts the drawer
+    and the person taking over checks the count and signs too; the drawer
+    then carries on as it is. Only the day's first shift change uses its
+    float fields (that shift started with the float); a later one starts
+    with the cash counted at the shift change before it."""
+    id: str
+    drawer_id: str
+    business_date: str
+    snapshot: ShiftSnapshot
+    time: str = ""              # the handover, "HH:MM"
+    status: str = DRAFT         # draft | final (signed off)
+    float_amount: int = 0
+    float_source: str = FROM_DEFAULT
+    counts: dict[str, int] = Field(default_factory=dict)
+    line_items: list[LineItem] = Field(default_factory=list)   # during the shift that's ending
+    pos_cash: int = 0           # the POS cash total for the day so far (from a POS report)
+    counted_by: str = ""        # handing the drawer over
+    verified_by: str = ""       # taking the drawer over
+    notes: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+    finalized_at: Optional[str] = None
+    reopen_reason: str = ""
+    summary: Optional[dict] = None  # the computed results, stored when signed off
+    log: list[LogEntry] = Field(default_factory=list)
+    rev: int = 0
+
+
 class CashDay(BaseModel):
     floats: dict[str, FloatSheet] = Field(default_factory=dict)   # drawer id -> sheet
     counts: dict[str, CountSheet] = Field(default_factory=dict)
+    shifts: dict[str, list[ShiftCount]] = Field(default_factory=dict)  # drawer id -> handover order
 
 
 # --- Seed settings -----------------------------------------------------------
@@ -190,9 +231,9 @@ def default_settings() -> CashSettings:
     return CashSettings(
         denominations=default_denominations(),
         drawers=[
+            Drawer(id="bowling", name="Bowling", default_float=20000),
             Drawer(id="bar1", name="Bar 1", default_float=20000),
             Drawer(id="bar2", name="Bar 2", default_float=20000),
-            Drawer(id="bowling", name="Bowling", default_float=20000),
         ],
         tenders=[
             Tender(id="interac", name="Interac"),

@@ -31,7 +31,7 @@
     <button type="button" class="print">Print</button>
     <a href="/cash?date={{ d.isoformat() }}">Back to Cash</a>
   </div>
-  <div class="fit-note" hidden>The list of line items is left off so the summary fits on one page.</div>
+  <div class="fit-note" hidden>The lists of shift changes and line items are left off so the summary fits on one page.</div>
 
   <div class="sheet"><div class="content">
     <header>
@@ -78,12 +78,24 @@
     </table>
     {% if not s.columns %}<p class="muted">No drawers are set up.</p>{% endif %}
 
+    {% if s.shift_rows %}
+    <div class="extra">
+      <h2>Cash by shift</h2>
+      <table>
+        <thead><tr><th>Drawer</th><th>Shift</th><th>Counted by</th><th>Verified by</th><th class="num">Started with</th><th class="num">Expected</th><th class="num">Counted</th><th class="num">Over/short</th></tr></thead>
+        <tbody>{% for r in s.shift_rows %}<tr><td>{{ r.drawer }}</td><td>{{ r.label }}{% if not r.final %} <span class="muted">({{ r.status|lower }})</span>{% endif %}</td>
+          <td>{{ r.by }}</td><td>{{ r.second }}</td><td class="num">{{ r.start }}</td><td class="num">{{ r.expected }}</td><td class="num">{{ r.counted }}</td>
+          <td class="num {{ r.cash_status }}">{{ r.variance }} <span class="tag">{{ r.cash_status }}</span></td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% endif %}
+
     {% if s.line_items %}
     <div class="extra">
       <h2>Cash line items</h2>
       <table>
         <thead><tr><th>Drawer</th><th>Category</th><th>Type</th><th>Time</th><th>Note</th><th class="num">Amount</th></tr></thead>
-        <tbody>{% for li in s.line_items %}<tr><td>{{ li.drawer }}</td><td>{{ li.category }}</td><td>{{ li.type }}</td><td>{{ li.time }}</td><td>{{ li.note }}</td><td class="num">{{ li.amount }}</td></tr>{% endfor %}</tbody>
+        <tbody>{% for li in s.line_items %}<tr><td>{{ li.drawer }}</td><td>{{ li.category }}</td><td>{{ li.type }}</td><td>{{ li.time }}</td><td>{{ li.note }}{% if li.shift %} <span class="muted">(shift change {{ li.shift }})</span>{% endif %}</td><td class="num">{{ li.amount }}</td></tr>{% endfor %}</tbody>
       </table>
     </div>
     {% endif %}
