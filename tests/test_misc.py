@@ -50,9 +50,24 @@ class TestDepsHelpers:
         assert exc.value.url == "/admin/login"
 
     def test_require_admin_passes_when_logged_in(self, data_dir):
+        security.set_admin_password("admin-pw-1")
+        session: dict = {}
+        security.login_session(session, security.ADMIN)
+
+        class Req:
+            pass
+        Req.session = session
+        assert asyncio.run(require_admin(Req())) == "admin"
+
+    def test_require_admin_refuses_a_bare_role(self, data_dir):
+        """A session saying "admin" without the password stamp (an older
+        cookie, or one made by hand) isn't signed in."""
+        security.set_admin_password("admin-pw-1")
+
         class Req:
             session = {"role": "admin"}
-        assert asyncio.run(require_admin(Req())) == "admin"
+        with pytest.raises(_RedirectException):
+            asyncio.run(require_admin(Req()))
 
     def test_require_admin_sends_a_manager_home(self, data_dir):
         security.set_manager_password("manager-pw-1")

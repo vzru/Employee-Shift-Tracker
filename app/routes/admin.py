@@ -108,6 +108,8 @@ def login_submit(request: Request, password: str = Form(...), role: str = Form(s
         return redirect(back or "/admin")
     if other_pc:
         security.note_failure(ip)
+        audit.log("wrong_password", "kiosk", ip=ip,
+                  signing_in_as=security.MANAGER if role == security.MANAGER else security.ADMIN)
     return redirect(f"/admin/login?{as_manager}err=Incorrect+password" + again)
 
 
@@ -134,6 +136,8 @@ def change_password(
     if security.check_manager_password(password):
         return redirect("/admin/settings?err=Use+a+different+password+from+the+manager+password")
     security.set_admin_password(password)
+    # Every other admin session is now signed out; this one carries on.
+    security.login_session(request.session, security.ADMIN)
     return redirect("/admin/settings?ok=Password+changed")
 
 

@@ -395,7 +395,17 @@ Cash link is left out on other PCs.
   unencrypted (plain HTTP), so don't turn this on where customers share the
   network (a separate guest Wi-Fi is fine).
 - **Wrong passwords:** another PC gets 5 wrong passwords (admin, manager or
-  approving a PC) in 5 minutes, then has to wait. The main PC has no limit.
+  approving a PC) in 5 minutes, then has to wait; all other PCs together get
+  20. The main PC has no limit. Wrong passwords typed on other PCs are
+  written to the audit log (`wrong_password`, with the address).
+- **Changing the admin password** signs out every other admin session, on
+  any PC.
+- **Requests no page of the app sends are refused**, on the main PC too:
+  any address but this PC's name or a number address (which stops a web
+  page from pointing its own name at this PC), a backslash in the address,
+  and a form or data post sent by another website. Pages also can't be shown
+  inside another site's frame. A PC that isn't approved can open only the
+  setup page.
 - **The kiosk uses the main PC's clock**, so another PC's wrong clock doesn't
   change the time a shift is recorded at.
 - **Audit log:** anything done on another PC is logged with `"pc"`, the name

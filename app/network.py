@@ -26,8 +26,10 @@ routes/network.gate):
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import ipaddress
+import re
 import secrets
 import socket
 from dataclasses import dataclass
@@ -164,7 +166,9 @@ def ask(key: str, ip: str) -> AccessRequest:
         found = request_for(cfg, key)
         if found:
             return found
-        live = waiting(cfg)
+        # One waiting code per address: a newer one replaces it, so one
+        # device can't push everyone else's codes off the list.
+        live = [r for r in waiting(cfg) if r.ip != ip]
         taken = {r.code for r in live}
         code = ""
         while not code or code in taken:
@@ -263,11 +267,61 @@ def lan_ips() -> list[str]:
     return out
 
 
+@functools.lru_cache(maxsize=1)
+def own_names() -> frozenset[str]:
+    """The names this PC answers to, lower case: browsers send one of them
+    (or an IP address) as the Host header."""
+    host = socket.gethostname().lower()
+    names = {"localhost", host, host + ".local"}
+    try:
+        names.add(socket.getfqdn().lower())
+    except OSError:
+        pass
+    return frozenset(names)
+
+
+_HOST_HEADER = re.compile(r"^(?:\[([0-9A-Fa-f:.]+)\]|([A-Za-z0-9._-]+))(?::[0-9]{1,5})?$")
+
+
+def host_ok(host_header: Optional[str]) -> bool:
+    """
+    True for a Host header naming this PC: an IP address, localhost, or this
+    PC's own name. Anything else is refused, which stops two attacks:
+
+    * DNS rebinding: a web page on some site points its own name at this PC,
+      then reads the pages that need no login. Its requests carry the site's
+      name as the Host, so they're refused.
+    * A malformed Host (with "/", "?" or "#") making Starlette's request.url
+      disagree with the path actually routed (GHSA-86qp-5c8j-p5mr).
+
+    No Host at all (HTTP/1.0, not a browser) is let through.
+    """
+    if host_header is None:
+        return True
+    m = _HOST_HEADER.match(host_header)
+    if not m:
+        return False
+    if m.group(1) is not None:
+        try:
+            ipaddress.IPv6Address(m.group(1))
+            return True
+        except ValueError:
+            return False
+    host = m.group(2).lower().rstrip(".")
+    try:
+        ipaddress.IPv4Address(host)
+        return True
+    except ValueError:
+        return host in own_names()
+
+
 def addresses(port: int) -> list[str]:
     """What to type on another PC: this PC's name first, then its IPs."""
     return [f"http://{hostname()}:{port}/"] + [f"http://{ip}:{port}/" for ip in lan_ips()]
 
 
 def firewall_command(port: int) -> str:
+    """Lets PCs on the same network (only) reach the port."""
     return (f'netsh advfirewall firewall add rule name="Employee Shift Tracker" '
-            f'dir=in action=allow protocol=TCP localport={port} profile=private')
+            f'dir=in action=allow protocol=TCP localport={port} profile=private '
+            f'remoteip=localsubnet')

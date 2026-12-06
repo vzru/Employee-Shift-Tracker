@@ -208,7 +208,7 @@ class TestApproveAtMainPC:
 
     def test_waiting_list_is_capped(self, data_dir):
         for i in range(network.MAX_REQUESTS + 5):
-            network.ask(f"key-{i}", "10.0.0.9")
+            network.ask(f"key-{i}", f"10.0.0.{i}")
         assert len(network.load().requests) == network.MAX_REQUESTS
 
 
@@ -395,3 +395,145 @@ class TestStartup:
         assert started["host"] == "127.0.0.1"
         assert network.running.lan is False
         assert "in use by another program" in capsys.readouterr().out
+
+
+# --- Security review (2026-12-05) -------------------------------------------
+
+class TestHostHeader:
+    """Only this PC's own names or an IP address: stops DNS rebinding, and a
+    malformed Host moving Starlette's request.url (GHSA-86qp-5c8j-p5mr)."""
+
+    @pytest.mark.parametrize("host", ["127.0.0.1:8765", "localhost:8765", "192.168.1.10",
+                                      "[::1]:8765", "LOCALHOST"])
+    def test_allowed(self, host):
+        assert network.host_ok(host)
+
+    def test_own_name_allowed(self):
+        name = network.hostname()
+        assert network.host_ok(f"{name}:8765") and network.host_ok(f"{name.lower()}.local:8765")
+        assert network.host_ok(None)   # HTTP/1.0, not a browser
+
+    @pytest.mark.parametrize("host", ["evil.example", "evil.example:8765", "testserver", "",
+                                      "127.0.0.1/static/x?", "127.0.0.1#x", "a b", "[nope]:1"])
+    def test_refused(self, host):
+        assert not network.host_ok(host)
+
+    def test_rebinding_refused_at_main_pc(self, client):
+        r = client.get("/", headers={"host": "attacker.example:8765"})
+        assert r.status_code == 400
+
+    def test_forged_host_cant_get_past_the_gate(self, lan_on, other_pc):
+        # Before the fix this reached the Cash tab from a PC that wasn't approved.
+        for host in ["192.168.1.10:8765/static/x?", "192.168.1.10:8765/device?"]:
+            r = other_pc.get("/cash", headers={"host": host})
+            assert r.status_code == 400, host
+
+
+class TestRequestsNoPageSends:
+    def test_backslash_path_refused(self, client):
+        # A UNC path reaching StaticFiles on Windows leaks the PC's sign-in
+        # hash (GHSA-wqp7-x3pw-xc5r).
+        for path in ["/static/%5C%5Cattacker%5Cshare%5Cx", "/static/css%5C..%5Cx", "/%5Cx"]:
+            assert client.get(path).status_code == 400, path
+
+    @pytest.mark.parametrize("headers", [{"sec-fetch-site": "cross-site"},
+                                         {"sec-fetch-site": "same-site"},
+                                         {"origin": "http://attacker.example"},
+                                         {"origin": "null"}])
+    def test_post_from_another_site_refused(self, client, headers):
+        r = client.post("/cash/count/calc", json={}, headers=headers)
+        assert r.status_code == 403 and "another website" in r.text
+
+    @pytest.mark.parametrize("headers", [{}, {"sec-fetch-site": "same-origin"},
+                                         {"sec-fetch-site": "none"},
+                                         {"origin": "http://127.0.0.1:8765"}])
+    def test_post_from_this_app_allowed(self, client, headers):
+        assert client.post("/cash/count/calc", json={}, headers=headers).status_code != 403
+
+    def test_range_header_ignored(self, client):
+        r = client.get("/static/css/tailwind.css", headers={"range": "bytes=0-9"})
+        assert r.status_code == 200 and len(r.content) > 10
+
+    def test_hardening_headers(self, client, lan_on, other_pc):
+        for r in (client.get("/"), other_pc.get("/device"), other_pc.get("/"),
+                  client.get("/", headers={"host": "evil.example"})):
+            assert r.headers["x-frame-options"] == "DENY"
+            assert r.headers["x-content-type-options"] == "nosniff"
+
+    def test_no_api_schema(self, client):
+        assert client.get("/openapi.json").status_code == 404
+
+
+class TestNotApprovedLockedDown:
+    def test_only_the_setup_pages_files(self, lan_on, other_pc):
+        assert other_pc.get("/static/favicon.ico").status_code == 200
+        assert other_pc.get("/static/js/schedule.js").headers["location"] == "/device"
+
+    def test_static_closed_while_off(self, other_pc):
+        assert other_pc.get("/static/js/schedule.js").status_code == 403
+
+    def test_big_approval_form_refused(self, admin_set, lan_on, other_pc):
+        _code(other_pc)
+        r = other_pc.post("/device/approve",
+                          data={"name": "Bar PC", "password": ADMIN_PASSWORD, "pad": "x" * 5000})
+        assert r.status_code == 400 and network.load().pcs == []
+
+    def test_other_kinds_of_form_refused(self, admin_set, lan_on, other_pc):
+        _code(other_pc)
+        r = other_pc.post("/device/approve", json={"name": "Bar PC", "password": ADMIN_PASSWORD})
+        assert r.status_code == 400
+        r = other_pc.post("/device/approve", files={"f": ("a.txt", b"x")},
+                          data={"name": "Bar PC", "password": ADMIN_PASSWORD})
+        assert r.status_code == 400 and network.load().pcs == []
+
+    def test_one_waiting_code_per_address(self, lan_on, data_dir):
+        for _ in range(3):
+            new_client(OTHER_PC).get("/device")      # no cookie kept: a new key each time
+        new_client("192.168.1.51").get("/device")
+        assert sorted(r.ip for r in network.load().requests) == [OTHER_PC, "192.168.1.51"]
+
+    def test_firewall_rule_is_local_network_only(self):
+        assert "remoteip=localsubnet" in network.firewall_command(8765)
+
+
+class TestAdminSessions:
+    def test_password_change_signs_other_admins_out(self, admin_client, data_dir):
+        other = new_client()
+        assert other.post("/admin/login", data={"password": ADMIN_PASSWORD}).headers["location"] == "/admin"
+        r = admin_client.post("/admin/password", data={
+            "current": ADMIN_PASSWORD, "password": "brand-new-pw", "confirm": "brand-new-pw"})
+        assert "ok=" in r.headers["location"]
+        assert admin_client.get("/admin").status_code == 200        # the one who changed it stays
+        assert other.get("/admin").headers["location"].startswith("/admin/login")
+
+    def test_copied_cookie_dies_with_the_password(self, admin_client):
+        stolen = new_client()
+        stolen.cookies.update(admin_client.cookies)
+        assert stolen.get("/admin").status_code == 200
+        security.set_admin_password("changed-elsewhere")
+        assert stolen.get("/admin").headers["location"].startswith("/admin/login")
+
+
+class TestGuessingAcrossAddresses:
+    def test_all_other_pcs_share_a_limit(self, monkeypatch):
+        for i in range(security.MAX_FAILURES_ALL_PCS // security.MAX_FAILURES):
+            for _ in range(security.MAX_FAILURES):
+                security.note_failure(f"10.0.0.{i}")
+        assert security.wait_seconds("10.0.0.200") > 0
+
+    def test_a_right_password_doesnt_reset_the_shared_count(self):
+        for i in range(security.MAX_FAILURES_ALL_PCS):
+            security.note_failure(f"10.0.1.{i}")
+        security.clear_failures("10.0.1.0")
+        assert security.wait_seconds("10.0.1.0") > 0
+
+    def test_wrong_passwords_logged_from_other_pcs(self, admin_set, lan_on, other_pc, data_dir):
+        _approve_here(other_pc)
+        other_pc.post("/admin/login", data={"role": "manager", "password": "guess"})
+        entry = _audit(data_dir)[-1]
+        assert (entry["action"], entry["ip"], entry["signing_in_as"], entry["pc"]) == (
+            "wrong_password", OTHER_PC, "manager", "Bar PC")
+
+    def test_not_logged_at_main_pc(self, admin_client, data_dir):
+        admin_client.post("/admin/login", data={"password": "guess"})
+        assert all(e["action"] != "wrong_password" for e in _audit(data_dir))

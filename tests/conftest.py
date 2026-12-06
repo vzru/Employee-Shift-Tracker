@@ -96,12 +96,21 @@ def _settings_dict(break_enabled=False, break_minutes=30, break_trigger=5.0,
     }
 
 
+_KEEP = object()
+
+
 @pytest.fixture
 def settings_writer(data_dir: Path):
-    """Write admin.json with specific settings (password unset by default)."""
-    def _write(password_hash=None, **kw):
+    """Write admin.json with specific settings. The passwords already there
+    are kept (none on a fresh folder) unless password_hash is given: a
+    session is signed out when its password changes, so rewriting them
+    would sign out a client that already logged in."""
+    def _write(password_hash=_KEEP, **kw):
+        f = data_dir / "admin.json"
+        old = json.loads(f.read_text()) if f.exists() else {}
         (data_dir / "admin.json").write_text(json.dumps({
-            "password_hash": password_hash,
+            "password_hash": old.get("password_hash") if password_hash is _KEEP else password_hash,
+            "manager_password_hash": old.get("manager_password_hash"),
             "settings": _settings_dict(**kw),
         }))
     return _write
@@ -128,14 +137,16 @@ class _FromAddress:
 
 def new_client(host: str = MAIN_PC):
     """A TestClient over a fresh app, its requests coming from ``host`` (the
-    main PC unless another address is given).
+    main PC unless another address is given). Its pages are asked for at
+    127.0.0.1 (TestClient's own "testserver" isn't a name the app answers to).
 
     follow_redirects is off so tests can assert on 303 targets; server
     exceptions propagate so any accidental 500 fails the test loudly.
     """
     from fastapi.testclient import TestClient
     from app.main import create_app
-    return TestClient(_FromAddress(create_app(), host), follow_redirects=False)
+    return TestClient(_FromAddress(create_app(), host), base_url="http://127.0.0.1:8765",
+                      follow_redirects=False)
 
 
 @pytest.fixture

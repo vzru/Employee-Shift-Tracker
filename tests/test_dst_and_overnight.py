@@ -74,7 +74,11 @@ class TestClockChanges:
         make_employee()
         make_shift("2026-10-31T21:00:00", None)
         from app.routes import kiosk
-        monkeypatch.setattr(kiosk, "now_local", lambda: datetime(2026, 11, 1, 1, 42, fold=1))
+        now = lambda: datetime(2026, 11, 1, 1, 42, fold=1)
+        monkeypatch.setattr(kiosk, "now_local", now)
+        # The open-shift lookup looks back from "now" too; left on the real
+        # date, the shift fell out of its window once that was 6 weeks on.
+        monkeypatch.setattr(repo, "now_local", now)
         client.post("/clock", data={"employee_id": "e1", "role_id": "r1",
                                     "timestamp": "2026-11-01T01:40"})
         shift = repo.load_week_shifts(date(2026, 10, 25))[0]

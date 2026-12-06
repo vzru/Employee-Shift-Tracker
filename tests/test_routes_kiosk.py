@@ -224,7 +224,8 @@ class TestCrossSiteGuard:
         r = client.post("/clock",
                         data={"employee_id": "e1", "role_id": "r1", "timestamp": _now_minute()},
                         headers={"Sec-Fetch-Site": "cross-site"})
-        assert "Blocked+cross-site" in r.headers["location"]
+        # Refused before the route by the app-wide guard (routes/network.gate).
+        assert r.status_code == 403 and "another website" in r.text
         assert repo.find_open_shift("e1") is None
 
     def test_same_origin_allowed(self, client, make_employee, settings_writer):

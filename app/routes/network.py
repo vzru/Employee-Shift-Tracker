@@ -7,10 +7,10 @@ them (Admin > Settings > Other PCs, at the main PC only).
 from __future__ import annotations
 
 from datetime import datetime
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, urlsplit
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from .. import audit, network, security
 from ..deps import redirect, require_admin, templates
@@ -21,8 +21,21 @@ router = APIRouter()
 # Opened only at the main PC: the Cash tab (its counting pages need no login)
 # and the settings on this page.
 MAIN_PC_ONLY = ("/cash", "/admin/settings/cash", "/admin/settings/network")
-# All a PC that isn't approved yet may open (plus /static).
+# All a PC that isn't approved yet may open: the setup page and what it loads.
 SETUP_PATHS = ("/device", "/device/approve", "/device/status")
+SETUP_STATIC = ("/static/css/tailwind.css", "/static/js/alpine.min.js", "/static/favicon.ico")
+# The approval form is two short fields; anything bigger from a PC that isn't
+# approved is refused before it's parsed (the form parsers' own limits have
+# had denial-of-service bugs).
+SETUP_FORM_MAX_BYTES = 2048
+UNSAFE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+# On every page: never shown inside another site's frame, file types taken
+# as sent, and no addresses of this app leaked to other sites.
+HARDENING_HEADERS = {
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+}
 
 
 def client_ip(request: Request) -> str:
@@ -48,28 +61,90 @@ def _set_cookie(response, key: str) -> None:
                         httponly=True, samesite="lax", path="/")
 
 
+def _from_another_site(request: Request) -> bool:
+    """A form or JSON post sent by some other website open in the browser
+    (cross-site request forgery). Browsers say where a request came from in
+    Sec-Fetch-Site, or (older ones) Origin; a request with neither isn't from
+    a web page and is let through."""
+    site = request.headers.get("sec-fetch-site")
+    if site is not None:
+        return site not in ("same-origin", "none")
+    origin = request.headers.get("origin")
+    if origin is None:
+        return False
+    return urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower()
+
+
+def _refusal(request: Request, path: str):
+    """A plain refusal for a request no page of this app ever sends, else None."""
+    if not network.host_ok(request.headers.get("host")):
+        return PlainTextResponse(
+            "Open the Shift Tracker by this PC's name or its number address.", status_code=400)
+    # A backslash in the path can make Starlette's StaticFiles on Windows open
+    # a UNC path (\\server\share), leaking this PC's Windows sign-in hash to
+    # that server (GHSA-wqp7-x3pw-xc5r). No page here has one.
+    if "\\" in path or "\x00" in path:
+        return PlainTextResponse("Bad address.", status_code=400)
+    if request.method in UNSAFE_METHODS and _from_another_site(request):
+        return PlainTextResponse("Blocked: that request came from another website.",
+                                 status_code=403)
+    return None
+
+
+def _setup_form_refusal(request: Request):
+    """The approval form from a PC that isn't approved: small and plain only."""
+    try:
+        length = int(request.headers.get("content-length", ""))
+    except ValueError:
+        length = -1
+    kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if not 0 <= length <= SETUP_FORM_MAX_BYTES or kind != "application/x-www-form-urlencoded":
+        return PlainTextResponse("Bad request.", status_code=400)
+    return None
+
+
 async def gate(request: Request, call_next):
     """
-    Every request passes here. One from this PC goes straight through.
-    Another PC must be approved (its cookie's key is on the list) and can't
-    open the main-PC-only pages; one that isn't approved is sent to /device.
-    Turning "other PCs" off blocks them at once, even before the restart
-    that stops the app listening on the network.
+    Every request passes here first. Requests no page sends (another site's
+    name as the Host, a backslash in the path, a post from another website)
+    are refused outright, wherever they come from. Then one from this PC
+    goes straight through. Another PC must be approved (its cookie's key is
+    on the list) and can't open the main-PC-only pages; one that isn't
+    approved only gets the setup page. Turning "other PCs" off blocks them at
+    once, even before the restart that stops the app listening on the network.
     """
+    # The path routing will use. Not request.url.path: Starlette before 1.0.1
+    # rebuilds that from the Host header (GHSA-86qp-5c8j-p5mr).
+    path = request.scope["path"]
+    response = _refusal(request, path)
+    if response is None:
+        # No page needs part of a file, and Starlette's Range handling before
+        # 0.49.1 can be made to spin (GHSA-7f5h-v6xp-fcq8).
+        request.scope["headers"] = [(k, v) for k, v in request.scope["headers"] if k != b"range"]
+        response = await _route(request, call_next, path)
+    for name, value in HARDENING_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
+
+
+async def _route(request: Request, call_next, path: str):
     ip = client_ip(request)
     if network.is_local(ip):
         return await call_next(request)
-    path = request.url.path
-    if path.startswith("/static/"):   # the bundled CSS and JS, for the pages below
-        return await call_next(request)
     cfg = network.load()
-    if not cfg.enabled:
-        return _blocked(request, "Not open to other PCs",
-                        "The Shift Tracker isn't set up for other PCs. Use it on the main PC.",
-                        approved=False)
-    pc = network.pc_for(cfg, request.cookies.get(network.COOKIE, ""))
+    pc = network.pc_for(cfg, request.cookies.get(network.COOKIE, "")) if cfg.enabled else None
     if pc is None:
+        if path in SETUP_STATIC:
+            return await call_next(request)
+        if not cfg.enabled:
+            return _blocked(request, "Not open to other PCs",
+                            "The Shift Tracker isn't set up for other PCs. Use it on the main PC.",
+                            approved=False)
         if path in SETUP_PATHS:
+            if request.method in UNSAFE_METHODS:
+                refused = _setup_form_refusal(request)
+                if refused is not None:
+                    return refused
             return await call_next(request)
         if request.method in ("GET", "HEAD"):
             return redirect("/device")
@@ -129,6 +204,7 @@ def device_approve(request: Request, name: str = Form(""), password: str = Form(
         return redirect("/device?err=" + quote_plus("Give this PC a name, like Bar PC."))
     if not security.check_admin_password(password):
         security.note_failure(ip)
+        audit.log("wrong_password", "kiosk", ip=ip, signing_in_as="approve this PC")
         return redirect("/device?err=Incorrect+admin+password")
     security.clear_failures(ip)
     pc = network.approve(req.code, name, ip)

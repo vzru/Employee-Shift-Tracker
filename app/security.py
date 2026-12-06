@@ -29,8 +29,11 @@ ADMIN = "admin"
 MANAGER = "manager"
 
 _ROLE_KEY = "role"
-# A manager session also carries a stamp of the manager password it signed in
-# with, so changing or turning off that password signs every manager out.
+# A session also carries a stamp of the password it signed in with, so
+# changing the admin password signs every admin session out (a copied
+# session cookie included), and changing or turning off the manager password
+# signs every manager out.
+_ADMIN_STAMP_KEY = "admin_stamp"
 _MANAGER_STAMP_KEY = "manager_stamp"
 _SECRET_FILE_KEY = "secret"
 
@@ -92,7 +95,7 @@ def check_manager_password(plain: str) -> bool:
     return verify_password(plain, admin.manager_password_hash)
 
 
-def _manager_stamp(password_hash: str) -> str:
+def _stamp(password_hash: str) -> str:
     return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
 
 
@@ -115,25 +118,30 @@ def get_session_secret() -> str:
 def login_session(session: dict, role: str = ADMIN) -> None:
     logout_session(session)
     session[_ROLE_KEY] = role
+    admin = repo.load_admin()
     if role == MANAGER:
-        session[_MANAGER_STAMP_KEY] = _manager_stamp(repo.load_admin().manager_password_hash or "")
+        session[_MANAGER_STAMP_KEY] = _stamp(admin.manager_password_hash or "")
+    else:
+        session[_ADMIN_STAMP_KEY] = _stamp(admin.password_hash or "")
 
 
 def logout_session(session: dict) -> None:
     session.pop(_ROLE_KEY, None)
+    session.pop(_ADMIN_STAMP_KEY, None)
     session.pop(_MANAGER_STAMP_KEY, None)
 
 
 def session_role(session: dict) -> str | None:
-    """ADMIN, MANAGER, or None when not signed in. A manager session ends as
-    soon as the manager password is changed or turned off."""
+    """ADMIN, MANAGER, or None when not signed in. A session ends as soon as
+    the password it signed in with is changed (or, for managers, turned off)."""
     role = session.get(_ROLE_KEY)
-    if role == ADMIN:
-        return ADMIN
-    if role == MANAGER:
-        current = repo.load_admin().manager_password_hash
-        if current and session.get(_MANAGER_STAMP_KEY) == _manager_stamp(current):
-            return MANAGER
+    if role not in (ADMIN, MANAGER):
+        return None
+    admin = repo.load_admin()
+    current = admin.password_hash if role == ADMIN else admin.manager_password_hash
+    key = _ADMIN_STAMP_KEY if role == ADMIN else _MANAGER_STAMP_KEY
+    if current and secrets.compare_digest(str(session.get(key, "")), _stamp(current)):
+        return role
     return None
 
 
@@ -144,11 +152,16 @@ def is_logged_in(session: dict) -> bool:
 # --- Wrong-password limit (other PCs) ---------------------------------------
 # Another PC on the network gets MAX_FAILURES wrong passwords (admin, manager
 # or approving a PC, counted together) in FAILURE_WINDOW seconds, then has to
-# wait until the oldest of them is that old. Kept in memory: a restart clears
-# it. Not applied at the main PC itself (see routes that call these).
+# wait until the oldest of them is that old. All other PCs together get
+# MAX_FAILURES_ALL_PCS, so a device that keeps changing its address can't keep
+# guessing either. Kept in memory: a restart clears it. Not applied at the
+# main PC itself (see the routes that call these), so this can never lock the
+# admin out there.
 
 MAX_FAILURES = 5
+MAX_FAILURES_ALL_PCS = 20
 FAILURE_WINDOW = 5 * 60
+_ALL_PCS = "*"
 
 _failures: dict[str, list[float]] = {}
 _failures_lock = threading.Lock()
@@ -163,23 +176,30 @@ def _recent(key: str, now: float) -> list[float]:
     return times
 
 
+def _wait(key: str, limit: int, now: float) -> int:
+    times = _recent(key, now)
+    if len(times) < limit:
+        return 0
+    return max(1, int(FAILURE_WINDOW - (now - times[-limit]) + 0.999))
+
+
 def wait_seconds(key: str) -> int:
     """Seconds before ``key`` (an IP address) may try a password again; 0 = now."""
     now = time.monotonic()
     with _failures_lock:
-        times = _recent(key, now)
-        if len(times) < MAX_FAILURES:
-            return 0
-        return max(1, int(FAILURE_WINDOW - (now - times[-MAX_FAILURES]) + 0.999))
+        return max(_wait(key, MAX_FAILURES, now), _wait(_ALL_PCS, MAX_FAILURES_ALL_PCS, now))
 
 
 def note_failure(key: str) -> None:
     now = time.monotonic()
     with _failures_lock:
-        _failures[key] = _recent(key, now) + [now]
+        for k in (key, _ALL_PCS):
+            _failures[k] = _recent(k, now) + [now]
 
 
 def clear_failures(key: str) -> None:
+    """After a right password: that PC starts afresh (the all-PCs count
+    stays, so one PC signing in can't reset someone else's guessing)."""
     with _failures_lock:
         _failures.pop(key, None)
 

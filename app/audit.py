@@ -28,7 +28,9 @@ cash_shift_count_deleted, cash_sheet_moved, cash_settings_saved,
 cash_backup_exported, cash_backup_restored. (Each count sheet and shift change
 count also keeps its own, visible edit log.)
 Other PCs on the network: network_settings_saved, network_pc_approved,
-network_pc_removed.
+network_pc_removed, and wrong_password (a wrong admin or manager password,
+or a wrong admin password approving a PC, typed on another PC; with its
+address. Not logged at the main PC).
 "actor" is "admin" or "manager" (whoever was signed in) or "kiosk" (nobody
 signed in: the kiosk, or the Cash tab's open pages). An action taken on
 another PC on the network also has "pc": the name it was approved under.

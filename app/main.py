@@ -55,7 +55,8 @@ def create_app() -> FastAPI:
     storage.ensure_dir(paths.data_dir())
     datainfo.ensure_data_readme()
 
-    app = FastAPI(title="Employee Shift Tracker", docs_url=None, redoc_url=None)
+    # No API docs or schema: nothing here is meant to be called but the pages.
+    app = FastAPI(title="Employee Shift Tracker", docs_url=None, redoc_url=None, openapi_url=None)
 
     # Other PCs on the network must be approved first (routes/network.gate).
     # Added before SessionMiddleware so it runs inside it: the pages it shows
@@ -98,7 +99,7 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def _cash_csp(request: Request, call_next):
         response = await call_next(request)
-        path = request.url.path
+        path = request.scope["path"]   # what routing used (see network.gate)
         if path == "/cash" or path.startswith(("/cash/", "/admin/settings/cash")):
             response.headers.setdefault("Content-Security-Policy", CASH_CSP)
         return response
