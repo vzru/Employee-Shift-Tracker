@@ -56,7 +56,7 @@
       <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
         <tr><th class="w-14"></th><th class="py-1 pr-2 font-medium">Name</th><th class="w-32 py-1 pr-2 font-medium">Default float</th>
             <th class="py-1 pr-2 font-medium">Card terminals</th>
-            <th class="py-1 pr-2 font-medium">Default float mix</th><th class="w-16 py-1 font-medium">Active</th><th class="w-8"></th></tr>
+            <th class="py-1 pr-2 font-medium">Default float mix</th><th class="w-24 py-1 font-medium">2nd cashier</th><th class="w-16 py-1 font-medium">Active</th><th class="w-8"></th></tr>
       </thead>
       <template x-for="(d, i) in f.drawers" :key="d.id">
         <tbody class="border-t border-slate-100">
@@ -74,12 +74,13 @@
                       x-text="(Object.values(d.default_mix || {}).some(v => String(v).trim() && String(v).trim() !== '0') ? 'Edit mix' : 'Set a mix') + (mixOpen === d.id ? ' ▲' : ' ▼')"></button>
               <span x-show="d.mix_total" class="ml-2 text-xs text-slate-500" x-text="'Saved mix: ' + d.mix_total"></span>
             </td>
+            <td class="py-1.5"><input type="checkbox" x-model="d.extra_cashiers" aria-label="2nd cashier"></td>
             <td class="py-1.5"><input type="checkbox" x-model="d.active" aria-label="Active"></td>
             <td class="py-1.5 text-right"><button type="button" x-show="!d.saved" @click="remove('drawers', i)" class="rounded px-2 text-slate-400 hover:text-red-700" aria-label="Remove">&times;</button></td>
           </tr>
           <tr x-show="mixOpen === d.id" x-cloak>
             <td></td>
-            <td colspan="6" class="pb-3">
+            <td colspan="7" class="pb-3">
               <p class="mb-2 text-xs text-slate-500">How many of each go in this drawer's float. "Load default mix" on the float sheet fills these in.</p>
               <div class="grid grid-cols-2 gap-2 sm:grid-cols-5">
                 <template x-for="den in f.denominations.filter(x => x.active)" :key="den.id">
@@ -96,7 +97,8 @@
       </template>
     </table>
     <p class="mt-2 text-xs text-slate-500"><strong>Card terminals:</strong> the names of the drawer's card terminals, separated by commas.
-      With two or more, a per-terminal payment type (Interac) asks for each terminal's batch total and adds them up.</p>
+      With two or more, a per-terminal payment type (Interac) asks for each terminal's batch total and adds them up.
+      <strong>2nd cashier:</strong> the count sheet can add another cashier working the same drawer, with their own float and count; their cash is added in.</p>
     <button type="button" @click="add('drawers')" class="mt-3 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">+ Add drawer</button>
   </section>
 

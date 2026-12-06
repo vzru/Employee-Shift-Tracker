@@ -2,19 +2,33 @@
     short row per denomination, top to bottom like a paper count sheet, with
     each group's total on its heading row. Used by the float, count and
     shift change pages. Set total_label and total_expr (an Alpine
-    expression) for a total row at the bottom. -#}
+    expression) for a total row at the bottom. Set multi_cashier on the
+    count page of a drawer that can add cashiers: each one added
+    (form.cashiers) gets a quantity column, and Amount is everyone's. -#}
+{% set span = ':colspan="2 + form.cashiers.length"' if multi_cashier else 'colspan="2"' %}
 <table class="w-full text-sm">
   <thead>
     <tr class="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-slate-500">
       <th scope="col" class="py-1 pl-2 font-medium">Denomination</th>
+      {% if multi_cashier %}
+      <th scope="col" class="py-1 text-right align-bottom font-medium">
+        <span x-show="!form.cashiers.length">Quantity</span>
+        <span x-show="form.cashiers.length" x-cloak>Cashier<span class="block">1</span></span></th>
+      <template x-for="(c, k) in form.cashiers" :key="c.id">
+        <th scope="col" class="py-1 text-right align-bottom font-medium">Cashier<span class="block whitespace-nowrap"><button type="button"
+            x-show="!readOnly() && k === form.cashiers.length - 1" @click="removeCashier()" :aria-label="'Remove cashier ' + (k + 2)"
+            class="mr-0.5 rounded px-1 text-base leading-none text-slate-400 hover:bg-red-50 hover:text-red-700">&times;</button><span x-text="k + 2"></span></span></th>
+      </template>
+      {% else %}
       <th scope="col" class="w-24 py-1 text-right font-medium">Quantity</th>
-      <th scope="col" class="w-28 py-1 pr-2 text-right font-medium">Amount</th>
+      {% endif %}
+      <th scope="col" class="{{ '' if multi_cashier else 'w-28 ' }}py-1 pr-2 text-right align-bottom font-medium">Amount</th>
     </tr>
   </thead>
   {% for g in groups %}
   <tbody>
     <tr class="bg-slate-50">
-      <th scope="colgroup" colspan="2" class="px-2 py-1 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">
+      <th scope="colgroup" {{ span|safe }} class="px-2 py-1 text-left text-xs font-semibold uppercase tracking-wide text-slate-600">
         {{ g.title }}{% if g.kind == 'roll' %} <span class="font-normal normal-case text-slate-500">(number of rolls)</span>{% endif %}</th>
       <td class="px-2 py-1 text-right text-xs font-semibold tabular-nums text-slate-700" x-text='view.group_totals[{{ g.kind|tojson }}]'></td>
     </tr>
@@ -26,10 +40,22 @@
         <input id="count_{{ dn.id }}" type="text" inputmode="numeric" autocomplete="off" name="count_{{ dn.id }}"
                x-model='form.counts[{{ dn.id|tojson }}]' @input="changed()" :disabled="readOnly()"
                aria-label="Number of {{ dn.label }}{{ ' rolls' if g.kind == 'roll' and 'roll' not in dn.label else '' }}"
-               class="h-7 w-20 rounded border px-2 text-right tabular-nums disabled:bg-slate-50 disabled:text-slate-500"
+               class="h-7 {{ 'w-14' if multi_cashier else 'w-20' }} rounded border px-2 text-right tabular-nums disabled:bg-slate-50 disabled:text-slate-500"
                :class='err({{ key|tojson }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
         <p x-show='err({{ key|tojson }})' x-cloak x-text='err({{ key|tojson }})' class="text-xs text-red-700"></p>
       </td>
+      {% if multi_cashier %}
+      {% set label = dn.label ~ (' rolls' if g.kind == 'roll' and 'roll' not in dn.label else '') %}
+      <template x-for="c in form.cashiers" :key="c.id">
+        <td class="py-0.5 text-right">
+          <input type="text" inputmode="numeric" autocomplete="off" x-model='c.counts[{{ dn.id|tojson }}]' @input="changed()" :disabled="readOnly()"
+                 :data-cashier="c.id" :aria-label='"Cashier " + c.id.slice(1) + ": number of " + {{ label|tojson }}'
+                 class="h-7 w-14 rounded border px-2 text-right tabular-nums disabled:bg-slate-50 disabled:text-slate-500"
+                 :class='err("cashier." + c.id + ".counts." + {{ dn.id|tojson }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
+          <p x-show='err("cashier." + c.id + ".counts." + {{ dn.id|tojson }})' x-text='err("cashier." + c.id + ".counts." + {{ dn.id|tojson }})' class="text-xs text-red-700"></p>
+        </td>
+      </template>
+      {% endif %}
       <td class="py-0.5 pr-2 text-right tabular-nums text-slate-600" x-text='view.lines[{{ dn.id|tojson }}]'></td>
     </tr>
     {% endfor %}
@@ -37,8 +63,18 @@
   {% endfor %}
   {% if total_label %}
   <tfoot>
+    {% if multi_cashier %}
+    <tr x-show="form.cashiers.length" x-cloak class="border-t-2 border-slate-300 text-slate-600">
+      <th scope="row" class="py-1 pl-2 text-left font-medium">Each</th>
+      <td class="py-1 text-right tabular-nums" x-text="view.cashier_counted[0] || ''"></td>
+      <template x-for="(c, k) in form.cashiers" :key="c.id">
+        <td class="py-1 text-right tabular-nums" x-text="view.cashier_counted[k + 1] || ''"></td>
+      </template>
+      <td></td>
+    </tr>
+    {% endif %}
     <tr class="border-t-2 border-slate-300">
-      <th scope="row" colspan="2" class="py-1.5 pl-2 text-left font-semibold text-slate-900">{{ total_label }}</th>
+      <th scope="row" {{ span|safe }} class="py-1.5 pl-2 text-left font-semibold text-slate-900">{{ total_label }}</th>
       <td class="py-1.5 pr-2 text-right text-base font-semibold tabular-nums text-slate-900" x-text="{{ total_expr }}"></td>
     </tr>
   </tfoot>

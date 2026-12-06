@@ -40,6 +40,7 @@ class Drawer(BaseModel):
     default_float: int = 0                                  # cents
     default_mix: dict[str, int] = Field(default_factory=dict)  # denomination id -> quantity
     terminals: list[str] = Field(default_factory=list)      # card terminal names, in order
+    extra_cashiers: bool = False    # a count can add a 2nd (3rd) cashier's float and count
     active: bool = True
 
 
@@ -102,6 +103,7 @@ class CountSnapshot(BaseModel):
     denominations: list[Denomination]
     tenders: list[Tender]
     terminals: list[Terminal] = Field(default_factory=list)
+    extra_cashiers: bool = False
     categories: list[LineCategory]
     pos_cash_net_of_paid_outs: bool
     tolerance: int
@@ -142,6 +144,16 @@ class TenderItem(BaseModel):
     paid_by: str = ""
 
 
+class CashierCount(BaseModel):
+    """Another cashier working the same drawer (busy nights at Bowling),
+    with their own float and cash count. Their cash is added to the
+    first cashier's: one set of POS figures, one over/short. The id is
+    their place on the sheet ("c2", "c3")."""
+    id: str
+    float_amount: int = 0
+    counts: dict[str, int] = Field(default_factory=dict)
+
+
 class TerminalAmount(BaseModel):
     """One card terminal's batch total for a tender (and its tips)."""
     actual: int = 0
@@ -177,6 +189,7 @@ class CountSheet(BaseModel):
     float_amount: int = 0
     float_source: str = FROM_DEFAULT
     counts: dict[str, int] = Field(default_factory=dict)
+    cashiers: list[CashierCount] = Field(default_factory=list)  # after the first (above)
     line_items: list[LineItem] = Field(default_factory=list)
     pos_cash: int = 0
     pos_grand_total: int = 0
@@ -261,7 +274,7 @@ def default_settings() -> CashSettings:
         denominations=default_denominations(),
         drawers=[
             Drawer(id="bowling", name="Bowling", default_float=50000,
-                   terminals=["Terminal 1", "Terminal 2"]),
+                   terminals=["Terminal 1", "Terminal 2"], extra_cashiers=True),
             Drawer(id="bar1", name="Bar 1", default_float=50000, terminals=["Terminal 1"]),
             Drawer(id="bar2", name="Bar 2", default_float=50000, terminals=["Terminal 1"]),
         ],

@@ -424,6 +424,30 @@ function countSheet(cfg) {
       this.state = 'new';
       window.scrollTo(0, 0);
     },
+    // More cashiers on one drawer: each has a float and a count, added in.
+    maxCashiers: cfg.maxCashiers || 3,
+    addCashier() {
+      const cs = this.form.cashiers;
+      if (cs.length + 1 >= this.maxCashiers) return;
+      const counts = {};
+      for (const id of Object.keys(this.form.counts)) counts[id] = '';
+      cs.push({ id: 'c' + (cs.length + 2), float: cfg.defaultFloat || '', counts });
+      this.changed();
+      this.$nextTick(() => {
+        const first = this.$root.querySelector('[data-cashier="' + cs[cs.length - 1].id + '"]');
+        if (first) first.focus();
+      });
+    },
+    removeCashier() {
+      const cs = this.form.cashiers;
+      const last = cs[cs.length - 1];
+      if (!last) return;
+      const typed = Object.values(last.counts).some((v) => String(v).trim());
+      if (typed && !window.confirm('Take Cashier ' + last.id.slice(1) + "'s count off this sheet?")) return;
+      cs.pop();
+      this.changed();
+    },
+
     // Card terminals: the drawer's own, plus any added on this sheet. With
     // fewer than two, a per-terminal payment type is one actual field.
     maxTerminals: cfg.maxTerminals || 10,
@@ -529,7 +553,7 @@ function shiftSheet(cfg) {
 /* Admin > Settings > Cash settings. */
 function cashSettings(cfg) {
   const blank = {
-    drawers: () => ({ name: '', default_float: '500.00', default_mix: {}, terminals: 'Terminal 1', active: true }),
+    drawers: () => ({ name: '', default_float: '500.00', default_mix: {}, terminals: 'Terminal 1', extra_cashiers: false, active: true }),
     tenders: () => ({ name: '', itemized: false, includes_tips: false, per_terminal: false, in_deposit: false, paid_by: false, active: true }),
     categories: () => ({ name: '', type: 'SPENT', active: true }),
     denominations: () => ({ label: '', value: '', kind: 'roll', active: true }),

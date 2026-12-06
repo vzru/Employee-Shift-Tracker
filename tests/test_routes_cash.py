@@ -65,6 +65,13 @@ class TestOpenPages:
     def test_top_bar_links_to_cash(self, client):
         assert 'href="/cash"' in client.get("/").text
 
+    def test_cash_opens_in_its_own_tab(self, client):
+        """So the clock in / out page stays open while a drawer is counted."""
+        home = client.get("/").text
+        assert 'target="_blank" rel="noopener" title="Opens in a new tab">Cash</a>' in home
+        page = client.get(f"/cash/count?date={D}").text
+        assert 'class="hover:text-emerald-300">Cash</a>' in page      # already in it
+
     def test_other_pages_have_no_cash_csp(self, client):
         assert "content-security-policy" not in client.get("/").headers
 
@@ -130,6 +137,20 @@ class TestOpenPages:
              url="/cash/count/finalize")
         printed = client.get(f"/cash/count/print?date={D}&drawer=bowling").text
         assert "Smith party (cash) $100.00" in printed and "Jones (by Interac) $50.00" in printed
+
+    def test_second_cashier_at_bowling(self, client):
+        page = client.get(f"/cash/count?date={D}&drawer=bowling").text
+        assert "+ Add cashier" in page and '"maxCashiers": 3' in page
+        assert '"defaultFloat": "200.00"' in page and '"cashiers": []' in page
+        assert "+ Add cashier" not in client.get(f"/cash/count?date={D}&drawer=bar1").text
+        form = example_a_form(cashiers=[{"float": "500", "counts": {"b20": "10", "c2": "5"}}])
+        out = save(client, form, drawer="bowling").json()
+        assert out["errors"] == {} and out["view"]["cashier_counted"] == ["$605.00", "$210.00"]
+        save(client, form, rev=out["rev"], drawer="bowling", url="/cash/count/finalize")
+        printed = client.get(f"/cash/count/print?date={D}&drawer=bowling").text
+        assert "<th class=\"num\">Cashier 2</th>" in printed
+        assert "<td>Cashier 2</td><td class=\"num\">$500.00</td>" in printed
+        assert "Total float" in printed and "$700.00" in printed
 
     def test_bar_has_one_interac_field(self, client):
         page = client.get(f"/cash/count?date={D}&drawer=bar1").text

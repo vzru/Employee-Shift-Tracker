@@ -316,6 +316,7 @@ def count_page(request: Request, drawer: str = "", err: str | None = None):
 def _terminal_cfg(snap, drawer_obj) -> dict:
     """What the count page needs to add card terminals to a sheet."""
     return {
+        "maxCashiers": cash.MAX_CASHIERS, "defaultFloat": cc.plain_dollars(snap.default_float),
         "perTerminal": [t.id for t in snap.tenders if t.per_terminal and not t.itemized],
         "maxTerminals": cash.MAX_TERMINALS,
         "baseTerminals": len(drawer_obj.terminals) if drawer_obj is not None else 0,

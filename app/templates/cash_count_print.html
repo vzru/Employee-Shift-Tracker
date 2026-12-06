@@ -37,20 +37,28 @@
       <div>
         <h2>Cash count</h2>
         <table>
-          <thead><tr><th>Denomination</th><th class="num">Qty</th><th class="num">Total</th></tr></thead>
+          {% set everyone = [sheet.counts] + sheet.cashiers|map(attribute="counts")|list %}
+          <thead><tr><th>Denomination</th>{% for c in everyone %}<th class="num">{{ "Cashier " ~ loop.index if sheet.cashiers else "Qty" }}</th>{% endfor %}<th class="num">Total</th></tr></thead>
           <tbody>
             {% for g in groups %}{% for dn in g.denoms %}
-            {% set q = sheet.counts.get(dn.id, 0) %}
-            <tr><td>{{ dn.label }}</td><td class="num">{{ q or "" }}</td><td class="num">{{ fmt(line_total(q, dn.value)) if q else "" }}</td></tr>
+            {% set q = everyone|map(attribute=dn.id)|map("default", 0)|sum %}
+            <tr><td>{{ dn.label }}</td>{% for c in everyone %}<td class="num">{{ c.get(dn.id, 0) or "" }}</td>{% endfor %}<td class="num">{{ fmt(line_total(q, dn.value)) if q else "" }}</td></tr>
             {% endfor %}{% endfor %}
-            <tr class="sub"><td colspan="2">Counted cash</td><td class="num">{{ s.counted_cash }}</td></tr>
+            {% if sheet.cashiers %}<tr><td>Each</td>{% for t in view.cashier_counted %}<td class="num">{{ t }}</td>{% endfor %}<td></td></tr>{% endif %}
+            <tr class="sub"><td colspan="{{ everyone|length + 1 }}">Counted cash</td><td class="num">{{ s.counted_cash }}</td></tr>
           </tbody>
         </table>
       </div>
       <div>
         <h2>Float</h2>
         <table><tbody>
+          {% if sheet.cashiers %}
+          <tr><td>Cashier 1 ({{ view.float_source_label|lower }})</td><td class="num">{{ view.first_float }}</td></tr>
+          {% for c in sheet.cashiers %}<tr><td>Cashier {{ c.id[1:] }}</td><td class="num">{{ fmt(c.float_amount) }}</td></tr>{% endfor %}
+          <tr class="sub"><td>Total float</td><td class="num">{{ s.float }}</td></tr>
+          {% else %}
           <tr><td>Float ({{ view.float_source_label|lower }})</td><td class="num">{{ s.float }}</td></tr>
+          {% endif %}
         </tbody></table>
 
         <h2>Cash line items</h2>

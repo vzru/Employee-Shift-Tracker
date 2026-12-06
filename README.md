@@ -241,6 +241,9 @@ Replaces the paper float sheet and closing count sheet for the cash drawers
 (seeded as Bowling, Bar 1 and Bar 2 with a $500.00 float; change them in
 Admin > Settings > Cash settings). Canadian money, no pennies.
 
+**Cash** in the top bar opens in a new browser tab, so the clock in / out
+page stays open in the first tab while a drawer is counted.
+
 **Calculator only, for now.** Cash settings has a **Keep records** switch,
 off to start. While it's off, **Cash** opens straight to a count calculator:
 pick the drawer, type the count, line items, POS figures and actual non-cash
@@ -286,7 +289,12 @@ back to the page. **Cash settings** are the admin's.
    in the bank deposit; **Interac** is in the Interac batch totals, so it's
    taken off them before they're checked against the POS Interac figure (the
    POS has it as a booking deposit). The cash line items sit under the cash
-   count. The summary updates as you type: expected cash, cash
+   count. On busy nights Bowling can have a second cashier on the same
+   drawer: **+ Add cashier** adds a quantity column and a float (the
+   drawer's default, change it if it was different) for them, up to three
+   cashiers. Their cash and float are added to the first cashier's, against
+   one set of POS figures and one over/short ("2nd cashier" in Cash
+   settings turns this on per drawer). The summary updates as you type: expected cash, cash
    over/short, each payment type's over/short, the POS check, the grand total,
    a mis-tender warning (a sale rung under the wrong payment type), the bank
    deposit (the cash plus the cheques, which go in the bag with it) and what

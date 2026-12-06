@@ -60,6 +60,7 @@ class TestSettings:
             ("Booking deposits", True, False, False, True)]
         assert [d.terminals for d in s.drawers] == [
             ["Terminal 1", "Terminal 2"], ["Terminal 1"], ["Terminal 1"]]
+        assert [d.extra_cashiers for d in s.drawers] == [True, False, False]   # Bowling only
         assert [(c.name, c.type) for c in s.categories] == [
             ("Cash drop to safe", cc.TO_SAFE), ("Tip payout", cc.SPENT),
             ("Paid-out / petty cash", cc.SPENT), ("Other cash out", cc.SPENT),
@@ -528,6 +529,17 @@ class TestShiftChanges:
         assert errors == {} and sheet.summary["cash_variance"] == -300
         assert sheet.summary["last_shift"]["cash_variance"] == 0
 
+    def test_a_second_cashier_at_the_close_still_adds_up(self, data_dir, at):
+        shifts = self.two_shift_day(at)
+        close = {**CLOSE, "cashiers": [{"float": "500", "counts": {"b100": "5"}}]}
+        sheet, errors = cash.save_count(D, "bowling", close, 0)
+        assert errors == {}
+        r = cash.count_result(sheet, shifts)
+        assert (r.float_amount, r.expected_cash, r.counted_cash, r.cash_variance) == (
+            70000, 108000, 107700, -300)
+        last = cash.closing_shift_result(sheet, shifts)     # their float joined in the last shift
+        assert (last.start_cash, last.cash_variance) == (107700, 0)
+
     def test_later_shift_waits_and_times_stay_in_order(self, data_dir, at):
         at(15)
         first = cash.start_shift(D, "bowling")
@@ -921,3 +933,67 @@ class TestTerminalsAddedOnTheSheet:
             "t1": {"actual": "1000"}, "t2": {"actual": "850.50"}}}
         sheet, errors = cash.calc_count(D, "bar1", form)
         assert errors == {} and cash.count_result(sheet).tenders[0].actual == 185050
+
+
+class TestExtraCashiers:
+    """Busy nights at Bowling: a second (third) cashier on the same drawer,
+    with their own float and count, added to the first cashier's."""
+
+    def two(self, **over):
+        form = example_a_form(cashiers=[{"id": "x", "float": "500",
+                                         "counts": {"b20": "10", "c2": "5"}}])
+        form.update(over)
+        return form
+
+    def test_float_and_count_are_added_in(self, data_dir):
+        sheet, errors = cash.save_count(D, "bowling", self.two(), 0)
+        assert errors == {}
+        assert [(c.id, c.float_amount, c.counts) for c in sheet.cashiers] == [
+            ("c2", 50000, {"b20": 10, "c2": 5})]
+        r = cash.count_result(sheet)
+        # Example A balances; cashier 2 counted $210.00 against their
+        # $500.00 float, so the drawer is $290.00 short.
+        assert (r.float_amount, r.counted_cash, r.cash_variance) == (70000, 60500 + 21000, -29000)
+        view = cash.count_view(sheet)
+        assert view["cashier_counted"] == ["$605.00", "$210.00"]
+        assert (view["first_float"], view["summary"]["float"]) == ("$200.00", "$700.00")
+        assert view["lines"]["b20"] == "$340.00"            # 7 + 10 twenties
+        form = cash.count_form(sheet)["cashiers"]
+        assert form == [{"id": "c2", "float": "500.00",
+                         "counts": {**{d: "" for d in form[0]["counts"]}, "b20": "10", "c2": "5"}}]
+
+    def test_taken_back_off(self, data_dir):
+        sheet, _ = cash.save_count(D, "bowling", self.two(), 0)
+        sheet, _ = cash.save_count(D, "bowling", example_a_form(cashiers=[]), sheet.rev)
+        assert sheet.cashiers == [] and cash.count_result(sheet).cash_variance == 0
+
+    def test_only_where_the_drawer_allows_and_at_most_three(self, data_dir):
+        sheet, _ = cash.save_count(D, "bar1", self.two(), 0)
+        assert sheet.cashiers == []
+        form = example_a_form(cashiers=[{"float": "1"}] * 5)
+        sheet, _ = cash.save_count(D, "bowling", form, 0)
+        assert [c.id for c in sheet.cashiers] == ["c2", "c3"]
+
+    def test_bad_fields_and_the_edit_log(self, data_dir):
+        sheet, errors = cash.save_count(D, "bowling", self.two(), 0)
+        form = self.two()
+        form["cashiers"][0].update(float="5.555", counts={"b20": "ten"})
+        sheet, errors = cash.save_count(D, "bowling", form, sheet.rev)
+        assert errors == {"cashier.c2.float": "Use at most 2 decimal places",
+                          "cashier.c2.counts.b20": "Enter a whole number, 0 or more"}
+        assert (sheet.cashiers[0].float_amount, sheet.cashiers[0].counts["b20"]) == (50000, 10)
+        fields = cash._fields(sheet)
+        assert fields["cashier.c2.float"] == ("Cashier 2: float", "$500.00")
+        assert fields["cashier.c2.count.b20"] == ("Cashier 2: $20", "10")
+
+    def test_calculator_starts_a_new_cashier_on_the_default_float(self, data_dir):
+        sheet, _ = cash.calc_count(D, "bowling", example_a_form(cashiers=[{"counts": {}}]))
+        assert sheet.cashiers[0].float_amount == 20000      # the examples' default float
+
+    def test_setting(self, data_dir):
+        current = cash.load_settings()
+        form = cash.settings_form(current)
+        assert [d["extra_cashiers"] for d in form["drawers"]] == [True, False, False]
+        form["drawers"][1]["extra_cashiers"] = True
+        new, errors = cash.settings_from_form(form, current)
+        assert errors == {} and [d.extra_cashiers for d in new.drawers] == [True, True, False]

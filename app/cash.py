@@ -35,7 +35,7 @@ from typing import Iterable, Optional
 from . import audit, cash_calc as cc, paths, repo, storage
 from .cash_models import (
     BILL, COIN, DENOM_KINDS, DRAFT, ENTERED, FINAL, FROM_DEFAULT, FROM_FLOAT_SHEET, ROLL,
-    CashDay, CashSettings, CountSheet, CountSnapshot, Denomination, Drawer, FloatSheet,
+    CashDay, CashierCount, CashSettings, CountSheet, CountSnapshot, Denomination, Drawer, FloatSheet,
     FloatSnapshot, LineCategory, LineItem, LogEntry, ShiftCount, ShiftSnapshot, Tender,
     TenderEntry, TenderItem, Terminal, TerminalAmount, default_settings,
 )
@@ -49,6 +49,7 @@ MAX_NAMES_KEPT = 100
 MAX_SHIFTS = 10         # shift change counts per drawer per business date
 MAX_TERMINALS = 10      # card terminals at one drawer
 MAX_TERMINAL_NAME = 40
+MAX_CASHIERS = 3        # cashiers sharing one drawer's count (the first plus 2 more)
 
 FLOAT_SOURCE_LABELS = {
     FROM_FLOAT_SHEET: "From the float sheet",
@@ -178,6 +179,7 @@ def new_count_sheet(d: date, drawer: Drawer, settings: CashSettings) -> CountShe
             drawer_name=drawer.name, default_float=drawer.default_float,
             denominations=_active_denominations(settings), tenders=tenders,
             terminals=[Terminal(id=f"t{i}", name=n) for i, n in enumerate(drawer.terminals, 1)],
+            extra_cashiers=drawer.extra_cashiers,
             categories=[c.model_copy() for c in settings.categories if c.active],
             pos_cash_net_of_paid_outs=settings.pos_cash_net_of_paid_outs,
             tolerance=settings.tolerance, mis_tender_threshold=settings.mis_tender_threshold,
@@ -293,6 +295,24 @@ def _shift_counted(sh: ShiftCount) -> int:
     return cc.counted_total(sh.counts, sh.snapshot.denominations)
 
 
+def sheet_float(sheet: CountSheet) -> int:
+    """The drawer's whole float: the first cashier's plus any others'."""
+    return sheet.float_amount + sum(c.float_amount for c in sheet.cashiers)
+
+
+def all_counts(sheet: CountSheet) -> dict[str, int]:
+    """Every cashier's count added up, per denomination."""
+    out = dict(sheet.counts)
+    for c in sheet.cashiers:
+        for k, n in c.counts.items():
+            out[k] = out.get(k, 0) + n
+    return out
+
+
+def sheet_counted(sheet: CountSheet) -> int:
+    return cc.counted_total(all_counts(sheet), sheet.snapshot.denominations)
+
+
 def _items_totals(items: list[LineItem], categories: list[LineCategory]) -> dict[str, int]:
     types = {c.id: c.type for c in categories}
     return cc.line_item_totals((types[li.category_id], li.amount)
@@ -323,9 +343,10 @@ def closing_shift_result(sheet: CountSheet, shifts: list[ShiftCount]) -> Optiona
         return None
     last, snap = shifts[-1], sheet.snapshot
     totals = _items_totals(sheet.line_items, snap.categories)
+    # Another cashier's float joins the drawer in the last shift.
     return cc.compute_shift(
-        start_cash=_shift_counted(last),
-        counted_cash=cc.counted_total(sheet.counts, snap.denominations),
+        start_cash=_shift_counted(last) + sum(c.float_amount for c in sheet.cashiers),
+        counted_cash=sheet_counted(sheet),
         pos_cash_now=sheet.pos_cash, pos_cash_before=last.pos_cash,
         to_safe=totals[cc.TO_SAFE], spent=totals[cc.SPENT], cash_in=totals[cc.CASH_IN],
         pos_cash_net_of_paid_outs=snap.pos_cash_net_of_paid_outs, tolerance=snap.tolerance,
@@ -438,8 +459,8 @@ def count_result(sheet: CountSheet, shifts: Iterable[ShiftCount] = ()) -> cc.Cou
                                    actual=actual - taken_off.get(t.id, 0), tips=tips,
                                    in_deposit=t.in_deposit))
     return cc.compute_count(
-        float_amount=sheet.float_amount,
-        counted_cash=cc.counted_total(sheet.counts, snap.denominations),
+        float_amount=sheet_float(sheet),
+        counted_cash=sheet_counted(sheet),
         to_safe=totals[cc.TO_SAFE], spent=totals[cc.SPENT], cash_in=totals[cc.CASH_IN],
         pos_cash_entered=sheet.pos_cash, pos_grand_total=sheet.pos_grand_total,
         tenders=tenders, pos_cash_net_of_paid_outs=snap.pos_cash_net_of_paid_outs,
@@ -523,6 +544,9 @@ def count_form(sheet: CountSheet) -> dict:
     return {
         "float": cc.plain_dollars(sheet.float_amount), "float_source": sheet.float_source,
         "counts": _counts_form(sheet.counts, snap.denominations),
+        "cashiers": [{"id": c.id, "float": cc.plain_dollars(c.float_amount),
+                      "counts": _counts_form(c.counts, snap.denominations)}
+                     for c in sheet.cashiers],
         "line_items": _lines_form(sheet.line_items),
         "pos_cash": cc.input_dollars(sheet.pos_cash),
         "pos_grand_total": cc.input_dollars(sheet.pos_grand_total),
@@ -585,11 +609,16 @@ def count_view(sheet: CountSheet, shifts: list[ShiftCount] = ()) -> dict:
     if any(out.in_deposit for out in r.tenders):
         deposit_parts = [{"name": "Cash", "amount": f(r.bank_deposit)}] + [
             {"name": out.name, "amount": f(out.actual)} for out in r.tenders if out.in_deposit]
+    counts = all_counts(sheet)
     return {
-        "lines": {d.id: f(cc.line_total(sheet.counts.get(d.id, 0), d.value))
+        "lines": {d.id: f(cc.line_total(counts.get(d.id, 0), d.value))
                   for d in snap.denominations},
-        "group_totals": {g["kind"]: f(cc.counted_total(sheet.counts, g["denoms"]))
+        "group_totals": {g["kind"]: f(cc.counted_total(counts, g["denoms"]))
                          for g in _grouped(snap.denominations)},
+        # With more than one cashier: each one's counted cash and float.
+        "cashier_counted": [f(cc.counted_total(c, snap.denominations))
+                            for c in [sheet.counts] + [x.counts for x in sheet.cashiers]],
+        "first_float": f(sheet.float_amount),
         "line_totals": {cc.TO_SAFE: f(r.to_safe), cc.SPENT: f(r.spent), cc.CASH_IN: f(r.cash_in)},
         "float_source": sheet.float_source,
         "float_source_label": (f"From the {shifts[0].time or 'first'} shift change count"
@@ -695,10 +724,10 @@ def _list(value) -> list:
 
 
 def _read_counts(rd: _Reader, raw: dict, current: dict[str, int],
-                 denominations: list[Denomination]) -> dict[str, int]:
+                 denominations: list[Denomination], prefix: str = "counts") -> dict[str, int]:
     out = {}
     for d in denominations:
-        n = rd.qty(f"counts.{d.id}", raw.get(d.id), current.get(d.id, 0))
+        n = rd.qty(f"{prefix}.{d.id}", raw.get(d.id), current.get(d.id, 0))
         if n:
             out[d.id] = n
     return out
@@ -752,6 +781,22 @@ def apply_count_form(sheet: CountSheet, form: dict, auto_float: tuple[int, str])
         sheet.float_amount, sheet.float_source = auto_float
 
     sheet.counts = _read_counts(rd, _dict(form.get("counts")), sheet.counts, snap.denominations)
+    raw_cashiers = form.get("cashiers")
+    if isinstance(raw_cashiers, list) and snap.extra_cashiers:
+        # Their place on the sheet is their id: "c2", "c3".
+        cashiers = []
+        for k, raw in enumerate(raw_cashiers[:MAX_CASHIERS - 1]):
+            raw, cid = _dict(raw), f"c{k + 2}"
+            prev = sheet.cashiers[k] if k < len(sheet.cashiers) else CashierCount(
+                id=cid, float_amount=snap.default_float)
+            cashiers.append(CashierCount(
+                id=cid,
+                float_amount=(rd.money(f"cashier.{cid}.float", raw["float"], prev.float_amount)
+                              if "float" in raw else prev.float_amount),
+                counts=_read_counts(rd, _dict(raw.get("counts")), prev.counts, snap.denominations,
+                                    f"cashier.{cid}.counts"),
+            ))
+        sheet.cashiers = cashiers
     sheet.line_items = _read_line_items(rd, form.get("line_items"), sheet.line_items,
                                         snap.categories)
 
@@ -877,6 +922,11 @@ def _fields(sheet: CountSheet) -> dict[str, tuple[str, str]]:
         "float": ("Float", f(sheet.float_amount)),
     }
     out.update(_count_and_line_fields(sheet.counts, sheet.line_items, snap))
+    for c in sheet.cashiers:
+        who = f"Cashier {c.id[1:]}"
+        out[f"cashier.{c.id}.float"] = (f"{who}: float", f(c.float_amount))
+        for d in snap.denominations:
+            out[f"cashier.{c.id}.count.{d.id}"] = (f"{who}: {d.label}", str(c.counts.get(d.id, 0)))
     out["pos_cash"] = ("POS cash total", f(sheet.pos_cash))
     out["pos_grand_total"] = ("POS grand total", f(sheet.pos_grand_total))
     for t in snap.tenders:
@@ -1715,6 +1765,7 @@ def settings_from_form(data: dict, current: CashSettings) -> tuple[Optional[Cash
                               default_float=rd.money(f"drawers.{i}.default_float",
                                                      raw.get("default_float"), 0),
                               default_mix=mix, terminals=terminals,
+                              extra_cashiers=bool(raw.get("extra_cashiers")),
                               active=bool(raw.get("active", True))))
 
     tenders = []
@@ -1784,6 +1835,7 @@ def settings_form(settings: CashSettings) -> dict:
         "drawers": [{"id": d.id, "name": d.name, "default_float": p(d.default_float),
                      "default_mix": {k: str(v) for k, v in d.default_mix.items()},
                      "terminals": ", ".join(d.terminals),
+                     "extra_cashiers": d.extra_cashiers,
                      "mix_total": (cc.format_cad(cc.counted_total(d.default_mix,
                                                                   settings.denominations))
                                    if d.default_mix else ""),
@@ -1833,6 +1885,10 @@ names.json            names typed on earlier sheets (for suggestions).
                       drawer) or the payment type it was paid with
                       ("interac"); a card row is taken off that payment
                       type's actual amount, as it's in the batch totals.
+                      "cashiers" are any cashiers after the first sharing
+                      the drawer (a drawer with "extra_cashiers"), each with
+                      a "float_amount" and "counts"; their cash and floats
+                      are added to the first cashier's.
 
                       A shift change count: "time" of the handover, the cash
                       "counts", "line_items" during the shift that ended,
