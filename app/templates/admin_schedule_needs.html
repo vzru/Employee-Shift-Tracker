@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_time_input.html" import time_input %}
 {% from "_schedule_colors.html" import BAR %}
 {% block title %}Staffing needs{% endblock %}
 
@@ -158,8 +159,11 @@
               <option value="close">At closing</option>
               <option value="time">At a set time</option>
             </select>
-            <input type="time" step="900" :name="edge + '_time'" x-model="f[edge].time" x-show="f[edge].kind === 'time'"
-                   :required="f[edge].kind === 'time'" class="rounded-lg border border-slate-300 px-2 py-1.5">
+            <span x-show="f[edge].kind === 'time'">
+              {{ time_input(model="f[edge].time", name_expr="edge + '_time'", required_expr="f[edge].kind === 'time'",
+                            rel="edge === 'end' && f.start.kind === 'time' ? f.start.time : ''",
+                            label="Time", width="inline-block w-28") }}
+            </span>
             <span x-show="f[edge].kind !== 'time'" class="flex items-center gap-1.5">
               <select x-model.number="f[edge].offset" :name="edge + '_offset'" class="rounded-lg border border-slate-300 px-2 py-1.5">
                 <template x-for="o in offsets" :key="o">

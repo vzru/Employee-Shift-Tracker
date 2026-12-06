@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_time_input.html" import time_input %}
 {% block title %}Settings{% endblock %}
 {% block content %}
 <div class="flex flex-wrap items-center justify-between gap-3">
@@ -72,8 +73,8 @@
       </label>
       <label class="block">
         <span class="text-sm font-medium text-slate-700">At</span>
-        <input type="time" name="pay_week_start_time" value="{{ s.pay_week.start_time }}" required
-               class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
+        {{ time_input(name="pay_week_start_time", value=s.pay_week.start_time, required=True, near="03:00", label="Pay week starts at",
+                      width="mt-1 block w-full", pad="px-3 py-2") }}
       </label>
     </div>
   </section>
@@ -241,8 +242,7 @@
         {% for d in range(7) %}
         <label class="flex items-center gap-3 text-sm">
           <span class="w-24 font-medium text-slate-700">{{ days[d] }}</span>
-          <input type="time" name="auto_schedule" x-model="times[{{ d }}]"
-                 class="rounded-lg border border-slate-300 px-3 py-1.5">
+          {{ time_input(model="times[" ~ d ~ "]", name="auto_schedule", near="00:00", label=days[d] ~ " clock-out", width="inline-block w-28") }}
           <span class="text-xs text-slate-400"
                 x-text="times[{{ d }}] && times[{{ d }}] < '12:00' ? '({{ days[(d + 1) % 7] }} morning)' : ''"></span>
         </label>

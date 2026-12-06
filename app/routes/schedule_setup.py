@@ -53,12 +53,16 @@ def _ref_from_form(kind: str, time_: str, offset: str) -> str:
     return time_.strip()[:5]
 
 
-def _date_form(d: date, entry: SpecialDay | None, holiday: str | None) -> dict:
-    """A date's setting for the edit dialog."""
+def _date_form(d: date, entry: SpecialDay | None, holiday: str | None,
+               normal: OpenHoursDay) -> dict:
+    """A date's setting for the edit dialog. ``normal`` is its hours without
+    the setting, which Custom starts from."""
     e = entry or SpecialDay()
     return {"day": d.isoformat(), "label": f"{d:%A, %B} {d.day}, {d.year}",
             "name": e.name or (holiday or ""), "holiday": holiday or "",
             "mode": e.mode, "open": e.open, "close": e.close,
+            "normal_open": normal.open, "normal_close": normal.close,
+            "normal_label": hours.hours_label(d, normal),
             "hours_label": (hours.hours_label(d, OpenHoursDay(open=e.open, close=e.close))
                             if e.mode == "custom" else ""),
             "staff_like": "" if e.staff_like is None else str(e.staff_like),
@@ -275,8 +279,11 @@ def hours_page(request: Request, year: int | None = None, month: str | None = No
         "blank_days": days_json([OpenHoursDay() for _ in range(7)]),
         "year": year,
         "date_rows": [{"row": r, "form": _date_form(r.day, bh.dates.get(r.day.isoformat()),
-                                                   holiday_names.get(r.day))} for r in date_rows],
-        "cal_forms": {x.isoformat(): _date_form(x, bh.dates.get(x.isoformat()), holiday_names.get(x))
+                                                   holiday_names.get(r.day),
+                                                   hours.normal_day(r.day, settings, bh))}
+                      for r in date_rows],
+        "cal_forms": {x.isoformat(): _date_form(x, bh.dates.get(x.isoformat()), holiday_names.get(x),
+                                                hours.normal_day(x, settings, bh))
                       for x in cal_days},
         "first": first, "today": today,
         "prev_month": (first - timedelta(days=1)).replace(day=1), "next_month": nxt,

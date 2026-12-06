@@ -1,21 +1,58 @@
 {% extends "base.html" %}
+{% from "_time_input.html" import time_input %}
 {% block title %}Open hours{% endblock %}
 
-{#- Seven open/close rows (week order) bound to an Alpine `days` array. -#}
+{#- Seven open/close rows (week order) bound to an Alpine `days` array, each
+    with a Closed box and "Copy to…" other days. -#}
 {% macro day_rows(prefix) %}
-<div class="space-y-2">
+{% set chip = "rounded-full border px-2.5 py-0.5" %}
+<div class="divide-y divide-slate-100">
   {% for wd in order %}
-  <div class="flex flex-wrap items-center gap-3 text-sm">
-    <span class="w-24 font-medium text-slate-700">{{ weekdays[wd] }}</span>
-    <input type="time" name="open_{{ wd }}" x-model="{{ prefix }}[{{ wd }}].open" aria-label="{{ weekdays[wd] }} opens"
-           class="rounded-lg border border-slate-300 px-3 py-1.5">
-    <span class="text-slate-400">to</span>
-    <input type="time" name="close_{{ wd }}" x-model="{{ prefix }}[{{ wd }}].close" aria-label="{{ weekdays[wd] }} closes"
-           class="rounded-lg border border-slate-300 px-3 py-1.5">
-    <span class="text-xs" :class="dayHint({{ prefix }}[{{ wd }}]) === 'Needs both times' ? 'text-amber-700' : 'text-slate-400'"
-          x-text="dayHint({{ prefix }}[{{ wd }}])"></span>
+  {% set d = prefix ~ "[" ~ wd ~ "]" %}
+  <div class="py-1.5 text-sm" x-data="{ copying: false, picks: [] }">
+    <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <div class="w-28 leading-tight">
+        <div class="font-medium text-slate-700">{{ weekdays[wd] }}</div>
+        <div class="text-[11px]" :class="dayHint({{ d }}) === 'Needs both times' ? 'text-amber-700' : 'text-slate-400'"
+             x-text="dayHint({{ d }})"></div>
+      </div>
+      <label class="flex items-center gap-1.5 pr-1 text-slate-600">
+        <input type="checkbox" :checked="isClosed({{ d }})" @change="setClosed({{ prefix }}, {{ wd }}, $event.target.checked)"
+               class="rounded border-slate-300 text-indigo-600"> Closed
+      </label>
+      <span x-show="!isClosed({{ d }})" class="flex items-center gap-2">
+        {{ time_input(model=d ~ ".open", name="open_" ~ wd, label=weekdays[wd] ~ " opens") }}
+        <span class="text-slate-400">to</span>
+        {{ time_input(model=d ~ ".close", name="close_" ~ wd, rel=d ~ ".open", label=weekdays[wd] ~ " closes") }}
+      </span>
+      <button type="button" @click="copying = !copying; picks = []"
+              class="ml-auto text-xs font-medium text-indigo-600 hover:underline" x-text="copying ? 'Cancel' : 'Copy to…'"></button>
+    </div>
+    <div x-show="copying" x-cloak class="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-lg bg-indigo-50 px-2.5 py-2 text-xs">
+      <span class="mr-1 text-slate-600">Copy {{ weekdays[wd] }}'s hours <span class="font-medium" x-text="'(' + dayText({{ d }}) + ')'"></span> to</span>
+      {% for o in order if o != wd %}
+      <button type="button" @click="picks.includes({{ o }}) ? picks.splice(picks.indexOf({{ o }}), 1) : picks.push({{ o }})"
+              :aria-pressed="picks.includes({{ o }})" class="{{ chip }}"
+              :class="picks.includes({{ o }}) ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'">{{ weekdays[o][:3] }}</button>
+      {% endfor %}
+      <span class="text-slate-300">|</span>
+      <button type="button" @click="picks = {{ order | reject('equalto', wd) | list | tojson }}" class="text-indigo-700 hover:underline">All</button>
+      <button type="button" @click="picks = {{ [0, 1, 2, 3, 4] | reject('equalto', wd) | list | tojson }}" class="text-indigo-700 hover:underline">Mon–Fri</button>
+      <button type="button" @click="picks = {{ [5, 6] | reject('equalto', wd) | list | tojson }}" class="text-indigo-700 hover:underline">Sat–Sun</button>
+      <button type="button" :disabled="!picks.length" @click="copyDay({{ prefix }}, {{ wd }}, picks); copying = false"
+              class="ml-auto rounded-lg bg-indigo-600 px-3 py-1 font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+              x-text="picks.length ? 'Copy to ' + picks.length + (picks.length > 1 ? ' days' : ' day') : 'Copy'"></button>
+    </div>
   </div>
   {% endfor %}
+</div>
+{% endmacro %}
+
+{#- Save button for a week of hours, with a note once it's been changed. -#}
+{% macro save_row(text) %}
+<div class="mt-4 flex items-center gap-3">
+  <button class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">{{ text }}</button>
+  <span x-show="dirty" x-cloak class="text-xs font-medium text-amber-700">Not saved yet</span>
 </div>
 {% endmacro %}
 
@@ -26,7 +63,7 @@
 {%- endmacro %}
 
 {% block content %}
-<div x-data='hoursPage({{ cal_forms | tojson }})'>
+<div x-data='hoursPage({{ cal_forms | tojson }}, {{ regular | tojson }})'>
 <h1 class="text-2xl font-bold text-slate-900">Open hours</h1>
 {% set nav = "hours" %}{% include "_schedule_nav.html" %}
 <p class="mt-4 max-w-3xl text-sm text-slate-600">
@@ -76,13 +113,18 @@
 
 <div class="mt-8 grid gap-6 lg:grid-cols-2">
   <!-- Regular week -->
-  <section class="rounded-xl border border-slate-200 bg-white p-5" x-data='{ days: {{ regular | tojson }} }'>
+  <section class="rounded-xl border border-slate-200 bg-white p-5"
+           x-data='{ days: {{ regular | tojson }}, dirty: false }' x-init="$watch('days', () => dirty = true)">
     <h2 class="text-lg font-semibold text-slate-900">Regular week</h2>
-    <p class="text-sm text-slate-500">Leave both times blank on a day you're closed. A closing time at or before the opening time means after midnight.</p>
-    <form method="post" action="/admin/schedule/hours/regular" class="mt-4">
+    <p class="text-sm text-slate-500">
+      Type a time like <span class="font-medium">11</span>, <span class="font-medium">5:30p</span> or <span class="font-medium">1a</span>, or pick one;
+      times round to 15 minutes. A closing time at or before the opening time means after midnight.
+      Set one day, then use <span class="font-medium">Copy to…</span> for the days that match.
+    </p>
+    <form method="post" action="/admin/schedule/hours/regular" class="mt-3">
       <input type="hidden" name="version" value="{{ regular_version }}">
       {{ day_rows("days") }}
-      <button class="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Save regular week</button>
+      {{ save_row("Save regular week") }}
     </form>
   </section>
 
@@ -92,7 +134,9 @@
     <p class="text-sm text-slate-500">Hours that replace the regular week between two dates, e.g. summer hours. Where seasons overlap, the one starting later wins.</p>
     {% for item in seasons %}
     {% set s = item.s %}
-    <div class="mt-4 rounded-lg border border-slate-200 p-3" x-data='{ editing: false, deleting: false, days: {{ item.days | tojson }} }'>
+    <div class="mt-4 rounded-lg border border-slate-200 p-3"
+         x-data='{ editing: false, deleting: false, days: {{ item.days | tojson }}, dirty: false }'
+         x-init="$watch('days', () => dirty = true)">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <span class="font-semibold text-slate-900">{{ s.name }}</span>
@@ -119,8 +163,10 @@
           <label class="block"><span class="text-xs font-medium text-slate-500">To</span>
             <input type="date" name="end" value="{{ s.end }}" required class="mt-1 block rounded-lg border border-slate-300 px-2 py-1.5"></label>
         </div>
+        <button type="button" @click="days = regularWeek()" class="text-xs font-medium text-indigo-600 hover:underline"
+                title="Fill in the saved regular week's hours, then change the days that differ">Same as the regular week</button>
         {{ day_rows("days") }}
-        <button class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Save season</button>
+        {{ save_row("Save season") }}
       </form>
     </div>
     {% else %}
@@ -206,14 +252,16 @@
       <fieldset>
         <legend class="text-xs font-medium text-slate-500">Hours</legend>
         <div class="mt-1 flex flex-wrap gap-4">
-          <label class="flex items-center gap-1.5"><input type="radio" name="mode" value="normal" x-model="f.mode"> Normal hours</label>
+          <label class="flex items-center gap-1.5"><input type="radio" name="mode" value="normal" x-model="f.mode"> Normal hours
+            <span x-show="normalFor(f).label" class="text-slate-400" x-text="'(' + normalFor(f).label + ')'"></span></label>
           <label class="flex items-center gap-1.5"><input type="radio" name="mode" value="closed" x-model="f.mode"> Closed</label>
-          <label class="flex items-center gap-1.5"><input type="radio" name="mode" value="custom" x-model="f.mode"> Custom</label>
+          <label class="flex items-center gap-1.5"><input type="radio" name="mode" value="custom" x-model="f.mode" @change="startCustom()"> Custom</label>
         </div>
         <div x-show="f.mode === 'custom'" class="mt-2 flex items-center gap-2">
-          <input type="time" name="open" x-model="f.open" :required="f.mode === 'custom'" class="rounded-lg border border-slate-300 px-2 py-1.5">
+          {{ time_input(model="f.open", name="open", required_expr="f.mode === 'custom'", label="Opens") }}
           <span class="text-slate-400">to</span>
-          <input type="time" name="close" x-model="f.close" :required="f.mode === 'custom'" class="rounded-lg border border-slate-300 px-2 py-1.5">
+          {{ time_input(model="f.close", name="close", rel="f.open", required_expr="f.mode === 'custom'", label="Closes") }}
+          <span class="text-xs text-slate-400" x-text="dayHint(f)"></span>
         </div>
         <p x-show="f.mode === 'closed'" class="mt-1 text-xs text-slate-500">No staffing needs apply on this date.</p>
       </fieldset>
@@ -244,16 +292,70 @@
 </div>
 
 <script>
-  function hoursPage(calForms) {
+  function hoursPage(calForms, regular) {
     const blank = { day: '', label: '', name: '', holiday: '', mode: 'normal', open: '', close: '', staff_like: '', exists: false, version: '' };
+    const mins = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+    const short = t => {
+      const [h, m] = t.split(':').map(Number);
+      return `${h % 12 || 12}${m ? ':' + String(m).padStart(2, '0') : ''}${h < 12 ? 'a' : 'p'}`;
+    };
     return {
       dlg: false,
       adding: false,
       f: { ...blank },
+      isClosed(d) { return !d.open && !d.close; },
+      // "12h", "14h 30m, past midnight", or what's missing.
       dayHint(d) {
-        if (!d.open && !d.close) return 'Closed';
+        if (!d.open && !d.close) return '';
         if (!d.open || !d.close) return 'Needs both times';
-        return d.close <= d.open ? '(closes after midnight)' : '';
+        let len = mins(d.close) - mins(d.open);
+        if (len <= 0) len += 1440;
+        const h = Math.floor(len / 60), m = len % 60;
+        return (h ? h + 'h' : '') + (m ? (h ? ' ' : '') + m + 'm' : '') + (d.close <= d.open ? ', past midnight' : '');
+      },
+      dayText(d) {
+        if (!d.open && !d.close) return 'closed';
+        return d.open && d.close ? `${short(d.open)}–${short(d.close)}` : 'not set';
+      },
+      // Tick Closed: clear the times (kept to put back). Untick: put them back,
+      // or start from the nearest open day.
+      setClosed(days, wd, closed) {
+        const d = days[wd];
+        if (closed) {
+          if (d.open || d.close) { d.was = { open: d.open, close: d.close }; }
+          d.open = '';
+          d.close = '';
+          return;
+        }
+        const near = d.was || [6, 1, 5, 2, 4, 3].map(k => days[(wd + k) % 7]).find(x => x.open && x.close);
+        d.open = near ? near.open : '11:00';
+        d.close = near ? near.close : '23:00';
+      },
+      copyDay(days, from, targets) {
+        for (const t of targets) {
+          days[t].open = days[from].open;
+          days[t].close = days[from].close;
+          delete days[t].was;
+        }
+      },
+      regularWeek() { return JSON.parse(JSON.stringify(regular)); },
+
+      // --- Date dialog ---
+      // A date's hours without its own setting (its season's or the regular week's).
+      normalFor(f) {
+        const src = f.normal_label !== undefined ? f : calForms[f.day];
+        if (src) return { open: src.normal_open, close: src.normal_close, label: src.normal_label };
+        const day = f.day ? new Date(f.day + 'T12:00') : null;
+        if (!day || isNaN(day)) return { open: '', close: '', label: '' };
+        const r = regular[(day.getDay() + 6) % 7];
+        return { open: r.open, close: r.close, label: r.open && r.close ? `${short(r.open)}–${short(r.close)}` : 'Closed' };
+      },
+      // Custom starts from the date's normal hours.
+      startCustom() {
+        if (this.f.mode !== 'custom' || this.f.open || this.f.close) return;
+        const n = this.normalFor(this.f);
+        this.f.open = n.open;
+        this.f.close = n.close;
       },
       openDate(form) { this.f = { ...blank, ...form }; this.adding = false; this.dlg = true; },
       editDay(iso) { this.openDate(calForms[iso] || { day: iso }); },

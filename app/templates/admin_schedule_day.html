@@ -8,6 +8,7 @@
        roles: {{ dialog_roles | tojson }},
        breakRule: {{ break_rule | tojson }},
        shifts: {{ shift_forms | tojson }},
+       weekStart: {{ week_start_weekday }},
        window: { start: "{{ dp.window_start.strftime('%Y-%m-%dT%H:%M:%S') }}", minutes: {{ window_minutes }} }
      })'>
 

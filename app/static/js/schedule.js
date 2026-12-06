@@ -1,6 +1,7 @@
 /*
  * Admin schedule pages (week roster and day timeline): the add/edit shift
- * dialog, and on the day timeline, dragging bars to move or resize shifts.
+ * dialog (with duplicating a shift and adding it on several days at once),
+ * and on the day timeline, dragging bars to move or resize shifts.
  * Loaded before Alpine (which is deferred), so x-data="scheduleEditor(...)"
  * can find it.
  */
@@ -8,15 +9,22 @@ function scheduleEditor(cfg) {
   const blank = {
     id: '', week: '', employee_id: '', role: '', date: '', start: '16:00', end: '22:00',
     break_minutes: 0, break_time: '', note: '', repeat_until: '', scope: 'one', series: false, name: '',
-    version: '',
+    version: '', also: [],
+  };
+  const isoDate = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const parseDate = iso => {
+    const [y, m, d] = (iso || '').split('-').map(Number);
+    return y && m && d ? new Date(y, m - 1, d) : null;
   };
   return {
     employees: cfg.employees,       // [{id, name, roles: ["Dept||Title", ...]}]
     roles: cfg.roles,               // [{value: "Dept||Title", label}]
     breakRule: cfg.breakRule,       // {enabled, trigger_hours, minutes}
     shifts: cfg.shifts,             // id -> dialog fields
+    weekStart: cfg.weekStart ?? 6,  // weekday the schedule week starts (Monday=0)
     dlg: false,
     f: { ...blank },
+    dupFrom: null,                  // {name, employee_id, date} while duplicating
     breakTouched: false,
     confirmDelete: false,
     copyOpen: false,
@@ -85,11 +93,12 @@ function scheduleEditor(cfg) {
 
     // --- Shift dialog ---
     openAdd(defaults) {
-      this.f = { ...blank, ...defaults };
+      this.f = { ...blank, also: [], ...defaults };
       if (this.f.employee_id && !this.f.role) {
         const emp = this.employees.find(e => e.id === this.f.employee_id);
         if (emp && emp.roles.length) this.f.role = emp.roles[0];
       }
+      this.dupFrom = null;
       this.breakTouched = false;
       this.confirmDelete = false;
       this.autoBreak();
@@ -98,11 +107,67 @@ function scheduleEditor(cfg) {
     },
     openEdit(id) {
       if (!this.shifts[id]) return;
-      this.f = { ...blank, ...this.shifts[id] };
+      this.f = { ...blank, ...this.shifts[id], also: [] };
+      this.dupFrom = null;
       this.breakTouched = true;
       this.confirmDelete = false;
       this.dlg = true;
       this.loadCandidates();
+    },
+    // Turn the open shift into a new one with the same details, to save for
+    // someone else, another day, or (ticking days) several days at once.
+    duplicate() {
+      const src = this.f;
+      this.dupFrom = { name: src.employee_id ? src.name : '', employee_id: src.employee_id,
+                       date: src.date, start: src.start, end: src.end };
+      this.f = { ...src, id: '', week: '', version: '', series: false, scope: 'one', repeat_until: '', also: [] };
+      this.confirmDelete = false;
+      this.loadCandidates();
+    },
+    dupNote() {
+      const d = this.dupFrom;
+      if (!d) return '';
+      const whose = d.name ? `${d.name}'s shift` : 'the open shift';
+      return `A copy of ${whose} on ${this.dayLabel(d.date)}. Change the person or the day, or tick more days, then add it.`;
+    },
+    // The copy would overlap the original for the same person.
+    doubleBooked() {
+      const d = this.dupFrom, f = this.f;
+      if (!d || f.id || !d.employee_id || f.employee_id !== d.employee_id) return false;
+      if (f.date !== d.date && !f.also.includes(d.date)) return false;
+      const s1 = this.toMinutes(d.start), s2 = this.toMinutes(f.start), len = this.lengthMinutes();
+      if (s1 === null || s2 === null || !len) return false;
+      let len1 = this.toMinutes(d.end) - s1;
+      if (len1 <= 0) len1 += 1440;
+      return s1 < s2 + len && s2 < s1 + len1;
+    },
+    // The seven days of the schedule week holding the dialog's date.
+    weekDays() {
+      const day = parseDate(this.f.date);
+      if (!day) return [];
+      const back = ((day.getDay() + 6) % 7 - this.weekStart + 7) % 7;   // getDay(): Sunday=0
+      const first = new Date(day.getFullYear(), day.getMonth(), day.getDate() - back);
+      return Array.from({ length: 7 }, (_, i) => {
+        const d = new Date(first.getFullYear(), first.getMonth(), first.getDate() + i);
+        return { iso: isoDate(d), label: d.toLocaleDateString('en-CA', { weekday: 'short' }) + ' ' + d.getDate() };
+      });
+    },
+    toggleAlso(iso) {
+      const i = this.f.also.indexOf(iso);
+      if (i >= 0) this.f.also.splice(i, 1); else this.f.also.push(iso);
+    },
+    // After the date changes: keep only extra days in its week, not the date itself.
+    syncAlso() {
+      const week = this.weekDays().map(d => d.iso);
+      this.f.also = this.f.also.filter(d => d !== this.f.date && week.includes(d));
+    },
+    dayLabel(iso) {
+      const d = parseDate(iso);
+      return d ? d.toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
+    },
+    // Minutes into the shift a break can start and still end inside it.
+    breakRoom() {
+      return Math.max(0, this.lengthMinutes() - (Number(this.f.break_minutes) || 0) + 1);
     },
     // Who can work the shift as it stands, best first (refetched as it changes).
     loadCandidates() {
@@ -216,10 +281,12 @@ function scheduleEditor(cfg) {
       if (!d) return;
       const dx = ev.clientX - d.x0;
       if (Math.abs(dx) > 3) d.moved = true;
-      const delta = Math.round(dx / d.pxPerMin / 15) * 15;
-      if (d.mode === 'move') { d.start = d.origStart + delta; d.end = d.origEnd + delta; }
-      else if (d.mode === 'start') { d.start = Math.min(d.origStart + delta, d.origEnd - 15); }
-      else { d.end = Math.max(d.origEnd + delta, d.origStart + 15); }
+      if (!d.moved) return;
+      // Snap to quarter hours on the clock (the window starts on the hour).
+      const raw = dx / d.pxPerMin, snap = m => Math.round(m / 15) * 15;
+      if (d.mode === 'move') { d.start = snap(d.origStart + raw); d.end = d.start + (d.origEnd - d.origStart); }
+      else if (d.mode === 'start') { d.start = Math.min(snap(d.origStart + raw), d.origEnd - 15); }
+      else { d.end = Math.max(snap(d.origEnd + raw), d.origStart + 15); }
     },
     async endDrag() {
       const d = this.drag;

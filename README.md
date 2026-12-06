@@ -96,7 +96,15 @@ payroll export.
   (Christmas Eve, events): normal hours, closed, or custom hours, and which
   weekday's staffing to use ("staff Family Day like a Saturday"). Shown on a
   calendar. Kept separate from the automatic clock-out time; they lay out the
-  schedule and staffing needs and don't affect clocking or payroll.
+  schedule and staffing needs and don't affect clocking or payroll. Each day
+  has a **Closed** box and **Copy to…** other days (all, Mon–Fri, Sat–Sun); a
+  season can start from the regular week, and a date's Custom hours start from
+  its normal hours.
+- **Quick time entry**: every schedule time field takes a typed time (`4`,
+  `4:30p`, `1630`, `noon`) or one picked from a list, rounded to 15 minutes. An
+  end time's list starts after the start and shows the length ("10:00 PM ·
+  6h"), and a bare `11` after a 4 PM start means 11 PM. Arrow keys step 15
+  minutes. Actual clock-in/out times aren't rounded.
 - **Staffing needs** (Admin > Schedule > Staffing needs): the standard shifts
   and how many people each needs on each weekday, with times that can follow
   opening or closing ("6p to closing + 30m") so season and holiday hours move
@@ -145,9 +153,13 @@ payroll export.
   and published shifts that no longer work.
 - **Editing the week faster**: drag a shift to another day or person (hold Ctrl
   to copy), drop it on another shift to swap the people, or Shift-click to
-  select several and make them open, assign them, move them a day, or delete
-  them. Copy forward, templates, rotations, series edits and bulk actions keep
-  the draft as it was: **Restore previous draft** puts it back.
+  select several and make them open, assign them, move them a day,
+  **duplicate** them (to the next day, the day before or next week), or delete
+  them. A new shift can be added on several days of the week at once, and an
+  existing one **duplicated** from its dialog (warning if the copy would
+  double-book the same person). Copy forward, templates, rotations, series
+  edits and bulk actions keep the draft as it was: **Restore previous draft**
+  puts it back.
 - **Templates** (Schedule > Templates): edit a template's shifts directly, and
   apply a **rotation** of 2–4 templates in turn (Week A / Week B).
 - **History and printing**: each week keeps its last 10 published versions,

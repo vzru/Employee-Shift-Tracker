@@ -1,11 +1,13 @@
-{#- Add / edit a scheduled shift. Used inside x-data="scheduleEditor(...)"
+{#- Add / edit / duplicate a scheduled shift. Used inside x-data="scheduleEditor(...)"
     (static/js/schedule.js) on the week and day pages; expects return_to. -#}
+{% from "_time_input.html" import time_input %}
 <div x-show="dlg" x-cloak
      class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
      @keydown.escape.window="dlg = false">
   <div class="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" @click.outside="dlg = false">
-    <h2 class="text-lg font-semibold text-slate-900" x-text="f.id ? 'Edit shift' : 'Add shift'"></h2>
+    <h2 class="text-lg font-semibold text-slate-900" x-text="f.id ? 'Edit shift' : (dupFrom ? 'Duplicate shift' : 'Add shift')"></h2>
     <p class="text-sm text-slate-500" x-show="f.id" x-text="f.name"></p>
+    <p class="text-sm text-slate-500" x-show="dupFrom" x-cloak x-text="dupNote()"></p>
 
     <form method="post" action="/admin/schedule/shift/save" class="mt-4 space-y-4">
       <input type="hidden" name="return_to" value="{{ return_to }}">
@@ -39,24 +41,45 @@
       <div class="grid gap-3 sm:grid-cols-3">
         <label class="block">
           <span class="text-xs font-medium text-slate-500">Date</span>
-          <input type="date" name="day" x-model="f.date" required @change="loadCandidates()"
+          <input type="date" name="day" x-model="f.date" required @change="syncAlso(); loadCandidates()"
                  class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
         </label>
         <label class="block">
           <span class="text-xs font-medium text-slate-500">Start</span>
-          <input type="time" name="start" step="900" x-model="f.start" @input="autoBreak(); loadCandidates()" required
-                 class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+          {{ time_input(model="f.start", name="start", required=True, label="Start time",
+                        on_change="autoBreak(); loadCandidates()", width="mt-1 block w-full", pad="px-2 py-1.5 text-sm") }}
         </label>
         <label class="block">
           <span class="text-xs font-medium text-slate-500">End</span>
-          <input type="time" name="end" step="900" x-model="f.end" @input="autoBreak(); loadCandidates()" required
-                 class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+          {{ time_input(model="f.end", name="end", required=True, rel="f.start", label="End time",
+                        on_change="autoBreak(); loadCandidates()", width="mt-1 block w-full", pad="px-2 py-1.5 text-sm") }}
         </label>
       </div>
       <p class="-mt-2 text-xs text-slate-500">
         <span x-text="lengthLabel()"></span>
         <span x-show="endsNextDay()" class="font-medium text-indigo-700"> · ends the next morning</span>
       </p>
+
+      <div x-show="!f.id && f.date">
+        <span class="text-xs font-medium text-slate-500">Also add it on</span>
+        <div class="mt-1 flex flex-wrap gap-1.5" role="group" aria-label="Also add it on">
+          <template x-for="d in weekDays()" :key="d.iso">
+            <button type="button" @click="toggleAlso(d.iso)" :disabled="d.iso === f.date"
+                    :aria-pressed="d.iso === f.date || f.also.includes(d.iso)"
+                    :title="d.iso === f.date ? 'The shift\'s date' : ''"
+                    class="rounded-full border px-2.5 py-0.5 text-xs tabular-nums disabled:cursor-default"
+                    :class="d.iso === f.date ? 'border-indigo-600 bg-indigo-600 text-white'
+                           : f.also.includes(d.iso) ? 'border-indigo-400 bg-indigo-100 font-medium text-indigo-800'
+                           : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'"
+                    x-text="d.label"></button>
+          </template>
+        </div>
+        <template x-for="d in f.also" :key="d"><input type="hidden" name="also" :value="d"></template>
+        <p x-show="f.also.length" class="mt-1 text-xs text-slate-500"
+           x-text="'Adds the same shift on ' + (f.also.length + 1) + ' days. Each one is its own shift afterwards.'"></p>
+      </div>
+      <p x-show="doubleBooked()" x-cloak class="-mt-1 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800"
+         x-text="'This overlaps the original, so ' + (dupFrom ? dupFrom.name : '') + ' would be double-booked. Choose someone else, another day or other times.'"></p>
 
       <div x-show="f.role && (cands.length || candLoading)" class="rounded-lg border border-slate-200">
         <div class="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-500">
@@ -90,8 +113,8 @@
         </label>
         <label class="block" x-show="Number(f.break_minutes) > 0">
           <span class="text-xs font-medium text-slate-500">Break starts</span>
-          <input type="time" name="break_time" step="900" x-model="f.break_time"
-                 class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
+          {{ time_input(model="f.break_time", name="break_time", rel="f.start", limit="breakRoom()", suffix=" in",
+                        label="Break starts", width="mt-1 block w-full", pad="px-2 py-1.5 text-sm") }}
           <span class="mt-0.5 block text-[11px] text-slate-400">Blank: Plan breaks picks it</span>
         </label>
         <label class="block" :class="Number(f.break_minutes) > 0 ? 'sm:col-span-2' : 'sm:col-span-3'">
@@ -126,11 +149,14 @@
                   x-text="f.series && f.scope === 'following' ? 'Delete this and later repeats' : 'Delete shift'"></button>
         </div>
         <div class="flex gap-2">
+          <button type="button" x-show="f.id" @click="duplicate()"
+                  title="Start a new shift with these details, e.g. for someone else or another day"
+                  class="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">Duplicate</button>
           <button type="button" @click="dlg = false"
                   class="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100">Cancel</button>
           <button type="submit"
                   class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
-                  x-text="f.id ? 'Save' : 'Add shift'"></button>
+                  x-text="f.id ? 'Save' : (f.also.length ? 'Add ' + (f.also.length + 1) + ' shifts' : 'Add shift')"></button>
         </div>
       </div>
     </form>

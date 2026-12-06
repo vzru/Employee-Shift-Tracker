@@ -80,6 +80,13 @@ def season_for(day: date, bh: BusinessHours) -> Optional[Season]:
     return max(covering, key=lambda s: s.start) if covering else None
 
 
+def normal_day(day: date, settings: Settings, bh: BusinessHours) -> OpenHoursDay:
+    """A date's hours before any holiday or special-date setting: its
+    season's, else the regular week's."""
+    season = season_for(day, bh)
+    return season.days[day.weekday()] if season else settings.open_hours.days[day.weekday()]
+
+
 def day_hours(day: date, settings: Settings, bh: Optional[BusinessHours] = None,
               holidays: Optional[dict[date, str]] = None) -> DayHours:
     """Resolve one date's open hours. Pass ``bh``/``holidays`` when resolving
@@ -89,7 +96,7 @@ def day_hours(day: date, settings: Settings, bh: Optional[BusinessHours] = None,
         holidays = dict(payroll.ontario_public_holidays(day.year))
     holiday = holidays.get(day)
     season = season_for(day, bh)
-    base = season.days[day.weekday()] if season else settings.open_hours.days[day.weekday()]
+    base = normal_day(day, settings, bh)
     kind, source = ("season", season.name) if season else ("regular", "Regular hours")
     o, c = _times(day, base)
 

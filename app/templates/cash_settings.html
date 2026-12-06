@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_time_input.html" import time_input %}
 {% block title %}Cash settings{% endblock %}
 {% block content %}
 <script src="/static/js/cash.js"></script>
@@ -20,7 +21,8 @@
     <div class="mt-4 grid gap-5 sm:grid-cols-3">
       <label class="block">
         <span class="text-sm font-medium text-slate-700">Business day cutoff</span>
-        <input type="time" x-model="f.day_cutoff" class="mt-1 block w-36 {{ input }}" :class="err('day_cutoff') ? 'border-red-500' : 'border-slate-300'">
+        {{ time_input(model="f.day_cutoff", required=True, near="05:00", invalid="err('day_cutoff')", label="Business day cutoff",
+                      width="mt-1 block w-36") }}
         <span class="mt-1 block text-xs text-slate-500">Before this time it's still the previous business date (closing after midnight).</span>
         <span x-show="err('day_cutoff')" x-text="err('day_cutoff')" class="text-xs text-red-700"></span>
       </label>

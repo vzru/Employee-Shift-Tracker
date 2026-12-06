@@ -7,7 +7,9 @@
   <link rel="icon" href="/static/favicon.ico">
   <!-- Built Tailwind stylesheet (produced by the standalone Tailwind CLI). -->
   <link rel="stylesheet" href="/static/css/tailwind.css">
-  <!-- Vendored Alpine.js (offline, no CDN). defer so it runs after DOM parse. -->
+  <!-- Vendored Alpine.js (offline, no CDN). defer so it runs after DOM parse.
+       The time picker first: deferred scripts run in order. -->
+  <script defer src="/static/js/timepick.js"></script>
   <script defer src="/static/js/alpine.min.js"></script>
 </head>
 <body class="h-full bg-slate-100 text-slate-800">

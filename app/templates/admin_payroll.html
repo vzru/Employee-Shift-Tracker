@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_time_input.html" import time_input %}
 {% block title %}{{ 'Payroll export' if show_pay else 'Payroll hours' }}{% endblock %}
 {% block flash_err %}{% endblock %}
 {% block content %}
@@ -28,14 +29,14 @@
     <span class="text-sm font-medium text-slate-700">From</span>
     <div class="mt-1 flex gap-2">
       <input type="date" x-model="startDate" required aria-label="Start date" class="rounded-lg border border-slate-300 px-3 py-2">
-      <input type="time" x-model="startTime" required aria-label="Start time" class="rounded-lg border border-slate-300 px-3 py-2">
+      {{ time_input(model="startTime", required=True, near="00:00", label="Start time", width="inline-block w-28", pad="px-3 py-2") }}
     </div>
   </div>
   <div>
     <span class="text-sm font-medium text-slate-700">Up to (not including)</span>
     <div class="mt-1 flex gap-2">
       <input type="date" x-model="endDate" required aria-label="End date" class="rounded-lg border border-slate-300 px-3 py-2">
-      <input type="time" x-model="endTime" required aria-label="End time" class="rounded-lg border border-slate-300 px-3 py-2">
+      {{ time_input(model="endTime", required=True, near="00:00", label="End time", width="inline-block w-28", pad="px-3 py-2") }}
     </div>
   </div>
   <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Preview</button>

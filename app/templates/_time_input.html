@@ -1,0 +1,53 @@
+{#- A time field: type a time ("4", "4:30p", "1630", "noon") or pick one from
+    the list; it rounds to the nearest 15 minutes. See static/js/timepick.js.
+
+    model       Alpine expression it's bound to (x-model), e.g. "f.start"
+    name        form field name (a hidden input carries "HH:MM"); or
+    name_expr   an Alpine expression for the name
+    value       starting value when there's no model
+    required    True, or required_expr: an Alpine expression
+    rel         Alpine expression for the time this one is measured from (an
+                end time's start): the list starts after it and shows lengths
+    limit       Alpine expression: how many minutes after rel the list goes
+    suffix      text after each length in the list, e.g. " in"
+    near        "HH:MM" the field is usually near: decides AM or PM for a
+                typed "4" (default 12:30 PM) and where an empty list opens
+    on_change   Alpine statement run after the value changes
+    invalid     Alpine expression that turns the border red
+    label       aria-label
+    width       classes for the box's width and display
+    pad         padding classes for the text box -#}
+{% macro time_input(model=None, name=None, name_expr=None, value="", required=False, required_expr=None,
+                    rel=None, limit=None, suffix="", near="", on_change=None, invalid=None, label="",
+                    width="inline-block w-24", pad="px-2 py-1.5", placeholder="") -%}
+<span class="{{ width }}"
+      x-data='timePick({{ {"value": value or "", "blank": not required, "suffix": suffix, "near": near} | tojson }})'
+      {%- if model %} x-modelable="tpValue" x-model="{{ model }}"{% endif %}
+      {%- if rel %} x-effect="tpRel = ({{ rel }}) || ''{% if limit %}; tpLimit = Number({{ limit }}) || 0{% endif %}"{% endif %}
+      {%- if on_change %} @time-change="{{ on_change }}"{% endif %}>
+  {%- if name %}<input type="hidden" name="{{ name }}" :value="tpValue">
+  {%- elif name_expr %}<input type="hidden" :name="{{ name_expr }}" :value="tpValue">{% endif %}
+  <input type="text" x-ref="tpInput" x-model="tpText" autocomplete="off" spellcheck="false"
+         role="combobox" aria-autocomplete="list" :aria-expanded="tpOpen" :aria-controls="tpId"
+         :aria-activedescendant="tpOpen && tpHi >= 0 ? tpId + '-' + tpHi : null"
+         {%- if label %} aria-label="{{ label }}"{% endif %}
+         {%- if required %} required{% elif required_expr %} :required="{{ required_expr }}"{% endif %}
+         placeholder="{{ placeholder or ('e.g. 4:30p' if required or required_expr else '—') }}"
+         title="Type a time like 4, 4:30p or 1630, or pick one. Rounds to 15 minutes."
+         @focus="tpFocus()" @click="tpShow()" @blur="tpBlur()" @input="tpTyped()" @keydown="tpKey($event)"
+         class="block w-full rounded-lg border bg-white {{ pad }} tabular-nums"
+         :class="[{% if invalid %}({{ invalid }}) ? 'border-red-500' : {% endif %}'border-slate-300', tpBad ? 'ring-2 ring-red-300' : '']">
+  <ul x-ref="tpList" x-show="tpOpen" x-cloak :id="tpId" role="listbox" :style="tpPos" @mousedown.prevent
+      class="fixed z-50 w-max overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg">
+    <template x-for="(o, i) in (tpOpen ? tpOptions() : [])" :key="o.v">
+      <li role="option" :id="tpId + '-' + i" :data-i="i" :aria-selected="o.v === tpValue"
+          @click.prevent="tpPick(o.v)" @mousemove="tpHi = i"
+          class="flex cursor-pointer items-baseline justify-between gap-4 whitespace-nowrap px-3 py-1 tabular-nums"
+          :class="i === tpHi ? 'bg-indigo-600 text-white' : (o.v === tpValue ? 'font-semibold text-indigo-700' : 'text-slate-700')">
+        <span x-text="o.label"></span>
+        <span x-show="o.note" x-text="o.note" class="text-xs" :class="i === tpHi ? 'text-indigo-100' : 'text-slate-400'"></span>
+      </li>
+    </template>
+  </ul>
+</span>
+{%- endmacro %}

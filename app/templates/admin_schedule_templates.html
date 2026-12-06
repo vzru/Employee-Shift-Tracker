@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_time_input.html" import time_input %}
 {% block title %}Schedule templates{% endblock %}
 {% block content %}
 <h1 class="text-2xl font-bold text-slate-900">Templates</h1>
@@ -46,8 +47,8 @@
               <tr>
                 <td class="py-1 pr-2"><select x-model.number="r.day" class="rounded-lg border border-slate-300 px-1.5 py-1">
                   {% for n in day_names %}<option value="{{ loop.index0 }}">{{ n[:3] }}</option>{% endfor %}</select></td>
-                <td class="py-1 pr-2"><input type="time" step="900" x-model="r.start" class="rounded-lg border border-slate-300 px-1.5 py-1"></td>
-                <td class="py-1 pr-2"><input type="time" step="900" x-model="r.end" class="rounded-lg border border-slate-300 px-1.5 py-1"></td>
+                <td class="py-1 pr-2">{{ time_input(model="r.start", required=True, label="Start", pad="px-1.5 py-1") }}</td>
+                <td class="py-1 pr-2">{{ time_input(model="r.end", required=True, rel="r.start", label="End", pad="px-1.5 py-1") }}</td>
                 <td class="py-1 pr-2"><select x-model="r.role" class="w-44 rounded-lg border border-slate-300 px-1.5 py-1">
                   {% for role in roles %}<option value="{{ role.value }}">{{ role.label }}</option>{% endfor %}</select></td>
                 <td class="py-1 pr-2"><select x-model="r.employee_id" class="w-40 rounded-lg border border-slate-300 px-1.5 py-1">

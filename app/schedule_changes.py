@@ -189,11 +189,13 @@ def swap_shifts(week: date, id_a: str, id_b: str, employees: list[Employee]) -> 
 def bulk_change(week: date, shift_ids: list[str], action: str, employees: list[Employee],
                 employee_id: str = "", days: int = 0, wsw: int = 6) -> tuple[int, int]:
     """Apply one action to several shifts of a week: "open" (unassign),
-    "assign" (to ``employee_id``, where they hold the role), "delete", or
-    "shift" (move ``days`` earlier/later). Keeps the previous draft. Returns
-    (changed, skipped)."""
+    "assign" (to ``employee_id``, where they hold the role), "delete",
+    "shift" (move ``days`` earlier/later) or "copy" (add a copy ``days``
+    earlier/later). Keeps the previous draft of every week it changes.
+    Returns (changed, skipped)."""
     ids = set(shift_ids)
-    snapshot(week, f"the bulk {action}")
+    label = "the bulk copy" if action == "copy" else f"the bulk {action}"
+    snapshot(week, label)
     e = next((x for x in employees if x.id == employee_id), None)
     done, skipped, moving = [], [], []
 
@@ -214,10 +216,16 @@ def bulk_change(week: date, shift_ids: list[str], action: str, employees: list[E
                     keep.append(s)
                     continue
                 s.employee_id = e.id
-            elif action == "shift":
-                moving.append(s.model_copy(update={
+            elif action in ("shift", "copy"):
+                moved = s.model_copy(update={
                     "start": to_iso(parse_iso(s.start) + timedelta(days=days)),
-                    "end": to_iso(parse_iso(s.end) + timedelta(days=days))}))
+                    "end": to_iso(parse_iso(s.end) + timedelta(days=days))})
+                if action == "copy":
+                    # A one-off copy: its own id, not part of a weekly series.
+                    moving.append(moved.model_copy(update={"id": repo.new_id(), "series_id": None}))
+                    keep.append(s)
+                else:
+                    moving.append(moved)
                 done.append(s.id)
                 continue
             done.append(s.id)
@@ -226,5 +234,8 @@ def bulk_change(week: date, shift_ids: list[str], action: str, employees: list[E
     with storage.locked():
         _update_week(week, change)
         if moving:
+            # Shifts landing in a neighbouring week: keep its draft too.
+            for other in {week_start_for(parse_iso(s.start), wsw) for s in moving} - {week}:
+                snapshot(other, label)
             add_shifts(moving, wsw)
     return len(done), len(skipped)

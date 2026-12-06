@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_time_input.html" import time_input %}
 {% block title %}Availability & time off{% endblock %}
 {% block content %}
 <div x-data="availabilityPage()">
@@ -122,9 +123,10 @@
         </select>
         <template x-if="a.days[{{ wd }}].mode === 'between'">
           <span class="flex items-center gap-1.5">
-            <input type="time" step="900" name="start_{{ wd }}" x-model="a.days[{{ wd }}].start" required class="rounded-lg border border-slate-300 px-2 py-1.5">
+            {{ time_input(model="a.days[" ~ wd ~ "].start", name="start_" ~ wd, required=True, label=weekdays[wd] ~ " from") }}
             <span class="text-slate-400">to</span>
-            <input type="time" step="900" name="end_{{ wd }}" x-model="a.days[{{ wd }}].end" required class="rounded-lg border border-slate-300 px-2 py-1.5">
+            {{ time_input(model="a.days[" ~ wd ~ "].end", name="end_" ~ wd, required=True,
+                          rel="a.days[" ~ wd ~ "].start", label=weekdays[wd] ~ " until") }}
           </span>
         </template>
       </div>
@@ -172,9 +174,9 @@
         <label class="block"><span class="text-xs font-medium text-slate-500">To (inclusive)</span>
           <input type="date" name="end" x-model="t.end" :min="t.start" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5"></label>
         <label class="block"><span class="text-xs font-medium text-slate-500">Starting at (optional)</span>
-          <input type="time" step="900" name="start_time" x-model="t.start_time" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5"></label>
+          {{ time_input(model="t.start_time", name="start_time", label="Starting at", width="mt-1 block w-full") }}</label>
         <label class="block"><span class="text-xs font-medium text-slate-500">Back at (optional)</span>
-          <input type="time" step="900" name="end_time" x-model="t.end_time" class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5"></label>
+          {{ time_input(model="t.end_time", name="end_time", label="Back at", width="mt-1 block w-full") }}</label>
       </div>
       <p class="-mt-1 text-xs text-slate-500">Leave the times blank for whole days. "Starting at" applies to the first day, "Back at" to the last.</p>
       <label class="block"><span class="text-xs font-medium text-slate-500">Reason (optional)</span>

@@ -65,6 +65,7 @@ def _editor_context(settings, employees, wp: schedule.WeekPlan) -> dict:
                        "minutes": b.duration_minutes},
         "shift_forms": {p.id: p.to_form() for p in wp.shifts},
         "dept_color": schedule.department_colors(settings, employees, wp.departments),
+        "week_start_weekday": settings.overtime.week_start_weekday,
     }
 
 
@@ -197,10 +198,12 @@ def shift_save(
     repeat_until: str = Form(""),
     scope: str = Form("one"),
     version: str = Form(""),
+    also: list[str] = Form([]),
     _: str = Depends(require_staff),
 ):
-    """Create a shift (optionally repeating weekly) or edit one — or, for a
-    repeating shift with scope "following", it and the later repeats."""
+    """Create a shift — also on the ``also`` dates, and optionally repeating
+    weekly — or edit one, or, for a repeating shift with scope "following",
+    it and the later repeats."""
     settings = repo.load_settings()
     wsw = settings.overtime.week_start_weekday
     department, _sep, role_title = role.partition("||")
@@ -250,19 +253,37 @@ def shift_save(
         until = _parse_date(repeat_until)
         if repeat_until and (until is None or until < shift_day):
             return _back(return_to, err="Repeat-until must be on or after the shift's date.")
-        count = 1
-        if until:
-            count = min((until - shift_day).days // 7 + 1, schedule.MAX_REPEAT_WEEKS)
-        series = repo.new_id() if count > 1 else None
-        new = [ScheduledShift(id=repo.new_id(), series_id=series,
-                              start=to_iso(st + timedelta(weeks=k)),
-                              end=to_iso(en + timedelta(weeks=k)), **fields)
-               for k in range(count)]
+        days = [shift_day]
+        for value in also:
+            extra = _parse_date(value)
+            if extra is None:
+                return _back(return_to, err="One of the extra days isn't a date.")
+            if extra not in days:
+                days.append(extra)
+        if len(days) > 7:
+            return _back(return_to, err="Add a shift on up to 7 days at a time.")
+        new = []
+        for d in sorted(days):
+            d_st, d_en = schedule.build_times(d, start, end)
+            # Each day repeats weekly on its own, as its own series.
+            count = max(1, min((until - d).days // 7 + 1, schedule.MAX_REPEAT_WEEKS)) if until else 1
+            series = repo.new_id() if count > 1 else None
+            new += [ScheduledShift(id=repo.new_id(), series_id=series,
+                                   start=to_iso(d_st + timedelta(weeks=k)),
+                                   end=to_iso(d_en + timedelta(weeks=k)), **fields)
+                    for k in range(count)]
         schedule.add_shifts(new, wsw)
         audit.log("schedule_shift_added", "admin", shift_ids=[s.id for s in new],
                   employee_id=emp_id, department=department, role_title=role_title,
-                  start=new[0].start, end=new[0].end, repeats=count)
-        return _back(return_to, ok="Shift added" if count == 1 else f"{count} weekly shifts added")
+                  start=new[0].start, end=new[0].end, days=[d.isoformat() for d in sorted(days)],
+                  repeat_until=until.isoformat() if until else None)
+        if len(new) == 1:
+            msg = "Shift added"
+        elif len(days) == 1:
+            msg = f"{len(new)} weekly shifts added"
+        else:
+            msg = f"{len(new)} shifts added"
+        return _back(return_to, ok=msg)
 
     old_week = _parse_date(week)
     old = schedule.find_shift(old_week, shift_id) if old_week else None
@@ -577,23 +598,31 @@ def shift_swap(request: Request, week: str = Form(...), a: str = Form(...), b: s
 @router.post("/bulk")
 def bulk(request: Request, week: str = Form(...), shift_ids: list[str] = Form([]),
          action: str = Form(...), employee_id: str = Form(""), days: int = Form(0),
-         return_to: str = Form("/admin/schedule"), _: str = Depends(require_staff)):
+         copy_days: int = Form(1), return_to: str = Form("/admin/schedule"),
+         _: str = Depends(require_staff)):
     """One action on the shifts selected on the week view."""
     settings = repo.load_settings()
     ws = _parse_date(week)
     if action in ("earlier", "later"):
         action, days = "shift", (-1 if action == "earlier" else 1)
-    if ws is None or not shift_ids or action not in ("open", "assign", "delete", "shift"):
+    elif action == "copy":
+        days = copy_days
+    if ws is None or not shift_ids or action not in ("open", "assign", "delete", "shift", "copy"):
         return _back(return_to, err="Select some shifts and an action.")
-    if action == "shift" and days not in (-7, -1, 1, 7):
-        return _back(return_to, err="Move by a day or a week.")
+    if action in ("shift", "copy") and days not in (-7, -1, 1, 7):
+        return _back(return_to, err="Move or duplicate by a day or a week.")
     if action == "assign" and not employee_id:
         return _back(return_to, err="Choose who to assign them to.")
     done, skipped = schedule_changes.bulk_change(ws, shift_ids, action, repo.load_employees(),
                                          employee_id, days, settings.overtime.week_start_weekday)
     audit.log("schedule_bulk_change", "admin", week=ws.isoformat(), bulk_action=action,
               shift_ids=shift_ids, employee_id=employee_id or None, days=days, done=done)
-    verbs = {"open": "made open", "assign": "assigned", "delete": "deleted", "shift": "moved"}
+    if action == "copy" and days in (-7, 7):
+        which = "next" if days > 0 else "last"
+        return _back(return_to, ok=f"{done} shift(s) duplicated into {which} week. "
+                                   f"Restore that week's previous draft to undo.")
+    verbs = {"open": "made open", "assign": "assigned", "delete": "deleted", "shift": "moved",
+             "copy": "duplicated"}
     msg = f"{done} shift(s) {verbs[action]}"
     if skipped:
         msg += f"; {skipped} skipped (they don't hold that role)"
