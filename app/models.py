@@ -121,6 +121,12 @@ class Shift(BaseModel):
     # recorded clock_out is when the app happened to notice, not necessarily
     # when the employee actually left. Flagged in the admin Shifts page.
     auto_clocked_out: bool = False
+    # True once someone has changed the shift by hand after it was recorded
+    # (its times or its break, on the Shifts or Attendance page). Never
+    # cleared: the shift's times are no longer exactly what the clock
+    # recorded. Flagged in the admin Shifts page; the audit log keeps the
+    # times it had before.
+    edited: bool = False
     # Soft delete: a voided shift is KEPT on disk for the historical record but
     # treated as if removed everywhere operational — excluded from payroll and
     # the Shifts-page summary, ignored by clock-state/auto-clockout logic. An

@@ -166,9 +166,13 @@
         <td class="px-4 py-3 text-right text-slate-700">{{ '%.2f'|format(a.total_hours) }}</td>
         <td class="px-4 py-3 text-right text-slate-700">{{ a.shift_count }}</td>
         <td class="px-4 py-3 text-xs">
+          <div class="flex flex-wrap gap-x-3 gap-y-1">
           {% if a.working_count %}<span class="text-emerald-700">Clocked in now</span>{% endif %}
           {% if a.open_count %}<span class="text-amber-700">{{ a.open_count }} not clocked out</span>{% endif %}
-          {% if a.voided_count %}<span class="ml-1 text-slate-400">{{ a.voided_count }} voided</span>{% endif %}
+          {% if a.auto_count %}<span class="text-amber-700" title="Closed automatically, not by the employee — verify the real end time">{{ a.auto_count }} auto clock-out{{ 's' if a.auto_count != 1 }}</span>{% endif %}
+          {% if a.edited_count %}<span class="text-sky-700" title="Times or break changed by hand after the shift was recorded">{{ a.edited_count }} edited</span>{% endif %}
+          {% if a.voided_count %}<span class="text-slate-400">{{ a.voided_count }} voided</span>{% endif %}
+          </div>
         </td>
         <td class="px-4 py-3 text-right">
           <button @click="openDetails('{{ a.employee_id }}')" class="text-indigo-600 hover:underline">View details</button>
@@ -224,6 +228,9 @@
                   <span x-show="!s.voided && !s.open && s.auto_clocked_out"
                         class="ml-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800"
                         title="Closed automatically (at a scheduled closing time, or after being left open too long) — verify the real end time">Auto clock-out</span>
+                  <span x-show="!s.voided && s.edited"
+                        class="ml-1 inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-800"
+                        title="Times or break changed by hand after the shift was recorded">Edited</span>
                 </td>
               </template>
               <template x-if="editingShiftId !== s.id">

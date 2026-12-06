@@ -470,6 +470,44 @@ class TestShiftEdits:
         repo.set_shift_voided(ws, sid, False)
         assert next(s for s in repo.load_week_shifts(ws) if s.id == sid).voided is False
 
+    def test_edited_mark_is_set_and_never_cleared(self, make_employee, make_shift, settings_writer):
+        settings_writer()
+        make_employee()
+        sid = make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
+        ws = date(2026, 6, 28)
+        assert next(s for s in repo.load_week_shifts(ws) if s.id == sid).edited is False
+        repo.update_shift(ws, sid, "2026-06-29T09:00:00", "2026-06-29T12:00:00", edited=True)
+        assert next(s for s in repo.load_week_shifts(ws) if s.id == sid).edited is True
+        repo.update_shift(ws, sid, "2026-06-29T09:00:00", "2026-06-29T12:00:00")
+        assert next(s for s in repo.load_week_shifts(ws) if s.id == sid).edited is True
+
+    def test_mark_edited_from_audit(self, data_dir, make_employee, make_shift, settings_writer):
+        # Shifts edited before shifts kept their own mark: the audit log says.
+        settings_writer()
+        make_employee()
+        a = make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
+        b = make_shift("2026-07-07T09:00:00", "2026-07-07T17:00:00")   # the next week
+        c = make_shift("2026-06-30T09:00:00", "2026-06-30T17:00:00")   # never edited
+        lines = [
+            {"ts": "2026-07-01T10:00:00", "action": "shift_edited", "actor": "admin",
+             "shift_id": a, "changes": {"clock_out": ["x", "y"]}},
+            {"ts": "2026-07-08T10:00:00", "action": "shift_edited", "actor": "admin",
+             "shift_id": b, "changes": {"break_override": [None, 0]}},
+            {"ts": "2026-07-08T10:00:00", "action": "shift_voided", "actor": "admin",
+             "shift_id": c},
+        ]
+        (data_dir / "audit.log").write_text(
+            "\n".join(json.dumps(x) for x in lines) + "\nnot json \"shift_edited\"\n",
+            encoding="utf-8")
+        assert repo.mark_edited_from_audit() == 2
+        edited = {s.id: s.edited for ws in (date(2026, 6, 28), date(2026, 7, 5))
+                  for s in repo.load_week_shifts(ws)}
+        assert edited == {a: True, b: True, c: False}
+        assert repo.mark_edited_from_audit() == 0   # nothing left on the next start
+
+    def test_mark_edited_from_audit_without_a_log(self, data_dir):
+        assert repo.mark_edited_from_audit() == 0
+
 
 class TestBreakOverrides:
     def test_set_and_load(self, make_employee, make_shift, settings_writer):

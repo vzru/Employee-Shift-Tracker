@@ -179,6 +179,41 @@ class TestShifts:
         s = next(s for s in repo.load_week_shifts(__import__("datetime").date(2026, 6, 28)) if s.id == sid)
         assert s.hours == 3.0
 
+    def test_edits_are_flagged(self, admin_client, make_employee, make_shift):
+        from datetime import date as _date
+        make_employee()
+        a = make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
+        b = make_shift("2026-06-30T09:00:00", "2026-06-30T17:00:00")
+        c = make_shift("2026-07-01T09:00:00", "2026-07-01T17:00:00")
+        base = {"week_start": "2026-06-28", "clock_in": "2026-06-29T09:00",
+                "clock_out": "2026-06-29T17:00"}
+        # Saved without a change: not an edit.
+        admin_client.post("/admin/shifts/edit", data={**base, "shift_id": a})
+        # A new clock-out, and (on another shift) only a break override.
+        admin_client.post("/admin/shifts/edit", data={
+            **base, "shift_id": b, "clock_in": "2026-06-30T09:00", "clock_out": "2026-06-30T15:00"})
+        admin_client.post("/admin/shifts/edit", data={
+            **base, "shift_id": c, "clock_in": "2026-07-01T09:00", "clock_out": "2026-07-01T17:00",
+            "break_override": "0"})
+        edited = {s.id: s.edited for s in repo.load_week_shifts(_date(2026, 6, 28))}
+        assert edited == {a: False, b: True, c: True}
+        html = admin_client.get("/admin/shifts?week_start=2026-06-28").text
+        assert "2 edited" in html
+        assert '"edited": true' in html     # the details popup's badge
+
+    def test_auto_clock_outs_are_flagged(self, admin_client, make_employee, make_shift):
+        make_employee()
+        make_employee(emp_id="e2", first="Sam", last="Lee")
+        make_shift("2026-06-29T09:00:00", "2026-06-30T09:00:00", auto_clocked_out=True)
+        make_shift("2026-07-01T09:00:00", "2026-07-02T09:00:00", auto_clocked_out=True)
+        make_shift("2026-06-29T09:00:00", "2026-06-30T09:00:00", emp_id="e2",
+                   auto_clocked_out=True)
+        make_shift("2026-07-01T09:00:00", "2026-07-02T09:00:00", emp_id="e2",
+                   auto_clocked_out=True, voided=True)   # voided: not counted
+        html = admin_client.get("/admin/shifts?week_start=2026-06-28").text
+        assert "2 auto clock-outs" in html
+        assert "1 auto clock-out<" in html
+
     def test_edit_bad_week_is_friendly(self, admin_client):
         r = admin_client.post("/admin/shifts/edit", data={
             "week_start": "garbage", "shift_id": "x", "clock_in": "2026-06-29T09:00"})

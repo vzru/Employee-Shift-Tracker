@@ -94,6 +94,7 @@ raw "hours" (clock_out - clock_in, not break-adjusted) once clocked out:
         "hourly_rate": 17.6,
         "hours": 8.5,
         "auto_clocked_out": false,
+        "edited": false,
         "voided": false
       }
     ]
@@ -106,7 +107,9 @@ role_title/department/hourly_rate. "auto_clocked_out": true means the shift
 was closed by the automatic-clock-out safety net (Admin > Settings), not a
 real clock-out — the recorded clock_out is whenever the app happened to
 notice it was left open past the configured threshold (default 24h), not
-necessarily the true end time. "voided": true is a SOFT DELETE — the shift is
+necessarily the true end time. "edited": true means someone changed the
+shift's times or break by hand after it was recorded (the audit log keeps
+what they were); it is never cleared. "voided": true is a SOFT DELETE — the shift is
 kept here for the record but excluded from payroll, the Shifts summary, and
 clock-state logic; an admin can restore it. Shifts are voided, never removed
 from disk.

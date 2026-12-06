@@ -595,6 +595,7 @@ def shifts_page(
             "role_title": s.role_title or "—",
             "department": s.department or "—",
             "auto_clocked_out": s.auto_clocked_out,
+            "edited": s.edited,
             "voided": s.voided,
         })
 
@@ -639,10 +640,10 @@ def _to_input(iso: str) -> str:
 
 def _employee_summary(view: list[dict]) -> list[dict]:
     """Per-employee totals for the week: raw hours (unadjusted for break rules,
-    matching the per-shift "Hours" column), shift count, and open-shift count.
-    Voided shifts don't count toward any total but are tallied separately so
-    the employee still shows up (and their details popup stays reachable to
-    un-void from)."""
+    matching the per-shift "Hours" column), shift count, and the counts behind
+    the Flags column (open, auto clock-out, edited). Voided shifts don't count
+    toward any total but are tallied separately so the employee still shows
+    up (and their details popup stays reachable to un-void from)."""
     by_employee: dict[str, dict] = {}
     for v in view:
         agg = by_employee.setdefault(v["employee_id"], {
@@ -652,12 +653,16 @@ def _employee_summary(view: list[dict]) -> list[dict]:
             "shift_count": 0,
             "open_count": 0,
             "working_count": 0,
+            "auto_count": 0,
+            "edited_count": 0,
             "voided_count": 0,
         })
         if v["voided"]:
             agg["voided_count"] += 1
             continue
         agg["shift_count"] += 1
+        agg["auto_count"] += bool(v["auto_clocked_out"] and not v["open"])
+        agg["edited_count"] += bool(v["edited"])
         if v["working"]:
             agg["working_count"] += 1
         elif v["open"]:
@@ -726,27 +731,28 @@ def shift_edit(
             f"/admin/shifts?week_start={week_start}&err=Break+override+cannot+be+negative"
         )
 
+    changes: dict[str, list] = {}
     try:
         ci, co = _entered_times(clock_in, clock_out or None, before)
-        repo.update_shift(ws, shift_id, ci, co)
+        if before is not None:
+            if before.clock_in != ci:
+                changes["clock_in"] = [before.clock_in, ci]
+            if before.clock_out != co:
+                changes["clock_out"] = [before.clock_out, co]
+            if before_override != new_override:
+                changes["break_override"] = [before_override, new_override]
+        # Anything changed marks the shift edited (flagged on this page).
+        repo.update_shift(ws, shift_id, ci, co, edited=bool(changes))
     except ValueError as exc:
         return redirect(f"/admin/shifts?week_start={week_start}&err={str(exc).replace(' ', '+')}")
 
     repo.set_break_override(ws, shift_id, new_override)
 
-    if before is not None:
-        changes: dict[str, list] = {}
-        if before.clock_in != ci:
-            changes["clock_in"] = [before.clock_in, ci]
-        if before.clock_out != co:
-            changes["clock_out"] = [before.clock_out, co]
-        if before_override != new_override:
-            changes["break_override"] = [before_override, new_override]
-        if changes:
-            audit.log(
-                "shift_edited", "admin", shift_id=shift_id,
-                employee_id=before.employee_id, changes=changes,
-            )
+    if changes:
+        audit.log(
+            "shift_edited", "admin", shift_id=shift_id,
+            employee_id=before.employee_id, changes=changes,
+        )
 
     return redirect(f"/admin/shifts?week_start={week_start}&ok=Shift+updated")
 

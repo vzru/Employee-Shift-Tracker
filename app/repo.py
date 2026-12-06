@@ -580,9 +580,11 @@ def clock_out(
 def update_shift(
     week_start: date, shift_id: str,
     clock_in_iso: str, clock_out_iso: Optional[str],
+    edited: bool = False,
 ) -> None:
     """Admin correction of a shift's times within a known week file. Recomputes
-    the stored "hours" field to match the corrected times."""
+    the stored "hours" field to match the corrected times. ``edited`` marks
+    the shift as changed by hand (see Shift.edited); it's never cleared."""
     if clock_out_iso and elapsed(parse_iso(clock_in_iso), parse_iso(clock_out_iso)) < timedelta(0):
         raise ValueError("Clock-out time cannot be before clock-in time.")
 
@@ -595,6 +597,8 @@ def update_shift(
                 s["clock_in"] = clock_in_iso
                 s["clock_out"] = clock_out_iso if clock_out_iso else None
                 s["hours"] = hours
+                if edited:
+                    s["edited"] = True
                 if not clock_out_iso:
                     # Admin left/set it open: closing times already passed
                     # must not re-close it (see Shift.opened_at).
@@ -621,6 +625,36 @@ def set_shift_voided(week_start: date, shift_id: str, voided: bool) -> None:
     storage.update_json(
         paths.shifts_file(week_start), default=[], mutator=mutator
     )
+
+
+def mark_edited_from_audit() -> int:
+    """
+    Mark as edited (Shift.edited) every shift the audit log says was edited,
+    for shifts corrected before shifts recorded that themselves. Run at
+    start-up; after the first run it finds nothing left to mark, so only week
+    files that still need the mark are ever rewritten. Returns how many
+    shifts it marked.
+    """
+    ids = audit.edited_shift_ids()
+    root = paths.data_dir()
+    if not ids or not root.exists():
+        return 0
+    marked = 0
+    for f in sorted(root.glob("*/week-*/shifts.json")):
+        todo = {s.get("id") for s in storage.read_json(f, default=[])
+                if s.get("id") in ids and not s.get("edited")}
+        if not todo:
+            continue
+
+        def mutator(current: list[dict], _todo=todo) -> list[dict]:
+            for s in current:
+                if s.get("id") in _todo:
+                    s["edited"] = True
+            return current
+
+        storage.update_json(f, default=[], mutator=mutator)
+        marked += len(todo)
+    return marked
 
 
 # --- Per-shift break overrides (adjustments.json per week) -------------------

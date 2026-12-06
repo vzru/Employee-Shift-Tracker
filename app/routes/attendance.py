@@ -83,7 +83,7 @@ def use_scheduled_end(request: Request, week: str = Form(...), shift_id: str = F
     if sh is None or not sh.auto_clocked_out or not new_end:
         return _back(return_to, err="That shift can't be changed here; correct it on the Shifts page.")
     try:
-        repo.update_shift(ws, sh.id, sh.clock_in, new_end)
+        repo.update_shift(ws, sh.id, sh.clock_in, new_end, edited=new_end != sh.clock_out)
     except ValueError as exc:
         return _back(return_to, err=str(exc))
     audit.log("shift_edited", "admin", shift_id=sh.id, employee_id=sh.employee_id,

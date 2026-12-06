@@ -54,7 +54,8 @@ payroll export.
 - **Automatic clock-out (configurable):** a shift left open past a threshold
   (default 24h) is closed automatically the next time the kiosk or admin panel
   is opened, and flagged on the Shifts page so the real end time can be
-  corrected.
+  corrected. Shifts whose times or break were changed by hand are flagged
+  there too ("edited").
 - **Ontario payroll settings (all editable):** unpaid break deduction, weekly
   overtime (>44h at 1.5×), and minimum wage.
 - **Minimum wage history** (Settings): general and student rates, each with the
@@ -451,7 +452,7 @@ data/
 ├─ https/               # other PCs' HTTPS: this PC's certificate authority and server certificate (private keys; not backed up)
 ├─ audit.log            # hidden append-only audit trail (JSON Lines); not shown in the app
 ├─ <YYYY>/week-<YYYY-MM-DD>/   # work week keyed by its start date (configurable, default Sunday)
-│  ├─ shifts.json        # [{ id, employee_id, clock_in, clock_out, role_id, role_title, department, hourly_rate, hours, auto_clocked_out, voided }]
+│  ├─ shifts.json        # [{ id, employee_id, clock_in, clock_out, role_id, role_title, department, hourly_rate, hours, auto_clocked_out, edited, voided }]
 │  ├─ adjustments.json   # optional per-shift break overrides { shift_id: {minutes} }
 │  └─ schedule.json      # optional planned shifts { published_at, shifts: [...], published_shifts: [...] | null }
 ├─ cash/                 # the Cash tab, money in cents (cash/README.md documents it)

@@ -25,7 +25,7 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import backup, cash_backup, datainfo, network, paths, security, singleton, storage, tls
+from . import backup, cash_backup, datainfo, network, paths, repo, security, singleton, storage, tls
 from .deps import _RedirectException, redirect
 from .routes import admin as admin_routes
 from .routes import kiosk as kiosk_routes
@@ -198,6 +198,11 @@ def run() -> None:
         print("Each PC installs the certificate once first; see Admin > Settings > Other PCs.")
     print(f"Data folder: {paths.data_dir()}")
     print("Close this window to stop the server.")
+    try:
+        # Shifts edited before shifts kept their own "edited" mark.
+        repo.mark_edited_from_audit()
+    except Exception as exc:  # never keep the app from starting over this
+        print(f"Couldn't mark earlier shift edits on the Shifts page: {exc}")
     backup.start_daily_backup_thread()
     cash_backup.backup_quietly("start")
     cash_backup.install_quit_backup()

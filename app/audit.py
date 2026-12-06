@@ -40,6 +40,7 @@ shift_edited with a "source" field.
 
 from __future__ import annotations
 
+import json
 from contextvars import ContextVar
 from typing import Any
 
@@ -68,3 +69,25 @@ def log(action: str, actor: str, **fields: Any) -> None:
     if from_pc.get():
         entry.setdefault("pc", from_pc.get())
     storage.append_json_line(paths.data_dir() / "audit.log", entry)
+
+
+def edited_shift_ids() -> set[str]:
+    """The ids of every shift the log says was edited (shift_edited), for
+    marking shifts edited before shifts recorded it themselves (see
+    repo.mark_edited_from_audit). A line that doesn't parse is skipped."""
+    path = paths.data_dir() / "audit.log"
+    ids: set[str] = set()
+    if not path.exists():
+        return ids
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if '"shift_edited"' not in line:   # cheap test before parsing
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if (isinstance(entry, dict) and entry.get("action") == "shift_edited"
+                    and isinstance(entry.get("shift_id"), str)):
+                ids.add(entry["shift_id"])
+    return ids

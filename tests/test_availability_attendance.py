@@ -207,6 +207,7 @@ class TestRoutes:
             "week": WEEK.isoformat(), "shift_id": auto_id, "end": "2026-10-08T17:00:00"})
         fixed = next(s for s in repo.load_week_shifts(WEEK) if s.id == auto_id)
         assert fixed.clock_out == "2026-10-08T17:00:00" and fixed.hours == 8.0
+        assert fixed.edited and fixed.auto_clocked_out   # both stay flagged
 
         r = admin_client.post("/admin/schedule/attendance/settings", data={
             "late_grace_minutes": "10", "no_show_minutes": "60", "stayed_late_minutes": "45"})
