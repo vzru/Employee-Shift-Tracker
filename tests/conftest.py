@@ -109,16 +109,40 @@ def settings_writer(data_dir: Path):
 
 # --- App / client fixtures ---------------------------------------------------
 
-@pytest.fixture
-def client(data_dir):
-    """A TestClient over a fresh app bound to the isolated data dir.
+MAIN_PC = "127.0.0.1"
+
+
+class _FromAddress:
+    """Serve an app as if every request came from ``host``. TestClient's own
+    client address ("testclient") isn't an IP, so the app would take it for
+    another PC on the network (see app/routes/network.gate)."""
+
+    def __init__(self, app, host: str):
+        self.app, self.host = app, host
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            scope = {**scope, "client": (self.host, 50000)}
+        await self.app(scope, receive, send)
+
+
+def new_client(host: str = MAIN_PC):
+    """A TestClient over a fresh app, its requests coming from ``host`` (the
+    main PC unless another address is given).
 
     follow_redirects is off so tests can assert on 303 targets; server
     exceptions propagate so any accidental 500 fails the test loudly.
     """
     from fastapi.testclient import TestClient
     from app.main import create_app
-    return TestClient(create_app(), follow_redirects=False)
+    return TestClient(_FromAddress(create_app(), host), follow_redirects=False)
+
+
+@pytest.fixture
+def client(data_dir):
+    """A TestClient over a fresh app bound to the isolated data dir, at the
+    main PC."""
+    return new_client()
 
 
 ADMIN_PASSWORD = "test-password-123"

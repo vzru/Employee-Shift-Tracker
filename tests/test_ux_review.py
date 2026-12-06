@@ -171,4 +171,4 @@ class TestKiosk:
         assert html.index("Amy A.") < html.index("Zed Z.")        # clocked-in Zed stays put
         assert "1 clocked in" in html
         assert "Find your name" in html and "clockTime()" in html
-        assert "setFromDate(new Date())" in html                  # time read on open
+        assert "setFromDate(new Date(serverNow()))" in html       # time read on open (main PC's clock)

@@ -180,6 +180,8 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
             # The same bounds clock() enforces, so the dialog can say so first.
             "max_future_hours": _MAX_FUTURE.total_seconds() / 3600,
             "max_past_hours": _MAX_PAST.total_seconds() / 3600,
+            # The main PC's clock: the kiosk may be open on another PC.
+            "server_now": to_iso(now_local()),
             "ok": ok,
             "err": err,
         },

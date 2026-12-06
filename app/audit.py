@@ -27,8 +27,11 @@ cash_shift_count_signed_off, cash_shift_count_reopened (with the reason),
 cash_shift_count_deleted, cash_sheet_moved, cash_settings_saved,
 cash_backup_exported, cash_backup_restored. (Each count sheet and shift change
 count also keeps its own, visible edit log.)
+Other PCs on the network: network_settings_saved, network_pc_approved,
+network_pc_removed.
 "actor" is "admin" or "manager" (whoever was signed in) or "kiosk" (nobody
-signed in: the kiosk, or the Cash tab's open pages).
+signed in: the kiosk, or the Cash tab's open pages). An action taken on
+another PC on the network also has "pc": the name it was approved under.
 Shifts added or corrected from the Attendance page are logged as shift_added /
 shift_edited with a "source" field.
 """
@@ -46,6 +49,10 @@ from .timeutil import now_local, to_iso
 # signed-in user", and log() records which of the two it actually was.
 signed_in_as: ContextVar[str] = ContextVar("signed_in_as", default="admin")
 
+# The approved PC a request came from ("" at the main PC). Set by the network
+# gate (routes/network.gate) before the route runs.
+from_pc: ContextVar[str] = ContextVar("from_pc", default="")
+
 
 def log(action: str, actor: str, **fields: Any) -> None:
     """Append one audit entry. ``actor`` is "admin" (the signed-in admin or
@@ -56,4 +63,6 @@ def log(action: str, actor: str, **fields: Any) -> None:
         "actor": signed_in_as.get() if actor == "admin" else actor,
         **fields,
     }
+    if from_pc.get():
+        entry.setdefault("pc", from_pc.get())
     storage.append_json_line(paths.data_dir() / "audit.log", entry)

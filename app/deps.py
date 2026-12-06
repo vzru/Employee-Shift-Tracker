@@ -14,7 +14,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import audit, hours, paths, repo, security
+from . import audit, hours, network, paths, repo, security
 
 # Single templates instance, pointed at the bundled/dev templates directory.
 templates = Jinja2Templates(directory=str(paths.templates_dir()))
@@ -54,8 +54,15 @@ def _business_context(request: Request) -> dict:
     return {"business_name": repo.load_settings().business_name.strip()}
 
 
+def _pc_context(request: Request) -> dict:
+    """False on another PC on the network: pages leave out links to what
+    opens on the main PC only (the Cash tab, network settings)."""
+    return {"on_main_pc": network.is_local(request.client.host if request.client else "")}
+
+
 templates.context_processors.append(_auth_context)
 templates.context_processors.append(_business_context)
+templates.context_processors.append(_pc_context)
 
 
 # The auth dependencies are async so the audit actor they set (a ContextVar)

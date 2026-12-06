@@ -9,12 +9,9 @@ import re
 from datetime import date
 
 import pytest
-from fastapi.testclient import TestClient
-
 from app import repo, security
-from app.main import create_app
 
-from tests.conftest import ADMIN_PASSWORD, _settings_dict
+from tests.conftest import ADMIN_PASSWORD, _settings_dict, new_client
 
 MANAGER_PASSWORD = "manager-pass-456"
 RATE = 37.13        # distinctive, so a leak is easy to spot
@@ -287,7 +284,7 @@ class TestEmployeeEdits:
         roles = [{"id": None, "title": "Cook", "department": "Restaurant"}]
         manager_client.post("/admin/employees/add", data={
             "first_name": "Sam", "last_name": "Lee", "roles_json": json.dumps(roles), "active": "on"})
-        admin = TestClient(create_app(), follow_redirects=False)
+        admin = new_client()
         _login(admin, "admin", ADMIN_PASSWORD)
         assert "No pay rate yet" in admin.get("/admin").text
 
@@ -302,7 +299,7 @@ class TestEmployeeEdits:
 class TestManagerPassword:
     def _admin(self, data_dir, manager=True):
         _write_admin(data_dir, manager=manager)
-        c = TestClient(create_app(), follow_redirects=False)
+        c = new_client()
         _login(c, "admin", ADMIN_PASSWORD)
         return c
 
@@ -332,7 +329,7 @@ class TestManagerPassword:
 
     def test_change_signs_managers_out(self, data_dir):
         admin = self._admin(data_dir)
-        manager = TestClient(create_app(), follow_redirects=False)
+        manager = new_client()
         _login(manager, "manager", MANAGER_PASSWORD)
         assert manager.get("/admin").status_code == 200
         admin.post("/admin/manager-password", data={"password": "new-one-1", "confirm": "new-one-1"})
@@ -341,7 +338,7 @@ class TestManagerPassword:
 
     def test_turn_off_signs_managers_out(self, data_dir):
         admin = self._admin(data_dir)
-        manager = TestClient(create_app(), follow_redirects=False)
+        manager = new_client()
         _login(manager, "manager", MANAGER_PASSWORD)
         admin.post("/admin/manager-password", data={"turn_off": "1"})
         assert not security.is_manager_configured()

@@ -196,6 +196,10 @@
   const MAX_FUTURE_HOURS = {{ max_future_hours | tojson }};
   const MAX_PAST_HOURS = {{ max_past_hours | tojson }};
   const FUTURE_GRACE_MINUTES = 5;
+  // The kiosk can be open on another PC whose clock is off, so times come
+  // from the main PC's clock: the difference is measured when the page loads.
+  const CLOCK_OFFSET = new Date({{ server_now | tojson }}).getTime() - Date.now();
+  function serverNow() { return Date.now() + CLOCK_OFFSET; }
 
   function kiosk() {
     return {
@@ -207,7 +211,7 @@
       ampm: 'AM',
       acknowledgedSignature: '',
       q: '',
-      now: Date.now(),
+      now: serverNow(),
       // employee_id -> this pay week's shifts (see kiosk._week_shifts).
       weekShifts: {{ week_shifts | tojson }},
       // employee_id -> their published shifts for the next 7 days.
@@ -217,7 +221,7 @@
         // Tick the on-screen clock, and re-check the "over 12h" highlight so a
         // shift that crosses 12h while the kiosk sits idle turns yellow
         // without needing a reload.
-        setInterval(() => { this.now = Date.now(); }, 5000);
+        setInterval(() => { this.now = serverNow(); }, 5000);
       },
 
       clockTime() {
@@ -248,7 +252,7 @@
       },
 
       // True when a clocked-in shift has been running more than 12 hours.
-      // `since` is a stored local-naive ISO timestamp; Date.now() is also local.
+      // `since` is a stored local-naive ISO timestamp; `now` is also local.
       isLongRunning(since) {
         if (!since) return false;
         const started = new Date(since).getTime();
@@ -259,9 +263,8 @@
       select(e) {
         this.emp = e;
         // Default to the exact current time, read when the dialog opens (the
-        // kiosk page can sit open for hours). The kiosk runs on the same PC
-        // as the server, so the browser's clock is the server's clock.
-        this.setFromDate(new Date());
+        // kiosk page can sit open for hours), by the main PC's clock.
+        this.setFromDate(new Date(serverNow()));
         this.acknowledgedSignature = '';
         this.open = true;
       },

@@ -1,0 +1,139 @@
+{% extends "base.html" %}
+{% block title %}Other PCs{% endblock %}
+{% block content %}
+{% set card = "rounded-xl border border-slate-200 bg-white p-5" %}
+<div>
+  <a href="/admin/settings" class="text-sm text-indigo-700 hover:underline">&larr; Settings</a>
+  <h1 class="mt-1 text-2xl font-bold text-slate-900">Other PCs on the network</h1>
+  <p class="mt-1 text-sm text-slate-600">
+    Lets other PCs on this business's own network use the Shift Tracker in their web browser: the kiosk, and the
+    admin and manager pages with the same passwords. This PC stays the main PC: it keeps all the data, so it has
+    to be on with the Shift Tracker running. The Cash tab and this page open on this PC only.
+  </p>
+</div>
+
+{% if restart_needed %}
+<div class="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900">
+  <strong>Restart needed.</strong> Close the Shift Tracker window and start it again; until then other PCs can't connect.
+</div>
+{% endif %}
+
+<form method="post" action="/admin/settings/network" class="{{ card }} mt-6">
+  <h2 class="font-semibold text-slate-900">Access</h2>
+  <div class="mt-4 grid gap-4 sm:grid-cols-3 sm:items-end">
+    <label class="flex items-center gap-2 sm:col-span-2">
+      <input type="checkbox" name="enabled" {% if cfg.enabled %}checked{% endif %} class="rounded border-slate-300 text-indigo-600">
+      <span class="text-sm text-slate-700">Let other PCs on this network use the Shift Tracker</span>
+    </label>
+    <label class="block">
+      <span class="text-sm font-medium text-slate-700">Port</span>
+      <input type="number" name="port" min="1024" max="65535" step="1" value="{{ cfg.port }}" required
+             class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2">
+      <span class="mt-1 block text-xs text-slate-500">Leave at {{ default_port }} unless another program uses it.</span>
+    </label>
+  </div>
+  <p class="mt-3 text-xs text-slate-500">
+    Turning this on takes effect the next time the Shift Tracker starts. Turning it off blocks other PCs straight away.
+    Use it on a network for staff only, not one customers can join: pages travel over the network unencrypted.
+  </p>
+  <button type="submit" class="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Save</button>
+</form>
+
+{% if cfg.enabled %}
+<section class="{{ card }} mt-6">
+  <h2 class="font-semibold text-slate-900">On the other PC</h2>
+  {% if listening %}
+  <p class="mt-1 text-sm text-slate-600">Open a web browser and go to the first address. Bookmark it, and always use the same one:
+    a PC approved at one address has to be approved again at another.</p>
+  {% else %}
+  <p class="mt-1 text-sm text-slate-600">After the restart, open a web browser on the other PC and go to the first address. Bookmark it, and always use the same one.</p>
+  {% endif %}
+  <ul class="mt-3 space-y-1 font-mono text-sm">
+    {% for a in addresses %}
+    <li class="{% if loop.first %}font-semibold text-slate-900{% else %}text-slate-600{% endif %}">{{ a }}</li>
+    {% endfor %}
+  </ul>
+  <p class="mt-2 text-xs text-slate-500">
+    The first one uses this PC's name. If it doesn't open, use a number address instead, and have whoever runs the router give this PC
+    a reserved address so the number never changes.
+  </p>
+
+  <h3 class="mt-5 text-sm font-semibold text-slate-900">If the other PC can't connect</h3>
+  <ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-600">
+    <li>The first time the Shift Tracker starts with this on, Windows asks whether to let it through the firewall: tick
+      <strong>Private networks</strong> and click <strong>Allow</strong>. That needs a Windows administrator account.</li>
+    <li>This PC's network has to be <strong>Private</strong>, not Public: Windows Settings &gt; Network &amp; internet &gt; your
+      connection &gt; Network profile type.</li>
+    <li>If the firewall question was missed or answered No, run this once in a Command Prompt opened with "Run as administrator":
+      <code class="mt-1 block select-all break-all rounded bg-slate-100 px-2 py-1 font-mono text-xs text-slate-800">{{ firewall }}</code></li>
+    <li>Set this PC never to sleep while the business is open (Windows Settings &gt; System &gt; Power).</li>
+  </ul>
+</section>
+{% endif %}
+
+<section class="{{ card }} mt-6">
+  <h2 class="font-semibold text-slate-900">Waiting for approval</h2>
+  {% if requests %}
+  <p class="mt-1 text-sm text-slate-600">Check the code matches the one on the other PC's screen before approving it.</p>
+  <div class="mt-3 divide-y divide-slate-100">
+    {% for r in requests %}
+    <div class="flex flex-wrap items-end gap-3 py-3">
+      <div class="min-w-[9rem]">
+        <div class="font-mono text-lg font-bold tracking-widest text-slate-900">{{ r.shown }}</div>
+        <div class="text-xs text-slate-500">{{ r.ip }} &middot; {{ r.when }}</div>
+      </div>
+      <form method="post" action="/admin/settings/network/approve" class="flex flex-wrap items-end gap-2">
+        <input type="hidden" name="code" value="{{ r.code }}">
+        <label class="block">
+          <span class="text-xs font-medium text-slate-600">Name for this PC</span>
+          <input type="text" name="name" required maxlength="40" placeholder="e.g. Bar PC" autocomplete="off"
+                 class="mt-0.5 block w-48 rounded-lg border border-slate-300 px-3 py-1.5 text-sm">
+        </label>
+        <button type="submit" class="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500">Approve</button>
+      </form>
+      <form method="post" action="/admin/settings/network/dismiss">
+        <input type="hidden" name="code" value="{{ r.code }}">
+        <button type="submit" class="px-2 py-1.5 text-sm text-slate-500 hover:text-red-600">Remove</button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="mt-1 text-sm text-slate-500">None. A PC that opens the Shift Tracker for the first time shows a code, and it's listed here.
+    You can also approve it on that PC with the admin password.</p>
+  {% endif %}
+</section>
+
+<section class="{{ card }} mt-6">
+  <h2 class="font-semibold text-slate-900">Approved PCs</h2>
+  {% if pcs %}
+  <div class="mt-3 overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
+        <tr><th class="py-2 pr-4">Name</th><th class="py-2 pr-4">Approved</th><th class="py-2 pr-4">Last used</th><th class="py-2 pr-4">Address</th><th></th></tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for p in pcs %}
+        <tr>
+          <td class="py-2 pr-4 font-medium text-slate-900">{{ p.name }}</td>
+          <td class="py-2 pr-4 text-slate-600">{{ p.approved }}</td>
+          <td class="py-2 pr-4 text-slate-600">{{ p.seen }}</td>
+          <td class="py-2 pr-4 font-mono text-xs text-slate-600">{{ p.ip }}</td>
+          <td class="py-2 text-right">
+            <form method="post" action="/admin/settings/network/remove"
+                  onsubmit="return confirm('Remove this PC? It can\'t use the Shift Tracker until it is approved again.');">
+              <input type="hidden" name="pc_id" value="{{ p.id }}">
+              <button type="submit" class="text-sm text-red-600 hover:underline">Remove</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="mt-2 text-xs text-slate-500">A PC whose browser data is cleared has to be approved again; remove its old entry.</p>
+  {% else %}
+  <p class="mt-1 text-sm text-slate-500">None yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

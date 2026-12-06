@@ -14,7 +14,8 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
 from .. import (
-    attendance, audit, employment, payroll, repo, schedule, schedule_changes, security, shift_import,
+    attendance, audit, employment, network, payroll, repo, schedule, schedule_changes, security,
+    shift_import,
 )
 from ..deps import can_see_pay, redirect, require_admin, require_staff, templates
 from pydantic import ValidationError
@@ -88,15 +89,26 @@ def login_submit(request: Request, password: str = Form(...), role: str = Form(s
         return redirect("/admin/setup")
     back = _safe_next(next_)
     again = ("&next=" + quote_plus(back)) if back else ""
+    as_manager = "as=manager&" if role == security.MANAGER else ""
+    # Another PC on the network gets a few tries, then has to wait.
+    ip = request.client.host if request.client else ""
+    other_pc = not network.is_local(ip)
+    wait = security.wait_seconds(ip) if other_pc else 0
+    if wait:
+        return redirect(f"/admin/login?{as_manager}err={quote_plus(security.wait_message(wait))}"
+                        + again)
     if role == security.MANAGER:
         if security.check_manager_password(password):
+            security.clear_failures(ip)
             security.login_session(request.session, security.MANAGER)
             return redirect(back or "/admin")
-        return redirect("/admin/login?as=manager&err=Incorrect+password" + again)
-    if security.check_admin_password(password):
+    elif security.check_admin_password(password):
+        security.clear_failures(ip)
         security.login_session(request.session, security.ADMIN)
         return redirect(back or "/admin")
-    return redirect("/admin/login?err=Incorrect+password" + again)
+    if other_pc:
+        security.note_failure(ip)
+    return redirect(f"/admin/login?{as_manager}err=Incorrect+password" + again)
 
 
 @router.get("/logout")

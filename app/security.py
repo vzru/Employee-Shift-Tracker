@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import threading
+import time
 
 from passlib.context import CryptContext
 
@@ -137,3 +139,52 @@ def session_role(session: dict) -> str | None:
 
 def is_logged_in(session: dict) -> bool:
     return session_role(session) is not None
+
+
+# --- Wrong-password limit (other PCs) ---------------------------------------
+# Another PC on the network gets MAX_FAILURES wrong passwords (admin, manager
+# or approving a PC, counted together) in FAILURE_WINDOW seconds, then has to
+# wait until the oldest of them is that old. Kept in memory: a restart clears
+# it. Not applied at the main PC itself (see routes that call these).
+
+MAX_FAILURES = 5
+FAILURE_WINDOW = 5 * 60
+
+_failures: dict[str, list[float]] = {}
+_failures_lock = threading.Lock()
+
+
+def _recent(key: str, now: float) -> list[float]:
+    times = [t for t in _failures.get(key, []) if now - t < FAILURE_WINDOW]
+    if times:
+        _failures[key] = times
+    else:
+        _failures.pop(key, None)
+    return times
+
+
+def wait_seconds(key: str) -> int:
+    """Seconds before ``key`` (an IP address) may try a password again; 0 = now."""
+    now = time.monotonic()
+    with _failures_lock:
+        times = _recent(key, now)
+        if len(times) < MAX_FAILURES:
+            return 0
+        return max(1, int(FAILURE_WINDOW - (now - times[-MAX_FAILURES]) + 0.999))
+
+
+def note_failure(key: str) -> None:
+    now = time.monotonic()
+    with _failures_lock:
+        _failures[key] = _recent(key, now) + [now]
+
+
+def clear_failures(key: str) -> None:
+    with _failures_lock:
+        _failures.pop(key, None)
+
+
+def wait_message(seconds: int) -> str:
+    minutes = (seconds + 59) // 60
+    return (f"Too many wrong passwords. Try again in {minutes} minute"
+            f"{'' if minutes == 1 else 's'}.")

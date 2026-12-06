@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Set up this PC{% endblock %}
+{% block nav %}{% endblock %}
+{% block flash_err %}{% endblock %}
+{% block content %}
+<div class="mx-auto mt-6 max-w-lg space-y-4">
+  <div class="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+    <h1 class="text-xl font-bold text-slate-900">Set up this PC</h1>
+    <p class="mt-1 text-sm text-slate-500">
+      Before this PC can use the Shift Tracker, the admin has to approve it. That's only needed once.
+    </p>
+
+    <div class="mt-6 rounded-xl bg-slate-50 p-4 text-center ring-1 ring-slate-200">
+      <div class="text-xs font-medium uppercase tracking-wide text-slate-500">This PC's code</div>
+      <div class="mt-1 font-mono text-4xl font-bold tracking-widest text-slate-900">{{ code }}</div>
+      <p class="mt-2 text-sm text-slate-500">
+        The admin can approve it at the main PC: <strong>Admin &gt; Settings &gt; Other PCs</strong>.
+        This page carries on by itself once it's approved.
+      </p>
+    </div>
+  </div>
+
+  <div class="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+    <h2 class="font-semibold text-slate-900">Or approve it here</h2>
+    {% if admin_set %}
+    <p class="mt-1 text-sm text-slate-500">For the admin: name this PC and type the admin password.</p>
+    {% if err %}<div class="mt-4 rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm text-red-800">{{ err }}</div>{% endif %}
+    <form method="post" action="/device/approve" class="mt-4 space-y-4">
+      <label class="block">
+        <span class="text-sm font-medium text-slate-700">Name for this PC</span>
+        <input type="text" name="name" required maxlength="40" placeholder="e.g. Bar PC" autocomplete="off"
+               class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-indigo-500 focus:ring-indigo-500">
+      </label>
+      <label class="block">
+        <span class="text-sm font-medium text-slate-700">Admin password</span>
+        <input type="password" name="password" required autocomplete="off"
+               class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-indigo-500 focus:ring-indigo-500">
+      </label>
+      <button type="submit" class="w-full rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">
+        Approve this PC
+      </button>
+    </form>
+    {% else %}
+    <p class="mt-1 text-sm text-slate-500">The admin password isn't set up yet. Set it up on the main PC first.</p>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+  // Approved at the main PC? Then open the Shift Tracker.
+  setInterval(async () => {
+    try {
+      const r = await fetch('/device/status', { cache: 'no-store' });
+      if (r.ok && (await r.json()).approved) location.href = '/';
+    } catch (e) { /* the main PC is busy or off; try again */ }
+  }, 4000);
+</script>
+{% endblock %}

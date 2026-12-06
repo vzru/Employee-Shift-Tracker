@@ -54,6 +54,14 @@ hand; reset the password with:  EmployeeShiftTracker.exe --reset-admin
 A random key used to sign the admin login session cookie for THIS installation.
 Keep it private. Deleting it just logs admins out.
 
+### network.json  (optional)
+Other PCs on the network (Admin > Settings > Other PCs on the network):
+whether they may connect, the port, the approved PCs (name, when approved,
+when last used, last address, and a SHA-256 hash of the random key in that
+PC's browser cookie - never the key itself) and the codes waiting for
+approval. Removing a PC's entry signs it out; deleting the file turns the
+feature off and signs every other PC out.
+
 ### <YYYY>/week-<YYYY-MM-DD>/shifts.json
 Shifts are organised by WORK WEEK, keyed by the week's start date (folder name
 is the start date itself, so there's no ambiguous week-numbering scheme). The
@@ -182,7 +190,9 @@ object per line (JSON Lines), oldest first. Records employee adds/edits/
 deletes, shift edits/deletes (with old -> new values), and every clock in/out.
     {"ts": "2026-07-06T09:00:00", "action": "clock_in", "actor": "kiosk", "employee_id": "a1b2c3d4e5f6", "name": "Jane Doe", "shift_id": "f6e5d4c3b2a1", "timestamp": "2026-07-06T09:00:00"}
 `actor` is "admin" for changes made from the admin panel, or "kiosk" for
-self-service clock in/out. This file is never rewritten, only appended to.
+self-service clock in/out. Anything done on another PC on the network also
+has "pc", the name that PC was approved under. This file is never
+rewritten, only appended to.
 
 ### cash/  and  cash-backups/
 The Cash tab: closing count sheets, shift change counts and float sheets for

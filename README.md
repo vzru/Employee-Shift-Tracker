@@ -226,6 +226,10 @@ payroll export.
   out `data/cash-backups/`, which the Cash tab manages itself.)
 - **Cash tab:** closing count sheets and float sheets for the cash drawers
   (see [Cash tab](#cash-tab-count-sheets-and-floats) below).
+- **Other PCs on the network** (off by default): other PCs on the business's
+  own network can use the kiosk and the admin/manager pages in a browser,
+  while the main PC keeps all the data. Each PC is approved once by the admin
+  (see [Other PCs on the network](#other-pcs-on-the-network) below).
 
 ---
 
@@ -337,6 +341,68 @@ other address.
 
 ---
 
+## Other PCs on the network
+
+The PC that runs the exe is the **main PC**: it runs the server and keeps
+all the data in `/data`. Other PCs on the same network just open the Shift
+Tracker in a web browser; nothing is installed on them, and nothing is
+stored on them except a cookie that says they were approved. Don't put
+`/data` on a shared folder and run a copy of the exe on each PC instead:
+each copy would have its own write lock, and two clock-ins at once could
+lose one.
+
+Off by default. While it's off, the server listens on this PC only
+(127.0.0.1) and nothing else on the network can reach it.
+
+**Turning it on (at the main PC):**
+
+1. Admin > Settings > **Other PCs on the network**: tick *Let other PCs on
+   this network use the Shift Tracker* and save. The port stays 8765 unless
+   another program uses it.
+2. Close the Shift Tracker window and start it again. From now on it
+   listens on the network at that port, and the console window lists the
+   addresses other PCs can use, as does the settings page.
+3. Windows asks whether to let the app through the firewall: tick **Private
+   networks** and click **Allow** (needs a Windows administrator account).
+   The PC's network must be set to Private, not Public. If the question was
+   missed, the settings page shows a `netsh` command to run once as
+   administrator.
+4. On the other PC, open `http://<main PC's name>:8765/` (or its number
+   address) and bookmark it. It shows a short code. Approve it either there
+   (name the PC and type the admin password) or at the main PC (Settings >
+   Other PCs > Waiting for approval, after checking the code matches). The
+   PC is remembered from then on.
+
+**What other PCs can use:** the kiosk (clock in/out and the staff schedule)
+and the admin and manager pages, with the same passwords as on the main PC.
+**The Cash tab and the network settings open on the main PC only**, and the
+Cash link is left out on other PCs.
+
+**Good to know:**
+
+- **The main PC has to be on** with the Shift Tracker running; set it never to
+  sleep while the business is open. If the PC's name doesn't open on the
+  other PC, use the number address, and have the router give the main PC a
+  reserved address so it never changes.
+- **Use the same address every time** on a PC. Approval is kept in that
+  browser's cookies for that address, so a different address, a different
+  browser, or clearing browsing data means approving it again. Remove the old
+  entry under Approved PCs.
+- **Removing a PC** (Settings > Other PCs) signs it out on its next click.
+  Turning the setting off blocks every other PC straight away (the app stops
+  listening on the network at its next start).
+- **Staff-only network:** pages and passwords travel over the network
+  unencrypted (plain HTTP), so don't turn this on where customers share the
+  network (a separate guest Wi-Fi is fine).
+- **Wrong passwords:** another PC gets 5 wrong passwords (admin, manager or
+  approving a PC) in 5 minutes, then has to wait. The main PC has no limit.
+- **The kiosk uses the main PC's clock**, so another PC's wrong clock doesn't
+  change the time a shift is recorded at.
+- **Audit log:** anything done on another PC is logged with `"pc"`, the name
+  it was approved under.
+
+---
+
 ## Data layout (`/data`, created next to the exe)
 
 ```
@@ -345,6 +411,7 @@ data/
 ├─ employees.json       # [{ id, first_name, last_name, active, roles: [{id, title, department, hourly_rate}] }]  <- names ONLY here
 ├─ admin.json           # { password_hash, manager_password_hash (bcrypt), settings {...} }
 ├─ secret.json          # per-machine session-cookie signing key
+├─ network.json         # other PCs: on/off, port, approved PCs (key hashes only), codes waiting
 ├─ audit.log            # hidden append-only audit trail (JSON Lines); not shown in the app
 ├─ <YYYY>/week-<YYYY-MM-DD>/   # work week keyed by its start date (configurable, default Sunday)
 │  ├─ shifts.json        # [{ id, employee_id, clock_in, clock_out, role_id, role_title, department, hourly_rate, hours, auto_clocked_out, voided }]

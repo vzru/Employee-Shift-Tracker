@@ -2,8 +2,13 @@
 Application entry point.
 
 Creates the FastAPI app, wires up sessions/static/routes, and — when run
-directly — picks a free local port, starts uvicorn, and opens the default web
-browser to the app. Also ensures the /data folder exists next to the exe.
+directly — picks a port, starts uvicorn, and opens the default web browser to
+the app. Also ensures the /data folder exists next to the exe.
+
+By default the server listens on this PC only (127.0.0.1) on the first free
+port in PREFERRED_PORTS. With "other PCs" turned on (app/network.py) it
+listens on the network at the fixed port saved there, so other PCs can
+bookmark it.
 """
 
 from __future__ import annotations
@@ -18,7 +23,7 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import backup, cash_backup, datainfo, paths, security, singleton, storage
+from . import backup, cash_backup, datainfo, network, paths, security, singleton, storage
 from .deps import _RedirectException, redirect
 from .routes import admin as admin_routes
 from .routes import kiosk as kiosk_routes
@@ -26,9 +31,12 @@ from .routes import schedule as schedule_routes
 from .routes import schedule_setup as schedule_setup_routes
 from .routes import attendance as attendance_routes
 from .routes import cash as cash_routes
+from .routes import network as network_routes
 
-# Loopback only; the port is chosen at runtime (see run()).
+# This PC only; the port is chosen at runtime (see run()).
 HOST = "127.0.0.1"
+# Every network card, when other PCs are allowed (see run()).
+LAN_HOST = "0.0.0.0"
 PREFERRED_PORTS = [8765, 8766, 8767, 8000, 8080]
 
 # Admin session idle timeout. SessionMiddleware re-stamps the signed cookie on
@@ -49,6 +57,11 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="Employee Shift Tracker", docs_url=None, redoc_url=None)
 
+    # Other PCs on the network must be approved first (routes/network.gate).
+    # Added before SessionMiddleware so it runs inside it: the pages it shows
+    # need the session.
+    app.middleware("http")(network_routes.gate)
+
     # Signed session cookies for the admin login (secret persisted in /data).
     # max_age gives a 30-minute idle logout (see SESSION_IDLE_SECONDS).
     app.add_middleware(
@@ -56,7 +69,7 @@ def create_app() -> FastAPI:
         secret_key=security.get_session_secret(),
         max_age=SESSION_IDLE_SECONDS,
         same_site="lax",
-        https_only=False,  # local http only
+        https_only=False,  # plain http, on this PC and the local network
     )
 
     # Serve bundled CSS/JS from /static.
@@ -77,6 +90,7 @@ def create_app() -> FastAPI:
     app.include_router(schedule_setup_routes.router)
     app.include_router(attendance_routes.router)
     app.include_router(cash_routes.router)
+    app.include_router(network_routes.router)
 
     # The Cash pages are open without a login, so they get a strict
     # content policy: nothing may be loaded from or sent anywhere but this
@@ -97,7 +111,7 @@ app = create_app()
 
 # --- Standalone launch -------------------------------------------------------
 
-def _port_is_free(port: int) -> bool:
+def _port_is_free(port: int, host: str = HOST) -> bool:
     """
     True if we could start a server on ``port`` right now.
 
@@ -116,7 +130,7 @@ def _port_is_free(port: int) -> bool:
             except OSError:
                 pass
         try:
-            s.bind((HOST, port))
+            s.bind((host, port))
             s.listen(1)
             return True
         except OSError:
@@ -160,17 +174,35 @@ def run() -> None:
             pass  # stdin closed (launched without a console) — just exit
         return
 
-    port = _find_free_port()
+    host, port = HOST, None
+    cfg = network.load()
+    if cfg.enabled:
+        if _port_is_free(cfg.port, LAN_HOST):
+            host, port = LAN_HOST, cfg.port
+        else:
+            print(f"Port {cfg.port} is in use by another program, so other PCs can't connect.")
+            print("Close that program and start the Shift Tracker again, or pick another")
+            print("port in Admin > Settings > Other PCs. Running on this PC only for now.")
+            print()
+    if port is None:
+        port = _find_free_port()
+    network.running = network.Running(lan=host == LAN_HOST, port=port)
     url = f"http://{HOST}:{port}/"
     _open_browser_when_ready.port = port  # type: ignore[attr-defined]
     print(f"Employee Shift Tracker running at {url}")
+    if network.running.lan:
+        print("Other PCs on this network can use it at:")
+        for address in network.addresses(port):
+            print(f"  {address}")
     print(f"Data folder: {paths.data_dir()}")
     print("Close this window to stop the server.")
     backup.start_daily_backup_thread()
     cash_backup.backup_quietly("start")
     cash_backup.install_quit_backup()
     _open_browser_when_ready(url)
-    uvicorn.run(app, host=HOST, port=port, log_level="warning")
+    # proxy_headers off: there's no proxy, so a client address is never
+    # taken from a request header (the network gate relies on it).
+    uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=False)
 
 
 def main() -> None:
