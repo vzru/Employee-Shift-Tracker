@@ -62,6 +62,15 @@ PC's browser cookie - never the key itself) and the codes waiting for
 approval. Removing a PC's entry signs it out; deleting the file turns the
 feature off and signs every other PC out.
 
+### https/  (optional)
+The certificates other PCs connect with over HTTPS: ca.pem / ca-key.pem (this
+PC's own certificate authority, made once; other PCs install ca.pem) and
+server.pem / server-key.pem (what the server shows, remade at start-up when
+this PC's name or address changes). The -key files are private keys: never
+copy or share them. The daily backup leaves this folder out. If it's deleted,
+a new authority is made, and every other PC has to install the new
+certificate.
+
 ### <YYYY>/week-<YYYY-MM-DD>/shifts.json
 Shifts are organised by WORK WEEK, keyed by the week's start date (folder name
 is the start date itself, so there's no ambiguous week-numbering scheme). The

@@ -73,6 +73,15 @@ def _prune(root: Path) -> None:
         shutil.rmtree(root / f"backup-{stale.isoformat()}", ignore_errors=True)
 
 
+def _top_level(*names: str):
+    """copytree ignore: these names, in the data folder itself only."""
+    top = str(paths.data_dir())
+
+    def ignore(folder, entries):
+        return [e for e in entries if e in names] if str(folder) == top else []
+    return ignore
+
+
 def ensure_daily_backup() -> None:
     """Create today's snapshot in each location that doesn't have one, then prune."""
     today = date.today()
@@ -81,9 +90,12 @@ def ensure_daily_backup() -> None:
             dest = root / f"backup-{today.isoformat()}"
             if not dest.exists():
                 # The Cash tab keeps its own backups (app/cash_backup.py);
-                # copying those zips every day would only fill the disk.
-                shutil.copytree(paths.data_dir(), dest,
-                                ignore=shutil.ignore_patterns(paths.cash_backups_dir().name))
+                # copying those zips every day would only fill the disk. The
+                # https folder holds private keys, which shouldn't spread to
+                # backup drives; it's remade if lost (other PCs then install
+                # the new certificate).
+                shutil.copytree(paths.data_dir(), dest, ignore=_top_level(
+                    paths.cash_backups_dir().name, paths.https_dir().name))
         _prune(root)
 
 

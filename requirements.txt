@@ -11,6 +11,7 @@ bcrypt==4.0.1             # bcrypt backend for passlib (4.0.1 avoids the passlib
                           # 1.7.4 "__about__" version-read warning seen on 4.1+)
 itsdangerous==2.2.0       # signed session cookies (Starlette SessionMiddleware)
 pydantic==2.10.5          # data models / validation
+cryptography==51.0.1      # makes the HTTPS certificates for other PCs (app/tls.py)
 
 # Build-time / dev only (not imported by the app)
 pyinstaller==6.11.1

@@ -5,14 +5,16 @@ Creates the FastAPI app, wires up sessions/static/routes, and — when run
 directly — picks a port, starts uvicorn, and opens the default web browser to
 the app. Also ensures the /data folder exists next to the exe.
 
-By default the server listens on this PC only (127.0.0.1) on the first free
-port in PREFERRED_PORTS. With "other PCs" turned on (app/network.py) it
-listens on the network at the fixed port saved there, so other PCs can
+The server always listens on this PC only (127.0.0.1, plain http) on the
+first free port in PREFERRED_PORTS. With "other PCs" turned on
+(app/network.py) a second listener serves the same app over HTTPS
+(app/tls.py) on the network, at the fixed port saved there, so other PCs can
 bookmark it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import socket
 import sys
 import threading
@@ -23,7 +25,7 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import backup, cash_backup, datainfo, network, paths, security, singleton, storage
+from . import backup, cash_backup, datainfo, network, paths, security, singleton, storage, tls
 from .deps import _RedirectException, redirect
 from .routes import admin as admin_routes
 from .routes import kiosk as kiosk_routes
@@ -70,7 +72,9 @@ def create_app() -> FastAPI:
         secret_key=security.get_session_secret(),
         max_age=SESSION_IDLE_SECONDS,
         same_site="lax",
-        https_only=False,  # plain http, on this PC and the local network
+        # This PC uses plain http (127.0.0.1); the cookie is made Secure for
+        # other PCs, which use https, by SecureCookiesOverHttps below.
+        https_only=False,
     )
 
     # Serve bundled CSS/JS from /static.
@@ -103,6 +107,9 @@ def create_app() -> FastAPI:
         if path == "/cash" or path.startswith(("/cash/", "/admin/settings/cash")):
             response.headers.setdefault("Content-Security-Policy", CASH_CSP)
         return response
+
+    # Outermost, so it sees every cookie set (the session's included).
+    app.add_middleware(network_routes.SecureCookiesOverHttps)
 
     return app
 
@@ -138,10 +145,11 @@ def _port_is_free(port: int, host: str = HOST) -> bool:
             return False
 
 
-def _find_free_port() -> int:
-    """Return the first preferred port that is free, else an OS-assigned one."""
+def _find_free_port(exclude: int | None = None) -> int:
+    """Return the first preferred port that is free (other than ``exclude``,
+    kept for the network), else an OS-assigned one."""
     for port in PREFERRED_PORTS:
-        if _port_is_free(port):
+        if port != exclude and _port_is_free(port):
             return port
     # Fall back to any free ephemeral port (0 => OS assigns a free one).
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
@@ -175,26 +183,19 @@ def run() -> None:
             pass  # stdin closed (launched without a console) — just exit
         return
 
-    host, port = HOST, None
     cfg = network.load()
-    if cfg.enabled:
-        if _port_is_free(cfg.port, LAN_HOST):
-            host, port = LAN_HOST, cfg.port
-        else:
-            print(f"Port {cfg.port} is in use by another program, so other PCs can't connect.")
-            print("Close that program and start the Shift Tracker again, or pick another")
-            print("port in Admin > Settings > Other PCs. Running on this PC only for now.")
-            print()
-    if port is None:
-        port = _find_free_port()
-    network.running = network.Running(lan=host == LAN_HOST, port=port)
+    lan_files = _lan_certificate(cfg) if cfg.enabled else None
+    lan_port = cfg.port if lan_files else None
+    port = _find_free_port(exclude=lan_port)
+    network.running = network.Running(port=port, lan_port=lan_port)
     url = f"http://{HOST}:{port}/"
     _open_browser_when_ready.port = port  # type: ignore[attr-defined]
     print(f"Employee Shift Tracker running at {url}")
-    if network.running.lan:
+    if lan_port:
         print("Other PCs on this network can use it at:")
-        for address in network.addresses(port):
+        for address in tls.addresses(lan_port):
             print(f"  {address}")
+        print("Each PC installs the certificate once first; see Admin > Settings > Other PCs.")
     print(f"Data folder: {paths.data_dir()}")
     print("Close this window to stop the server.")
     backup.start_daily_backup_thread()
@@ -203,7 +204,45 @@ def run() -> None:
     _open_browser_when_ready(url)
     # proxy_headers off: there's no proxy, so a client address is never
     # taken from a request header (the network gate relies on it).
-    uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=False)
+    configs = [uvicorn.Config(app, host=HOST, port=port, log_level="warning", proxy_headers=False)]
+    if lan_files:
+        cert, key = lan_files
+        configs.append(uvicorn.Config(
+            app, host=LAN_HOST, port=lan_port, log_level="warning", proxy_headers=False,
+            ssl_certfile=str(cert), ssl_keyfile=str(key), ssl_ciphers=tls.CIPHERS,
+            lifespan="off"))   # the first server runs the app's start-up and shut-down
+    _serve(configs)
+
+
+def _lan_certificate(cfg: network.NetworkConfig):
+    """The HTTPS certificate and key files for other PCs, or None (with a
+    note in the console) when the app can't listen on the network."""
+    if not _port_is_free(cfg.port, LAN_HOST):
+        print(f"Port {cfg.port} is in use by another program, so other PCs can't connect.")
+        print("Close that program and start the Shift Tracker again, or pick another")
+        print("port in Admin > Settings > Other PCs. Running on this PC only for now.")
+        print()
+        return None
+    try:
+        return tls.ensure()
+    except Exception as exc:   # never fall back to plain http on the network
+        print(f"Couldn't set up the secure connection for other PCs ({exc}).")
+        print("Running on this PC only for now.")
+        print()
+        return None
+
+
+def _serve(configs: list[uvicorn.Config]) -> None:
+    """Run a uvicorn server for each config in one event loop until the
+    window is closed. Each server catches Ctrl+C in turn and passes it on,
+    so one press stops them all."""
+    servers = [uvicorn.Server(c) for c in configs]
+    configs[0].setup_event_loop()
+
+    async def serve_all():
+        await asyncio.gather(*(s.serve() for s in servers))
+
+    asyncio.run(serve_all())
 
 
 def main() -> None:

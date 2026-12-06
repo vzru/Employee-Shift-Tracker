@@ -49,6 +49,20 @@ class TestEnsureDailyBackup:
             # The data payload was actually copied.
             assert (root / today / "employees.json").exists()
 
+    def test_leaves_out_private_keys_and_cash_backups(self, backup_env):
+        data = backup.paths.data_dir()
+        (data / "https").mkdir()
+        (data / "https" / "ca-key.pem").write_text("secret")
+        (data / "cash-backups").mkdir()
+        (data / "cash-backups" / "x.zip").write_text("zip")
+        (data / "2026" / "https").mkdir(parents=True)      # only the top-level folders are left out
+        (data / "2026" / "https" / "keep.json").write_text("{}")
+        backup.ensure_daily_backup()
+        snap = backup.backup_roots()[0] / f"backup-{date.today().isoformat()}"
+        assert (snap / "employees.json").exists()
+        assert not (snap / "https").exists() and not (snap / "cash-backups").exists()
+        assert (snap / "2026" / "https" / "keep.json").exists()
+
     def test_idempotent_same_day(self, backup_env):
         backup.ensure_daily_backup()
         backup.ensure_daily_backup()

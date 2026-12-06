@@ -6,15 +6,18 @@ staff-only network just open it in a browser. Off by default: the server
 then listens on 127.0.0.1 only, so nothing else can reach it.
 
 When the admin turns it on (Admin > Settings > Other PCs, at the main PC),
-the next start listens on the network at a fixed port, so other PCs can
-bookmark ``http://<this PC's name>:<port>/``. Every request that doesn't come
+the next start also listens on the network, over HTTPS (app/tls.py), at a
+fixed port, so other PCs can bookmark ``https://<this PC's name>:<port>/``.
+This PC keeps using plain http on 127.0.0.1. Every request that doesn't come
 from this PC itself must then carry an approved PC's cookie (see
 routes/network.gate):
 
-* A new PC gets a short code. The admin approves it by typing the admin
-  password on that PC, or by approving the code at the main PC.
-* The PC is then remembered: a random key in a long-lived cookie. Only the
-  key's SHA-256 is stored here. Removing the PC signs it out at once.
+* A new PC gets a short code. The admin approves it at the main PC, after
+  checking the code matches; there's no way to approve a PC from the PC
+  itself.
+* The PC is then remembered by a random key in a long-lived cookie (Secure
+  and HttpOnly), not by its address, which another device could take. Only
+  the key's SHA-256 is stored here. Removing the PC signs it out at once.
 * The Cash tab and these settings open on the main PC only.
 
 ``data/network.json``::
@@ -83,8 +86,13 @@ class NetworkConfig(BaseModel):
 @dataclass
 class Running:
     """How this copy of the app was started (set by main.run())."""
-    lan: bool   # listening on the network, not just this PC
-    port: int
+    port: int                        # this PC: http://127.0.0.1:<port>/
+    lan_port: Optional[int] = None   # other PCs: https://<this PC>:<lan_port>/
+
+    @property
+    def lan(self) -> bool:
+        """Listening on the network, not just this PC."""
+        return self.lan_port is not None
 
 
 # None when the app wasn't started by main.run() (tests, or imported).
@@ -313,11 +321,6 @@ def host_ok(host_header: Optional[str]) -> bool:
         return True
     except ValueError:
         return host in own_names()
-
-
-def addresses(port: int) -> list[str]:
-    """What to type on another PC: this PC's name first, then its IPs."""
-    return [f"http://{hostname()}:{port}/"] + [f"http://{ip}:{port}/" for ip in lan_ips()]
 
 
 def firewall_command(port: int) -> str:

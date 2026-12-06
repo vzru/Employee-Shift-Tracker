@@ -34,10 +34,17 @@
   </div>
   <p class="mt-3 text-xs text-slate-500">
     Turning this on takes effect the next time the Shift Tracker starts. Turning it off blocks other PCs straight away.
-    Use it on a network for staff only, not one customers can join: pages travel over the network unencrypted.
+    Other PCs connect over an encrypted connection (https), and only the PCs you approve here get in. Even so, use it on a
+    network for staff only, not one customers can join.
   </p>
   <button type="submit" class="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Save</button>
 </form>
+
+{% if cert_err %}
+<div class="mt-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-red-800">
+  <strong>The certificate for other PCs couldn't be made.</strong> ({{ cert_err }}) Other PCs can't connect until it is.
+</div>
+{% endif %}
 
 {% if cfg.enabled %}
 <section class="{{ card }} mt-6">
@@ -54,9 +61,23 @@
     {% endfor %}
   </ul>
   <p class="mt-2 text-xs text-slate-500">
-    The first one uses this PC's name. If it doesn't open, use a number address instead, and have whoever runs the router give this PC
-    a reserved address so the number never changes.
+    Type it as shown, starting with <strong>https://</strong>. The first one uses this PC's name. If it doesn't open, use a number
+    address instead, and have whoever runs the router give this PC a reserved address so the number never changes. The other PC
+    has to be on the same network as this one: the first three numbers of both PCs' addresses match.
   </p>
+
+  {% if thumbprint %}
+  <h3 class="mt-5 text-sm font-semibold text-slate-900">This PC's certificate</h3>
+  <p class="mt-1 text-sm text-slate-600">
+    Each other PC installs it once; its setup page shows how. While installing it, Windows shows a thumbprint, which must match
+    this one exactly. If it doesn't, something on the network is pretending to be this PC: don't install it.
+  </p>
+  <div class="mt-2 select-all rounded-lg bg-slate-100 px-3 py-2 font-mono text-sm font-semibold tracking-wide text-slate-900">{{ thumbprint }}</div>
+  <p class="mt-2 text-xs text-slate-500">
+    Or bring it on a USB stick, the surest way:
+    <a href="/device/certificate" class="text-indigo-700 hover:underline">download it here</a> and open it on the other PC.
+  </p>
+  {% endif %}
 
   <h3 class="mt-5 text-sm font-semibold text-slate-900">If the other PC can't connect</h3>
   <ul class="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-600">
@@ -74,7 +95,8 @@
 <section class="{{ card }} mt-6">
   <h2 class="font-semibold text-slate-900">Waiting for approval</h2>
   {% if requests %}
-  <p class="mt-1 text-sm text-slate-600">Check the code matches the one on the other PC's screen before approving it.</p>
+  <p class="mt-1 text-sm text-slate-600">Before approving a PC, check two things on its screen: the code matches, and the browser
+    shows no warning about the connection (the certificate is installed).</p>
   <div class="mt-3 divide-y divide-slate-100">
     {% for r in requests %}
     <div class="flex flex-wrap items-end gap-3 py-3">
@@ -100,7 +122,7 @@
   </div>
   {% else %}
   <p class="mt-1 text-sm text-slate-500">None. A PC that opens the Shift Tracker for the first time shows a code, and it's listed here.
-    You can also approve it on that PC with the admin password.</p>
+    PCs are approved here only.</p>
   {% endif %}
 </section>
 

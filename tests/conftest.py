@@ -135,17 +135,21 @@ class _FromAddress:
         await self.app(scope, receive, send)
 
 
-def new_client(host: str = MAIN_PC):
+def new_client(host: str = MAIN_PC, scheme: str | None = None):
     """A TestClient over a fresh app, its requests coming from ``host`` (the
     main PC unless another address is given). Its pages are asked for at
-    127.0.0.1 (TestClient's own "testserver" isn't a name the app answers to).
+    127.0.0.1 (TestClient's own "testserver" isn't a name the app answers to),
+    over http from the main PC and https from another PC, as in real use
+    (see app/main.run()), unless ``scheme`` says otherwise.
 
     follow_redirects is off so tests can assert on 303 targets; server
     exceptions propagate so any accidental 500 fails the test loudly.
     """
     from fastapi.testclient import TestClient
+    from app import network
     from app.main import create_app
-    return TestClient(_FromAddress(create_app(), host), base_url="http://127.0.0.1:8765",
+    scheme = scheme or ("http" if network.is_local(host) else "https")
+    return TestClient(_FromAddress(create_app(), host), base_url=f"{scheme}://127.0.0.1:8765",
                       follow_redirects=False)
 
 

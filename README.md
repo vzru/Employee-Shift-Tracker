@@ -227,8 +227,9 @@ payroll export.
 - **Cash tab:** closing count sheets and float sheets for the cash drawers
   (see [Cash tab](#cash-tab-count-sheets-and-floats) below).
 - **Other PCs on the network** (off by default): other PCs on the business's
-  own network can use the kiosk and the admin/manager pages in a browser,
-  while the main PC keeps all the data. Each PC is approved once by the admin
+  own network can use the kiosk and the admin/manager pages in a browser
+  over HTTPS, while the main PC keeps all the data. Each PC is approved once
+  by the admin at the main PC
   (see [Other PCs on the network](#other-pcs-on-the-network) below).
 
 ---
@@ -352,7 +353,9 @@ each copy would have its own write lock, and two clock-ins at once could
 lose one.
 
 Off by default. While it's off, the server listens on this PC only
-(127.0.0.1) and nothing else on the network can reach it.
+(127.0.0.1) and nothing else on the network can reach it. When it's on, the
+main PC itself still uses plain `http://127.0.0.1` (that never leaves the
+PC), and other PCs connect over HTTPS on a second, fixed port.
 
 **Turning it on (at the main PC):**
 
@@ -360,18 +363,30 @@ Off by default. While it's off, the server listens on this PC only
    this network use the Shift Tracker* and save. The port stays 8765 unless
    another program uses it.
 2. Close the Shift Tracker window and start it again. From now on it
-   listens on the network at that port, and the console window lists the
-   addresses other PCs can use, as does the settings page.
+   listens on the network at that port, over HTTPS, and the console window
+   lists the addresses other PCs can use, as does the settings page.
 3. Windows asks whether to let the app through the firewall: tick **Private
    networks** and click **Allow** (needs a Windows administrator account).
    The PC's network must be set to Private, not Public. If the question was
    missed, the settings page shows a `netsh` command to run once as
    administrator.
-4. On the other PC, open `http://<main PC's name>:8765/` (or its number
-   address) and bookmark it. It shows a short code. Approve it either there
-   (name the PC and type the admin password) or at the main PC (Settings >
-   Other PCs > Waiting for approval, after checking the code matches). The
-   PC is remembered from then on.
+4. On the other PC, open `https://<main PC's name>:8765/` (or its number
+   address; it has to start with `https://`) and bookmark it. The other PC
+   must be on the same network as the main PC. The first time, the browser
+   warns that the connection isn't private: that's expected until step 5.
+5. Install the main PC's certificate on that PC, once. The setup page has a
+   download link and the steps: open the file, *Install Certificate*,
+   *Current User*, store *Trusted Root Certification Authorities*. Windows
+   then shows a thumbprint: it must match the one on the main PC's settings
+   page. Restart the browser; the warning is gone. (Or copy the certificate
+   from the main PC's settings page onto a USB stick.) Antivirus that scans
+   secure connections (Norton does) may still warn: install the certificate
+   for *Local Machine* instead (needs a Windows administrator), or leave the
+   main PC's address out of its HTTPS scanning.
+6. The setup page shows a short code. At the main PC, Settings > Other PCs >
+   Waiting for approval: check the code matches and the other PC shows no
+   connection warning, name the PC and approve it. PCs can't be approved
+   from the PC itself. The PC is remembered from then on.
 
 **What other PCs can use:** the kiosk (clock in/out and the staff schedule)
 and the admin and manager pages, with the same passwords as on the main PC.
@@ -391,11 +406,22 @@ Cash link is left out on other PCs.
 - **Removing a PC** (Settings > Other PCs) signs it out on its next click.
   Turning the setting off blocks every other PC straight away (the app stops
   listening on the network at its next start).
-- **Staff-only network:** pages and passwords travel over the network
-  unencrypted (plain HTTP), so don't turn this on where customers share the
-  network (a separate guest Wi-Fi is fine).
-- **Wrong passwords:** another PC gets 5 wrong passwords (admin, manager or
-  approving a PC) in 5 minutes, then has to wait; all other PCs together get
+- **HTTPS:** the main PC makes its own certificate authority the first time
+  this is turned on (`data/https/`). It can only vouch for the main PC's own
+  name and private network addresses, so even a copy of its key couldn't
+  pose as any website. Passwords, pages and the approval cookie (Secure,
+  HttpOnly) are encrypted on the network, and another PC asking over plain
+  http is refused. The daily backup leaves `data/https/` out (private keys);
+  if it's lost, a new certificate is made and every other PC installs it
+  again.
+- **Approval is by a secret, not by address:** a PC is recognised by the
+  random key in its cookie, which the encrypted connection keeps from being
+  copied off the network. The address shown under Approved PCs is only for
+  reference; another device taking that address gets nothing.
+- **Staff-only network:** even with HTTPS, keep the main PC off any network
+  customers can join (a separate guest Wi-Fi is fine).
+- **Wrong passwords:** another PC gets 5 wrong passwords (admin or manager)
+  in 5 minutes, then has to wait; all other PCs together get
   20. The main PC has no limit. Wrong passwords typed on other PCs are
   written to the audit log (`wrong_password`, with the address).
 - **Changing the admin password** signs out every other admin session, on
@@ -404,8 +430,8 @@ Cash link is left out on other PCs.
   any address but this PC's name or a number address (which stops a web
   page from pointing its own name at this PC), a backslash in the address,
   and a form or data post sent by another website. Pages also can't be shown
-  inside another site's frame. A PC that isn't approved can open only the
-  setup page.
+  inside another site's frame. A PC that isn't approved can only look at the
+  setup page (and download the certificate); it can't send anything.
 - **The kiosk uses the main PC's clock**, so another PC's wrong clock doesn't
   change the time a shift is recorded at.
 - **Audit log:** anything done on another PC is logged with `"pc"`, the name
@@ -422,6 +448,7 @@ data/
 ├─ admin.json           # { password_hash, manager_password_hash (bcrypt), settings {...} }
 ├─ secret.json          # per-machine session-cookie signing key
 ├─ network.json         # other PCs: on/off, port, approved PCs (key hashes only), codes waiting
+├─ https/               # other PCs' HTTPS: this PC's certificate authority and server certificate (private keys; not backed up)
 ├─ audit.log            # hidden append-only audit trail (JSON Lines); not shown in the app
 ├─ <YYYY>/week-<YYYY-MM-DD>/   # work week keyed by its start date (configurable, default Sunday)
 │  ├─ shifts.json        # [{ id, employee_id, clock_in, clock_out, role_id, role_title, department, hourly_rate, hours, auto_clocked_out, voided }]

@@ -3,46 +3,44 @@
 {% block nav %}{% endblock %}
 {% block flash_err %}{% endblock %}
 {% block content %}
-<div class="mx-auto mt-6 max-w-lg space-y-4">
+<div class="mx-auto mt-6 max-w-xl space-y-4">
   <div class="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
     <h1 class="text-xl font-bold text-slate-900">Set up this PC</h1>
     <p class="mt-1 text-sm text-slate-500">
-      Before this PC can use the Shift Tracker, the admin has to approve it. That's only needed once.
+      Two steps, each needed only once on this PC.
     </p>
 
-    <div class="mt-6 rounded-xl bg-slate-50 p-4 text-center ring-1 ring-slate-200">
+    <h2 class="mt-6 font-semibold text-slate-900">1. Install the main PC's certificate</h2>
+    <p class="mt-1 text-sm text-slate-600">
+      It lets this PC check it's really talking to the main PC, and keeps what's sent private.
+      Skip this step if the browser shows no warning about this page's connection.
+    </p>
+    <ol class="mt-3 list-decimal space-y-1.5 pl-5 text-sm text-slate-700">
+      <li><a href="/device/certificate" class="font-medium text-indigo-700 hover:underline">Download the certificate</a>,
+        then open the downloaded file and click <strong>Install Certificate</strong>.</li>
+      <li>Choose <strong>Current User</strong> and click Next.</li>
+      <li>Choose <strong>Place all certificates in the following store</strong>, click Browse, pick
+        <strong>Trusted Root Certification Authorities</strong>, click OK, then Next and Finish.</li>
+      <li>Windows shows a security warning with a <strong>Thumbprint</strong>. It must match the thumbprint on the main PC
+        (Admin &gt; Settings &gt; Other PCs). Only then click <strong>Yes</strong>. If it doesn't match, click No and tell the admin.</li>
+      <li>Close every window of this web browser, open it again and go back to this address. There should be no warning now.
+        If there still is, restart this PC.</li>
+    </ol>
+    <p class="mt-3 text-xs text-slate-500">
+      Still a warning after restarting? Antivirus that checks secure connections (Norton, for one) may not use the certificate
+      installed for Current User. Install it again choosing <strong>Local Machine</strong> instead (needs a Windows administrator),
+      or leave the main PC's address out of the antivirus's web or HTTPS scanning.
+    </p>
+
+    <h2 class="mt-6 font-semibold text-slate-900">2. Have the admin approve this PC at the main PC</h2>
+    <div class="mt-3 rounded-xl bg-slate-50 p-4 text-center ring-1 ring-slate-200">
       <div class="text-xs font-medium uppercase tracking-wide text-slate-500">This PC's code</div>
       <div class="mt-1 font-mono text-4xl font-bold tracking-widest text-slate-900">{{ code }}</div>
       <p class="mt-2 text-sm text-slate-500">
-        The admin can approve it at the main PC: <strong>Admin &gt; Settings &gt; Other PCs</strong>.
+        At the main PC: <strong>Admin &gt; Settings &gt; Other PCs</strong>.
         This page carries on by itself once it's approved.
       </p>
     </div>
-  </div>
-
-  <div class="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-    <h2 class="font-semibold text-slate-900">Or approve it here</h2>
-    {% if admin_set %}
-    <p class="mt-1 text-sm text-slate-500">For the admin: name this PC and type the admin password.</p>
-    {% if err %}<div class="mt-4 rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm text-red-800">{{ err }}</div>{% endif %}
-    <form method="post" action="/device/approve" class="mt-4 space-y-4">
-      <label class="block">
-        <span class="text-sm font-medium text-slate-700">Name for this PC</span>
-        <input type="text" name="name" required maxlength="40" placeholder="e.g. Bar PC" autocomplete="off"
-               class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-indigo-500 focus:ring-indigo-500">
-      </label>
-      <label class="block">
-        <span class="text-sm font-medium text-slate-700">Admin password</span>
-        <input type="password" name="password" required autocomplete="off"
-               class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-indigo-500 focus:ring-indigo-500">
-      </label>
-      <button type="submit" class="w-full rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">
-        Approve this PC
-      </button>
-    </form>
-    {% else %}
-    <p class="mt-1 text-sm text-slate-500">The admin password isn't set up yet. Set it up on the main PC first.</p>
-    {% endif %}
   </div>
 </div>
 

@@ -1,7 +1,7 @@
-"""Other PCs on the network: off by default, every other PC approved once
-(admin password on that PC, or its code approved at the main PC), the Cash
-tab and network settings at the main PC only, a wrong-password limit for
-other PCs, and the kiosk working from the main PC's clock."""
+"""Other PCs on the network: off by default, HTTPS only, every other PC
+approved once at the main PC (never from the PC itself), the Cash tab and
+network settings at the main PC only, a wrong-password limit for other PCs,
+and the kiosk working from the main PC's clock."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import main, network, security
+from cryptography import x509
+
+from app import main, network, security, tls
 from app.timeutil import now_local, to_iso
 
 from tests.conftest import ADMIN_PASSWORD, _settings_dict, new_client
@@ -53,9 +55,11 @@ def _code(client) -> str:
     return req.code
 
 
-def _approve_here(client, name="Bar PC", password=ADMIN_PASSWORD):
-    _code(client)
-    return client.post("/device/approve", data={"name": name, "password": password})
+def _approve(client, name="Bar PC"):
+    """Approve that PC as the admin does at the main PC."""
+    pc = network.approve(_code(client), name)
+    assert pc is not None
+    return pc
 
 
 def _audit(data_dir) -> list[dict]:
@@ -87,7 +91,7 @@ class TestOff:
         assert client.get("/").status_code == 200
 
     def test_turning_off_blocks_at_once(self, admin_set, lan_on, other_pc, admin_client):
-        _approve_here(other_pc)
+        _approve(other_pc)
         assert other_pc.get("/").status_code == 200
         admin_client.post("/admin/settings/network", data={"port": "8765"})   # box unticked
         assert other_pc.get("/").status_code == 403
@@ -134,38 +138,46 @@ class TestNotApprovedYet:
         assert client.get("/device").headers["location"] == "/"
 
 
-class TestApproveOnThatPC:
-    def test_admin_password_approves(self, admin_set, lan_on, other_pc, data_dir):
-        r = _approve_here(other_pc, name="  Bar   PC ")
-        assert r.status_code == 303 and r.headers["location"].startswith("/?ok=")
-        assert other_pc.get("/").status_code == 200
-        assert other_pc.get("/device/status").json() == {"approved": True}
-        cfg = network.load()
-        assert [p.name for p in cfg.pcs] == ["Bar PC"] and cfg.pcs[0].last_ip == OTHER_PC
-        assert cfg.requests == []
-        entry = _audit(data_dir)[-1]
-        assert entry["action"] == "network_pc_approved" and entry["name"] == "Bar PC"
+class TestNoApprovalOnThatPC:
+    def test_setup_page_has_no_password_box(self, admin_set, lan_on, other_pc):
+        html = other_pc.get("/device").text
+        assert "password" not in html.lower() and "<form" not in html
+        assert "Admin &gt; Settings &gt; Other PCs" in html
 
-    def test_wrong_password(self, admin_set, lan_on, other_pc):
-        r = _approve_here(other_pc, password="nope")
-        assert "err=Incorrect" in r.headers["location"]
-        assert network.load().pcs == []
+    def test_old_approval_form_refused(self, admin_set, lan_on, other_pc):
+        _code(other_pc)
+        r = other_pc.post("/device/approve", data={"name": "Bar PC", "password": ADMIN_PASSWORD})
+        assert r.status_code == 403 and network.load().pcs == []
         assert other_pc.get("/").headers["location"] == "/device"
 
-    def test_name_needed(self, admin_set, lan_on, other_pc):
-        r = _approve_here(other_pc, name="   ")
-        assert "err=" in r.headers["location"] and network.load().pcs == []
+    @pytest.mark.parametrize("path", ["/device", "/device/status", "/admin/login", "/clock"])
+    def test_pc_not_approved_cant_send_anything(self, admin_set, lan_on, other_pc, path):
+        _code(other_pc)
+        r = other_pc.post(path, data={"password": ADMIN_PASSWORD})
+        assert r.status_code == 403
+        assert network.load().pcs == [] and other_pc.get("/admin").headers["location"] == "/device"
 
-    def test_before_admin_password_is_set(self, lan_on, other_pc):
-        assert "isn't set up yet" in other_pc.get("/device").text
-        r = other_pc.post("/device/approve", data={"name": "Bar PC", "password": "x"})
-        assert "err=" in r.headers["location"] and network.load().pcs == []
+    def test_approved_pc_cant_approve_others(self, admin_set, lan_on, other_pc):
+        _approve(other_pc)
+        newcomer = new_client("192.168.1.77")
+        code = _code(newcomer)
+        other_pc.post("/admin/login", data={"password": ADMIN_PASSWORD})
+        r = other_pc.post("/admin/settings/network/approve", data={"code": code, "name": "Sneaky"})
+        assert r.status_code == 403 and "Main PC only" in r.text
+        assert [p.name for p in network.load().pcs] == ["Bar PC"]
 
     def test_another_pcs_cookie_doesnt_work(self, admin_set, lan_on, other_pc):
-        _approve_here(other_pc)
+        _approve(other_pc)
         stranger = new_client("192.168.1.77")
         stranger.cookies.set(network.COOKIE, "made-up-key")
         assert stranger.get("/").headers["location"] == "/device"
+
+    def test_same_address_isnt_enough(self, admin_set, lan_on, other_pc):
+        # Another device taking an approved PC's address gets nothing: a PC is
+        # known by the secret key in its cookie, not by where it connects from.
+        _approve(other_pc)
+        impostor = new_client(OTHER_PC)
+        assert impostor.get("/").headers["location"] == "/device"
 
 
 class TestApproveAtMainPC:
@@ -191,7 +203,7 @@ class TestApproveAtMainPC:
         assert network.load().requests == []
 
     def test_remove_signs_it_out(self, admin_set, lan_on, other_pc, admin_client, data_dir):
-        _approve_here(other_pc)
+        _approve(other_pc)
         pc_id = network.load().pcs[0].id
         r = admin_client.post("/admin/settings/network/remove", data={"pc_id": pc_id})
         assert "ok=" in r.headers["location"]
@@ -215,7 +227,7 @@ class TestApproveAtMainPC:
 class TestApprovedPC:
     @pytest.fixture
     def bar_pc(self, admin_set, lan_on, other_pc):
-        _approve_here(other_pc)
+        _approve(other_pc)
         return other_pc
 
     def test_kiosk_and_schedule_open(self, bar_pc):
@@ -274,7 +286,7 @@ class TestApprovedPC:
 class TestWrongPasswordLimit:
     @pytest.fixture
     def bar_pc(self, admin_set, lan_on, other_pc):
-        _approve_here(other_pc)
+        _approve(other_pc)
         return other_pc
 
     def test_other_pc_waits_after_five(self, bar_pc):
@@ -296,12 +308,6 @@ class TestWrongPasswordLimit:
             bar_pc.post("/admin/login", data={"password": "wrong"})
         assert bar_pc.post("/admin/login", data={"password": ADMIN_PASSWORD}).headers["location"] == "/admin"
         assert security.wait_seconds(OTHER_PC) == 0
-
-    def test_approving_a_pc_is_limited(self, admin_set, lan_on, other_pc):
-        for _ in range(security.MAX_FAILURES):
-            _approve_here(other_pc, password="wrong")
-        r = _approve_here(other_pc)
-        assert "Too+many" in r.headers["location"] and network.load().pcs == []
 
     def test_main_pc_not_limited(self, admin_client):
         for _ in range(security.MAX_FAILURES + 2):
@@ -335,10 +341,11 @@ class TestSettingsPage:
     def test_restart_note(self, admin_client, monkeypatch):
         admin_client.post("/admin/settings/network", data={"enabled": "on", "port": "8765"})
         assert "Restart needed" in admin_client.get("/admin/settings/network").text
-        monkeypatch.setattr(network, "running", network.Running(lan=True, port=8765))
+        monkeypatch.setattr(network, "running", network.Running(port=8766, lan_port=8765))
         page = admin_client.get("/admin/settings/network").text
         assert "Restart needed" not in page
-        assert f"http://{network.hostname()}:8765/" in page
+        assert f"https://{network.hostname()}:8765/" in page
+        assert "http://" not in page
 
     def test_admin_only(self, data_dir, client):
         (data_dir / "admin.json").write_text(json.dumps({
@@ -361,40 +368,76 @@ class TestKioskClock:
 
 
 class TestStartup:
-    """main.run() with the server itself replaced: which address and port."""
+    """main.run() with the servers themselves replaced: what listens where."""
 
     @pytest.fixture
     def started(self, data_dir, monkeypatch):
-        calls = {}
+        configs = []
         monkeypatch.setattr(main.singleton, "acquire", lambda: True)
         monkeypatch.setattr(main.backup, "start_daily_backup_thread", lambda: None)
         monkeypatch.setattr(main.cash_backup, "backup_quietly", lambda *_: None)
         monkeypatch.setattr(main.cash_backup, "install_quit_backup", lambda: None)
         monkeypatch.setattr(main, "_open_browser_when_ready", lambda url: None)
-        monkeypatch.setattr(main.uvicorn, "run", lambda app, **kw: calls.update(kw))
-        return calls
+        monkeypatch.setattr(main, "_serve", configs.extend)
+        return configs
 
     def test_this_pc_only_by_default(self, started):
         main.run()
-        assert started["host"] == "127.0.0.1"
-        assert network.running == network.Running(lan=False, port=started["port"])
+        [local] = started
+        assert (local.host, local.ssl_certfile, local.proxy_headers) == ("127.0.0.1", None, False)
+        assert network.running == network.Running(port=local.port)
+        assert not network.running.lan
 
-    def test_on_the_network_at_the_fixed_port(self, started, monkeypatch):
+    def test_on_the_network_over_https(self, started, monkeypatch, data_dir):
         network.set_access(True, 9234)
         monkeypatch.setattr(main, "_port_is_free", lambda port, host=main.HOST: True)
         main.run()
-        assert started["host"] == "0.0.0.0" and started["port"] == 9234
-        assert started["proxy_headers"] is False
-        assert network.running == network.Running(lan=True, port=9234)
+        local, lan = started
+        # This PC: plain http on the loopback only, as before.
+        assert local.host == "127.0.0.1" and local.ssl_certfile is None
+        # Other PCs: HTTPS on every network card at the fixed port.
+        assert (lan.host, lan.port, lan.proxy_headers, lan.lifespan) == ("0.0.0.0", 9234, False, "off")
+        assert lan.ssl_certfile == str(data_dir / "https" / "server.pem")
+        assert lan.ssl_keyfile == str(data_dir / "https" / "server-key.pem")
+        assert lan.ssl_ciphers == tls.CIPHERS
+        assert network.running == network.Running(port=local.port, lan_port=9234)
+
+    def test_network_port_kept_off_this_pcs_listener(self, started, monkeypatch):
+        network.set_access(True, main.PREFERRED_PORTS[0])
+        monkeypatch.setattr(main, "_port_is_free", lambda port, host=main.HOST: True)
+        main.run()
+        local, lan = started
+        assert lan.port == main.PREFERRED_PORTS[0] and local.port == main.PREFERRED_PORTS[1]
+
+    def test_https_settings_load(self, started, monkeypatch):
+        import ssl
+        network.set_access(True, 9234)
+        monkeypatch.setattr(main, "_port_is_free", lambda port, host=main.HOST: True)
+        main.run()
+        lan = started[1]
+        lan.load()   # builds the TLS context from the files, as uvicorn does
+        assert lan.ssl.minimum_version >= ssl.TLSVersion.TLSv1_2
 
     def test_port_taken_falls_back_to_this_pc(self, started, monkeypatch, capsys):
         network.set_access(True, 9234)
         monkeypatch.setattr(main, "_port_is_free",
                             lambda port, host=main.HOST: host != main.LAN_HOST)
         main.run()
-        assert started["host"] == "127.0.0.1"
+        assert [c.host for c in started] == ["127.0.0.1"]
         assert network.running.lan is False
         assert "in use by another program" in capsys.readouterr().out
+
+    def test_no_certificate_no_network(self, started, monkeypatch, capsys):
+        # Never plain http on the network instead.
+        network.set_access(True, 9234)
+        monkeypatch.setattr(main, "_port_is_free", lambda port, host=main.HOST: True)
+
+        def broken():
+            raise OSError("disk full")
+        monkeypatch.setattr(tls, "ensure", broken)
+        main.run()
+        assert [c.host for c in started] == ["127.0.0.1"]
+        assert "Couldn't set up the secure connection" in capsys.readouterr().out
 
 
 # --- Security review (2026-12-05) -------------------------------------------
@@ -472,19 +515,9 @@ class TestNotApprovedLockedDown:
     def test_static_closed_while_off(self, other_pc):
         assert other_pc.get("/static/js/schedule.js").status_code == 403
 
-    def test_big_approval_form_refused(self, admin_set, lan_on, other_pc):
-        _code(other_pc)
-        r = other_pc.post("/device/approve",
-                          data={"name": "Bar PC", "password": ADMIN_PASSWORD, "pad": "x" * 5000})
-        assert r.status_code == 400 and network.load().pcs == []
-
-    def test_other_kinds_of_form_refused(self, admin_set, lan_on, other_pc):
-        _code(other_pc)
-        r = other_pc.post("/device/approve", json={"name": "Bar PC", "password": ADMIN_PASSWORD})
-        assert r.status_code == 400
-        r = other_pc.post("/device/approve", files={"f": ("a.txt", b"x")},
-                          data={"name": "Bar PC", "password": ADMIN_PASSWORD})
-        assert r.status_code == 400 and network.load().pcs == []
+    def test_certificate_open_to_it(self, lan_on, other_pc, admin_client):
+        admin_client.get("/admin/settings/network")      # makes the authority
+        assert other_pc.get("/device/certificate").status_code == 200
 
     def test_one_waiting_code_per_address(self, lan_on, data_dir):
         for _ in range(3):
@@ -528,7 +561,7 @@ class TestGuessingAcrossAddresses:
         assert security.wait_seconds("10.0.1.0") > 0
 
     def test_wrong_passwords_logged_from_other_pcs(self, admin_set, lan_on, other_pc, data_dir):
-        _approve_here(other_pc)
+        _approve(other_pc)
         other_pc.post("/admin/login", data={"role": "manager", "password": "guess"})
         entry = _audit(data_dir)[-1]
         assert (entry["action"], entry["ip"], entry["signing_in_as"], entry["pc"]) == (
@@ -537,3 +570,50 @@ class TestGuessingAcrossAddresses:
     def test_not_logged_at_main_pc(self, admin_client, data_dir):
         admin_client.post("/admin/login", data={"password": "guess"})
         assert all(e["action"] != "wrong_password" for e in _audit(data_dir))
+
+
+# --- HTTPS (2026-12-06) -------------------------------------------------------
+
+class TestHttps:
+    def test_other_pc_over_plain_http_refused(self, admin_set, lan_on, other_pc):
+        _approve(other_pc)
+        plain = new_client(OTHER_PC, scheme="http")
+        plain.cookies.update(other_pc.cookies)
+        r = plain.get("/")
+        assert r.status_code == 400 and "https://" in r.text
+
+    def test_cookies_secure_for_other_pcs(self, admin_set, lan_on, other_pc):
+        assert "; secure" in other_pc.get("/device").headers["set-cookie"].lower()
+        _approve(other_pc)
+        r = other_pc.post("/admin/login", data={"password": ADMIN_PASSWORD})
+        cookie = r.headers["set-cookie"].lower()
+        assert cookie.startswith("session=") and "; secure" in cookie and "httponly" in cookie
+
+    def test_main_pc_cookies_unchanged(self, admin_set, client):
+        # Plain http on 127.0.0.1 can't keep a Secure cookie.
+        r = client.post("/admin/login", data={"password": ADMIN_PASSWORD})
+        assert "secure" not in r.headers["set-cookie"].lower()
+
+    def test_settings_show_the_certificate(self, admin_client):
+        admin_client.post("/admin/settings/network", data={"enabled": "on", "port": "8765"})
+        page = admin_client.get("/admin/settings/network").text
+        assert tls.thumbprint(tls.ca_cert()) in page
+        assert f"https://{network.hostname()}:8765/" in page and "http://" not in page
+
+    def test_no_certificate_while_off(self, admin_client):
+        page = admin_client.get("/admin/settings/network").text
+        assert "thumbprint" not in page.lower() and not tls.has_ca()
+        assert admin_client.get("/device/certificate").status_code == 404
+
+    def test_certificate_download(self, lan_on, admin_client):
+        admin_client.get("/admin/settings/network")
+        r = admin_client.get("/device/certificate")
+        assert r.status_code == 200 and r.headers["content-type"] == "application/pkix-cert"
+        assert tls.DOWNLOAD_NAME in r.headers["content-disposition"]
+        assert x509.load_der_x509_certificate(r.content) == tls.ca_cert()
+        assert b"PRIVATE" not in r.content
+
+    def test_setup_page_explains_the_certificate(self, lan_on, other_pc):
+        html = other_pc.get("/device").text
+        assert 'href="/device/certificate"' in html
+        assert "Trusted Root Certification Authorities" in html and "Thumbprint" in html

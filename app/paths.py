@@ -70,6 +70,12 @@ def data_dir() -> Path:
     return app_base_dir() / "data"
 
 
+def https_dir() -> Path:
+    """The certificates other PCs connect with (see app/tls.py). Holds
+    private keys, so the daily backup leaves it out."""
+    return data_dir() / "https"
+
+
 def employees_file() -> Path:
     return data_dir() / "employees.json"
 
