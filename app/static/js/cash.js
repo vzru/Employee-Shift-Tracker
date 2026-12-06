@@ -424,8 +424,50 @@ function countSheet(cfg) {
       this.state = 'new';
       window.scrollTo(0, 0);
     },
+    // Card terminals: the drawer's own, plus any added on this sheet. With
+    // fewer than two, a per-terminal payment type is one actual field.
+    maxTerminals: cfg.maxTerminals || 10,
+    canRemoveTerminal(k) {
+      const n = this.form.terminals.length;
+      return !this.readOnly() && k === n - 1 && k >= Math.max(cfg.baseTerminals || 0, 1);
+    },
+    addTerminal(tid) {
+      const xs = this.form.terminals;
+      if (xs.length >= this.maxTerminals) return;
+      const wasOne = xs.length < 2;
+      if (!xs.length) xs.push({ id: 't1', name: 'Terminal 1' });
+      const k = xs.length + 1;
+      xs.push({ id: 't' + k, name: 'Terminal ' + k });
+      for (const id of cfg.perTerminal || []) {
+        const e = this.form.tenders[id];
+        // The single field becomes the first terminal's batch total.
+        if (wasOne) e.terminals = { [xs[0].id]: { actual: e.actual, tips: e.tips } };
+        for (const x of xs) if (!e.terminals[x.id]) e.terminals[x.id] = { actual: '', tips: '' };
+      }
+      this.changed();
+      this.$nextTick(() => {
+        const inputs = this.$root.querySelectorAll('[data-terminal="' + tid + '"]');
+        if (inputs.length) inputs[inputs.length - 1].focus();
+      });
+    },
+    removeTerminal() {
+      const xs = this.form.terminals;
+      if (xs.length < 2) return;
+      const gone = xs.pop();
+      for (const id of cfg.perTerminal || []) {
+        const e = this.form.tenders[id];
+        delete e.terminals[gone.id];
+        if (xs.length < 2) {
+          const a = e.terminals[xs[0].id] || { actual: '', tips: '' };
+          e.actual = a.actual;
+          e.tips = a.tips;
+          e.terminals = {};
+        }
+      }
+      this.changed();
+    },
     addItem(tid) {
-      this.form.tenders[tid].items.push({ id: cashNewId(), ref: '', amount: '' });
+      this.form.tenders[tid].items.push({ id: cashNewId(), ref: '', amount: '', paid_by: '' });
       this.changed();
       this.$nextTick(() => {
         const refs = this.$root.querySelectorAll('[data-item-ref="' + tid + '"]');
@@ -487,8 +529,8 @@ function shiftSheet(cfg) {
 /* Admin > Settings > Cash settings. */
 function cashSettings(cfg) {
   const blank = {
-    drawers: () => ({ name: '', default_float: '200.00', default_mix: {}, terminals: 'Terminal 1', active: true }),
-    tenders: () => ({ name: '', itemized: false, includes_tips: false, per_terminal: false, in_deposit: false, active: true }),
+    drawers: () => ({ name: '', default_float: '500.00', default_mix: {}, terminals: 'Terminal 1', active: true }),
+    tenders: () => ({ name: '', itemized: false, includes_tips: false, per_terminal: false, in_deposit: false, paid_by: false, active: true }),
     categories: () => ({ name: '', type: 'SPENT', active: true }),
     denominations: () => ({ label: '', value: '', kind: 'roll', active: true }),
   };

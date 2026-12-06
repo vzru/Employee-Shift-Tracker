@@ -295,7 +295,7 @@ def count_page(request: Request, drawer: str = "", err: str | None = None):
         "final": final, "status": cash.status_label(sheet if saved else None),
         "groups": cash.denomination_groups(snap.denominations),
         "categories": snap.categories, "tenders": snap.tenders,
-        "terminals": {t.id: cash.tender_terminals(t, snap) for t in snap.tenders},
+        "card_tenders": {t.id: cash.card_tenders(t, snap) for t in snap.tenders},
         "line_types": [(t, cc.LINE_TYPE_LABELS[t]) for t in cc.LINE_TYPES],
         "names": cash.name_suggestions(), "log": _log_rows(sheet),
         "pos_net_note": snap.pos_cash_net_of_paid_outs,
@@ -308,8 +308,18 @@ def count_page(request: Request, drawer: str = "", err: str | None = None):
             "reopenUrl": "/cash/count/reopen", "moveUrl": "/cash/count/move",
             "pageUrl": "/cash/count", "loginUrl": ctx["login_url"],
             "signedIn": bool(_role(request)),
+            **_terminal_cfg(snap, drawer_obj),
         },
     })
+
+
+def _terminal_cfg(snap, drawer_obj) -> dict:
+    """What the count page needs to add card terminals to a sheet."""
+    return {
+        "perTerminal": [t.id for t in snap.tenders if t.per_terminal and not t.itemized],
+        "maxTerminals": cash.MAX_TERMINALS,
+        "baseTerminals": len(drawer_obj.terminals) if drawer_obj is not None else 0,
+    }
 
 
 def _calc_page(request: Request, settings, d: date, drawer: str):
@@ -330,7 +340,7 @@ def _calc_page(request: Request, settings, d: date, drawer: str):
         "sheet": sheet, "final": False, "status": "",
         "groups": cash.denomination_groups(snap.denominations),
         "categories": snap.categories, "tenders": snap.tenders,
-        "terminals": {t.id: cash.tender_terminals(t, snap) for t in snap.tenders},
+        "card_tenders": {t.id: cash.card_tenders(t, snap) for t in snap.tenders},
         "line_types": [(t, cc.LINE_TYPE_LABELS[t]) for t in cc.LINE_TYPES],
         "names": [], "log": [], "pos_net_note": snap.pos_cash_net_of_paid_outs,
         "cfg": {
@@ -340,6 +350,7 @@ def _calc_page(request: Request, settings, d: date, drawer: str):
             "lineTypes": {t: cc.LINE_TYPE_LABELS[t] for t in cc.LINE_TYPES},
             "saveUrl": "/cash/count/calc", "pageUrl": "/cash/count",
             "loginUrl": ctx["login_url"], "signedIn": bool(_role(request)),
+            **_terminal_cfg(snap, drawer_obj),
         },
     })
 
@@ -471,7 +482,10 @@ def _tender_items(sheet) -> dict[str, list[tuple[str, str]]]:
     for t in sheet.snapshot.tenders:
         e = sheet.tenders.get(t.id) or TenderEntry()
         if t.itemized:
-            out[t.id] = [(i.ref, cc.format_cad(i.amount)) for i in e.items]
+            paid = {c.id: c.name for c in cash.card_tenders(t, sheet.snapshot)}
+            out[t.id] = [(i.ref + (f" (by {paid[i.paid_by]})" if i.paid_by in paid
+                                   else " (cash)" if paid else ""), cc.format_cad(i.amount))
+                         for i in e.items]
         elif terms := cash.tender_terminals(t, sheet.snapshot):
             out[t.id] = [(x.name, cc.format_cad((e.terminals.get(x.id) or TerminalAmount()).actual))
                          for x in terms]

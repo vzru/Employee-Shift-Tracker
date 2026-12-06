@@ -232,7 +232,7 @@ payroll export.
 ## Cash tab: count sheets and floats
 
 Replaces the paper float sheet and closing count sheet for the cash drawers
-(seeded as Bowling, Bar 1 and Bar 2 with a $200.00 float; change them in
+(seeded as Bowling, Bar 1 and Bar 2 with a $500.00 float; change them in
 Admin > Settings > Cash settings). Canadian money, no pennies.
 
 **Calculator only, for now.** Cash settings has a **Keep records** switch,
@@ -272,9 +272,15 @@ back to the page. **Cash settings** are the admin's.
    (drops to the safe, tip payouts, paid-outs, change added from the safe), the
    POS figures, and the actual non-cash amounts: Interac (debit and credit
    together) as each card terminal's batch total, added up and checked against
-   the one POS Interac figure (Bowling has three terminals, each bar one; set
-   them per drawer in Cash settings); cheques, gift certificates and booking
-   deposits one row each. The summary updates as you type: expected cash, cash
+   the one POS Interac figure (Bowling starts with two terminals, each bar
+   one; set them per drawer in Cash settings, and **+ Add terminal** on the
+   sheet adds another for that count); cheques, gift certificates and booking
+   deposits one row each. Each booking deposit says how it was paid: **Cash**
+   is sealed in an envelope right away, so it's never in the drawer and isn't
+   in the bank deposit; **Interac** is in the Interac batch totals, so it's
+   taken off them before they're checked against the POS Interac figure (the
+   POS has it as a booking deposit). The cash line items sit under the cash
+   count. The summary updates as you type: expected cash, cash
    over/short, each payment type's over/short, the POS check, the grand total,
    a mis-tender warning (a sale rung under the wrong payment type), the bank
    deposit (the cash plus the cheques, which go in the bag with it) and what

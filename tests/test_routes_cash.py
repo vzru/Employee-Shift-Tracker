@@ -15,16 +15,17 @@ import pytest
 from app import backup, cash, cash_backup
 from app.cash_models import FINAL
 
-from tests.test_cash import bowling_form, example_a_form
+from tests.test_cash import booking_by_interac_form, bowling_form, example_a_form
 from tests.test_manager import MANAGER_PASSWORD, _login, _write_admin
 
 D = "2026-12-04"
 
 
 @pytest.fixture(autouse=True)
-def keep_records(data_dir):
+def keep_records(data_dir, cash_examples):
     """These tests are about saved sheets, so records are on (the default
-    is the calculator; see TestCalculator)."""
+    is the calculator; see TestCalculator). The settings are the ones the
+    examples' numbers assume (see cash_examples)."""
     s = cash.load_settings()
     s.keep_records = True
     cash.save_settings(s)
@@ -103,8 +104,10 @@ class TestOpenPages:
 
     def test_bowling_terminals_and_cheques(self, client):
         page = client.get(f"/cash/count?date={D}&drawer=bowling").text
-        for n in (1, 2, 3):
-            assert f'aria-label="Interac, Terminal {n}: batch total"' in page
+        assert ('"terminals": [{"id": "t1", "name": "Terminal 1"}, {"id": "t2", "name": '
+                '"Terminal 2"}, {"id": "t3", "name": "Terminal 3"}]') in page
+        assert """:aria-label='"Interac, " + x.name + ": batch total"'""" in page
+        assert "+ Add terminal" in page
         assert "(in the bank deposit)" in page
         assert 'aria-label="Add a Cheques row"' in page
         out = save(client, bowling_form(), drawer="bowling").json()
@@ -115,9 +118,23 @@ class TestOpenPages:
         assert "Terminal 2 $850.50" in printed and "#204 Lee $100.00" in printed
         assert "$925.00" in printed and "Cheques $120.00" in printed
 
+    def test_booking_deposits_say_how_they_were_paid(self, client):
+        page = client.get(f"/cash/count?date={D}&drawer=bowling").text
+        assert 'aria-label="Booking deposits: paid by"' in page
+        assert '<option value="interac">Interac</option>' in page
+        assert 'aria-label="Gift certificates: paid by"' not in page
+        out = save(client, booking_by_interac_form(), drawer="bowling").json()
+        assert out["errors"] == {}
+        assert out["view"]["summary"]["grand_variance"] == "$0.00"
+        save(client, booking_by_interac_form(), rev=out["rev"], drawer="bowling",
+             url="/cash/count/finalize")
+        printed = client.get(f"/cash/count/print?date={D}&drawer=bowling").text
+        assert "Smith party (cash) $100.00" in printed and "Jones (by Interac) $50.00" in printed
+
     def test_bar_has_one_interac_field(self, client):
         page = client.get(f"/cash/count?date={D}&drawer=bar1").text
-        assert "batch total" not in page
+        assert '"terminals": [{"id": "t1", "name": "Terminal 1"}]' in page
+        assert '"baseTerminals": 1' in page and '"perTerminal": ["interac"]' in page
         assert """x-model='form.tenders["interac"].actual'""" in page
 
     def test_float_save_and_move(self, client):
@@ -447,6 +464,17 @@ class TestCalculator:
         assert out["float_text"] == "200.00"
         assert sorted(p.name for p in (data_dir / "cash").iterdir()) == before
         assert not (data_dir / "cash-backups").exists()
+
+    def test_calc_with_a_terminal_added(self, client):
+        page = client.get("/cash/count?drawer=bar1").text
+        assert "+ Add terminal" in page
+        form = example_a_form(terminals=[{"id": "t1"}, {"id": "t2"}])
+        form["tenders"]["interac"] = {"pos": "1850.50", "terminals": {
+            "t1": {"actual": "1000"}, "t2": {"actual": "800.50"}}}
+        out = client.post("/cash/count/calc", json={"date": D, "drawer": "bar1",
+                                                    "form": form}).json()
+        interac = out["view"]["summary"]["tenders"][0]
+        assert (interac["actual"], interac["variance"]) == ("$1,800.50", "-$50.00")
 
     def test_calc_errors(self, client):
         bad = client.post("/cash/count/calc", json={"date": D, "drawer": "nope", "form": {}})

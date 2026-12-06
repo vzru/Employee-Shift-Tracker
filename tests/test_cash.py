@@ -19,6 +19,11 @@ from app.cash_models import ENTERED, FINAL, FROM_DEFAULT, FROM_FLOAT_SHEET
 D = date(2026, 12, 4)
 
 
+@pytest.fixture(autouse=True)
+def _examples(cash_examples):
+    """Every test here starts from the settings its numbers assume."""
+
+
 def example_a_form(**over) -> dict:
     """Example A from the spec, as typed into the count page. There's no
     separate credit card: the spec's credit $610.50 is in the Interac total."""
@@ -45,14 +50,16 @@ def example_a_form(**over) -> dict:
 
 class TestSettings:
     def test_seeded_defaults(self, data_dir):
+        (data_dir / "cash" / "settings.json").unlink()      # as on first run
         s = cash.load_settings()
         assert [d.name for d in s.drawers] == ["Bowling", "Bar 1", "Bar 2"]   # Bowling goes live first
-        assert {d.default_float for d in s.drawers} == {20000}
-        assert [(t.name, t.itemized, t.per_terminal, t.in_deposit) for t in s.tenders] == [
-            ("Interac", False, True, False), ("Cheques", True, False, True),
-            ("Gift certificates", True, False, False), ("Booking deposits", True, False, False)]
+        assert {d.default_float for d in s.drawers} == {50000}
+        assert [(t.name, t.itemized, t.per_terminal, t.in_deposit, t.paid_by) for t in s.tenders] == [
+            ("Interac", False, True, False, False), ("Cheques", True, False, True, False),
+            ("Gift certificates", True, False, False, False),
+            ("Booking deposits", True, False, False, True)]
         assert [d.terminals for d in s.drawers] == [
-            ["Terminal 1", "Terminal 2", "Terminal 3"], ["Terminal 1"], ["Terminal 1"]]
+            ["Terminal 1", "Terminal 2"], ["Terminal 1"], ["Terminal 1"]]
         assert [(c.name, c.type) for c in s.categories] == [
             ("Cash drop to safe", cc.TO_SAFE), ("Tip payout", cc.SPENT),
             ("Paid-out / petty cash", cc.SPENT), ("Other cash out", cc.SPENT),
@@ -108,6 +115,15 @@ class TestSettings:
         assert errors == {"drawers.0.terminals": "Two terminals have the same name",
                           "drawers.2.terminals": "At most 10 terminals",
                           "tenders.1.per_terminal": "Itemized or per terminal, not both"}
+
+    def test_cash_or_card_needs_itemized_rows(self, data_dir):
+        current = cash.load_settings()
+        form = cash.settings_form(current)
+        assert [t["paid_by"] for t in form["tenders"]] == [False, False, False, True]
+        form["tenders"][0]["paid_by"] = True        # Interac isn't itemized
+        new, errors = cash.settings_from_form(form, current)
+        assert new is None
+        assert errors == {"tenders.0.paid_by": "Only itemized rows can say how they were paid"}
 
     def test_saved_rows_are_kept_inactive_not_deleted(self, data_dir):
         current = cash.load_settings()
@@ -766,12 +782,14 @@ class TestCalculator:
     """Records off: a count is worked out and nothing is written."""
 
     def test_works_out_without_writing(self, data_dir):
+        before = {f: f.read_bytes() for f in data_dir.rglob("*") if f.is_file()}
         sheet, errors = cash.calc_count(D, "bowling", bowling_form())
         assert errors == {}
         r = cash.count_result(sheet)
         assert (r.cash_variance, r.total_deposit) == (0, 92500)
         assert (sheet.float_amount, sheet.float_source) == (20000, FROM_DEFAULT)
-        assert list(data_dir.iterdir()) == []      # no cash folder, no names, nothing
+        after = {f: f.read_bytes() for f in data_dir.rglob("*") if f.is_file()}
+        assert after == before      # no sheet, no names, nothing
 
     def test_uses_the_current_settings(self, data_dir):
         sheet, _ = cash.calc_count(D, "bar1", example_a_form())
@@ -803,3 +821,103 @@ class TestCalculator:
         cash.save_settings(s)
         assert cash_backup.backup_quietly("start") is not None
 
+
+
+def booking_by_interac_form(**over) -> dict:
+    """Bowling, with a $50.00 booking deposit paid by Interac on top of the
+    $100.00 one paid in cash (sealed in an envelope, never in the drawer).
+    The POS has both as booking deposits, not as Interac or cash, so the
+    Interac batch totals are $50.00 more than the POS Interac figure."""
+    form = bowling_form(pos_grand_total="2995.50")
+    form["tenders"]["interac"]["terminals"]["t1"]["actual"] = "1050"
+    form["tenders"]["booking"] = {"pos": "150", "items": [
+        {"id": "k1", "ref": "Smith party", "amount": "100", "paid_by": ""},
+        {"id": "k2", "ref": "Jones", "amount": "50", "paid_by": "interac"}]}
+    form.update(over)
+    return form
+
+
+class TestBookingDepositsPaidBy:
+    def test_interac_rows_come_off_the_interac_batch_totals(self, data_dir):
+        sheet, errors = cash.save_count(D, "bowling", booking_by_interac_form(), 0)
+        assert errors == {}
+        assert [i.paid_by for i in sheet.tenders["booking"].items] == ["", "interac"]
+        assert cash.card_rows(sheet) == {"interac": 5000}
+        r = cash.count_result(sheet)
+        interac, booking = r.tenders[0], r.tenders[3]
+        assert (interac.actual, interac.variance) == (185050, 0)
+        assert (booking.actual, booking.variance) == (15000, 0)
+        assert (r.cash_variance, r.grand_variance, r.pos_check) == (0, 0, 0)
+        # The cash envelope was never in the drawer: the deposit is unchanged.
+        assert r.total_deposit == 92500
+
+    def test_view_shows_what_came_off_and_how_bookings_were_paid(self, data_dir):
+        sheet, _ = cash.save_count(D, "bowling", booking_by_interac_form(), 0)
+        tenders = {t["id"]: t for t in cash.count_view(sheet)["summary"]["tenders"]}
+        assert (tenders["interac"]["typed"], tenders["interac"]["actual"]) == (
+            "$1,900.50", "$1,850.50")
+        assert (tenders["interac"]["taken_off"], tenders["interac"]["taken_off_label"]) == (
+            "$50.00", "Less booking deposits paid by Interac")
+        assert tenders["booking"]["split"] == [
+            {"name": "Cash, sealed envelopes", "amount": "$100.00"},
+            {"name": "By Interac", "amount": "$50.00"}]
+        assert tenders["gift"]["split"] == [] and tenders["gift"]["taken_off"] == ""
+        assert cash.count_form(sheet)["tenders"]["booking"]["items"][1]["paid_by"] == "interac"
+        assert cash._fields(sheet)["titem.booking.k2"] == (
+            "Booking deposits: item", "Jones, $50.00, Interac")
+
+    def test_a_single_interac_field_works_the_same(self, data_dir):
+        form = booking_by_interac_form()
+        del form["tenders"]["interac"]["terminals"]
+        form["tenders"]["interac"]["actual"] = "1900.50"
+        sheet, _ = cash.save_count(D, "bar1", form, 0)
+        assert cash.count_result(sheet).tenders[0].actual == 185050
+
+    def test_only_card_types_and_only_on_cash_or_card_rows(self, data_dir):
+        form = booking_by_interac_form()
+        form["tenders"]["booking"]["items"][1]["paid_by"] = "cheque"     # itemized: not a card
+        form["tenders"]["gift"]["items"][0]["paid_by"] = "interac"       # gift isn't cash or card
+        sheet, _ = cash.save_count(D, "bowling", form, 0)
+        assert sheet.tenders["booking"].items[1].paid_by == ""
+        assert sheet.tenders["gift"].items[0].paid_by == ""
+        assert cash.card_rows(sheet) == {}
+
+
+class TestTerminalsAddedOnTheSheet:
+    def two(self):
+        return [{"id": "t1", "name": "Terminal 1"}, {"id": "t2", "name": "Terminal 2"}]
+
+    def test_a_bar_adds_a_second_terminal(self, data_dir):
+        form = example_a_form(terminals=self.two())
+        form["tenders"]["interac"] = {"pos": "1850.50", "terminals": {
+            "t1": {"actual": "1000"}, "t2": {"actual": "850.50"}}}
+        sheet, errors = cash.save_count(D, "bar1", form, 0)
+        assert errors == {}
+        assert [(x.id, x.name) for x in sheet.snapshot.terminals] == [
+            ("t1", "Terminal 1"), ("t2", "Terminal 2")]
+        assert cash.count_result(sheet).tenders[0].actual == 185050
+        again = cash.get_count(D, "bar1")      # kept with the saved sheet
+        assert len(cash.count_form(again)["terminals"]) == 2
+        # Taken back off: one field again, and the terminals' amounts go.
+        form = example_a_form(terminals=self.two()[:1])
+        sheet, _ = cash.save_count(D, "bar1", form, sheet.rev)
+        assert [x.id for x in sheet.snapshot.terminals] == ["t1"]
+        assert sheet.tenders["interac"].terminals == {}
+        assert cash.count_result(sheet).tenders[0].actual == 185050
+
+    def test_names_are_the_sheets_own_and_there_is_a_limit(self, data_dir):
+        form = bowling_form(terminals=[{"id": "x", "name": "Typed"}] * 4)
+        sheet, _ = cash.save_count(D, "bowling", form, 0)
+        assert [x.name for x in sheet.snapshot.terminals] == [
+            "Terminal 1", "Terminal 2", "Terminal 3", "Terminal 4"]
+        sheet, _ = cash.save_count(D, "bowling", bowling_form(terminals=[{}] * 50), sheet.rev)
+        assert len(sheet.snapshot.terminals) == cash.MAX_TERMINALS
+        sheet, _ = cash.save_count(D, "bowling", bowling_form(terminals=[]), sheet.rev)
+        assert [x.id for x in sheet.snapshot.terminals] == ["t1"]       # never below one
+
+    def test_in_the_calculator(self, data_dir):
+        form = example_a_form(terminals=self.two())
+        form["tenders"]["interac"] = {"pos": "1850.50", "terminals": {
+            "t1": {"actual": "1000"}, "t2": {"actual": "850.50"}}}
+        sheet, errors = cash.calc_count(D, "bar1", form)
+        assert errors == {} and cash.count_result(sheet).tenders[0].actual == 185050

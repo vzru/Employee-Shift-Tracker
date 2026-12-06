@@ -51,6 +51,8 @@ class Tender(BaseModel):
     includes_tips: bool = False   # the actual amount includes tips (a tips field)
     per_terminal: bool = False    # actual = sum of one batch total per card terminal
     in_deposit: bool = False      # goes in the bank deposit with the cash (cheques)
+    paid_by: bool = False         # itemized rows say how each was paid: cash, or a card
+                                  # payment type (see TenderItem.paid_by)
     active: bool = True
 
 
@@ -133,6 +135,11 @@ class TenderItem(BaseModel):
     id: str
     ref: str = ""           # certificate #, booking name or #
     amount: int = 0
+    # For a tender with paid_by: "" means paid in cash (a booking deposit
+    # sealed in an envelope right away, so never in the drawer); otherwise the
+    # id of the card tender it was paid with. A card row is in that tender's
+    # batch totals, so it is taken off that tender's actual amount.
+    paid_by: str = ""
 
 
 class TerminalAmount(BaseModel):
@@ -253,17 +260,20 @@ def default_settings() -> CashSettings:
     return CashSettings(
         denominations=default_denominations(),
         drawers=[
-            Drawer(id="bowling", name="Bowling", default_float=20000,
-                   terminals=["Terminal 1", "Terminal 2", "Terminal 3"]),
-            Drawer(id="bar1", name="Bar 1", default_float=20000, terminals=["Terminal 1"]),
-            Drawer(id="bar2", name="Bar 2", default_float=20000, terminals=["Terminal 1"]),
+            Drawer(id="bowling", name="Bowling", default_float=50000,
+                   terminals=["Terminal 1", "Terminal 2"]),
+            Drawer(id="bar1", name="Bar 1", default_float=50000, terminals=["Terminal 1"]),
+            Drawer(id="bar2", name="Bar 2", default_float=50000, terminals=["Terminal 1"]),
         ],
         # Credit cards go through the Interac terminals and are in its totals.
+        # A count sheet can add more terminals than a drawer starts with.
+        # Booking deposits paid in cash are sealed in an envelope right away;
+        # ones paid by Interac are in the Interac batch totals.
         tenders=[
             Tender(id="interac", name="Interac", per_terminal=True),
             Tender(id="cheque", name="Cheques", itemized=True, in_deposit=True),
             Tender(id="gift", name="Gift certificates", itemized=True),
-            Tender(id="booking", name="Booking deposits", itemized=True),
+            Tender(id="booking", name="Booking deposits", itemized=True, paid_by=True),
         ],
         categories=[
             LineCategory(id="drop", name="Cash drop to safe", type=TO_SAFE),

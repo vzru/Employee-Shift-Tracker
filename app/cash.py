@@ -379,9 +379,33 @@ def tender_terminals(t: Tender, snap: CountSnapshot) -> list[Terminal]:
     return []
 
 
+def card_tenders(t: Tender, snap: CountSnapshot) -> list[Tender]:
+    """The payment types a row of ``t`` can say it was paid with, when ``t``
+    has paid_by: the sheet's other tenders that aren't itemized (Interac)."""
+    if not (t.paid_by and t.itemized):
+        return []
+    return [c for c in snap.tenders if c.id != t.id and not c.itemized]
+
+
+def card_rows(sheet: CountSheet) -> dict[str, int]:
+    """{card tender id: total of other tenders' rows paid with it}. A booking
+    deposit paid by Interac is in the Interac batch totals, but the POS has
+    it as a booking deposit, so it comes off the Interac actual amount."""
+    snap = sheet.snapshot
+    out: dict[str, int] = {}
+    for t in snap.tenders:
+        cards = {c.id for c in card_tenders(t, snap)}
+        e = sheet.tenders.get(t.id) or TenderEntry()
+        for i in e.items:
+            if i.paid_by in cards:
+                out[i.paid_by] = out.get(i.paid_by, 0) + i.amount
+    return out
+
+
 def _tender_actual_tips(t: Tender, e: TenderEntry, snap: CountSnapshot) -> tuple[int, int]:
-    """(actual, tips) for one tender: summed over the item rows or the
-    terminals where it has them. Tips are 0 unless the tender includes tips."""
+    """(actual, tips) for one tender as typed: summed over the item rows or
+    the terminals where it has them, before card_rows comes off. Tips are 0
+    unless the tender includes tips."""
     terms = tender_terminals(t, snap)
     if t.itemized:
         actual, tips = cc.tender_actual(i.amount for i in e.items), e.tips
@@ -405,11 +429,13 @@ def count_result(sheet: CountSheet, shifts: Iterable[ShiftCount] = ()) -> cc.Cou
         items += [(stypes[li.category_id], li.amount) for li in sh.line_items
                   if li.category_id in stypes]
     totals = cc.line_item_totals(items)
+    taken_off = card_rows(sheet)
     tenders = []
     for t in snap.tenders:
         e = sheet.tenders.get(t.id) or TenderEntry()
         actual, tips = _tender_actual_tips(t, e, snap)
-        tenders.append(cc.TenderIn(id=t.id, name=t.name, pos=e.pos, actual=actual, tips=tips,
+        tenders.append(cc.TenderIn(id=t.id, name=t.name, pos=e.pos,
+                                   actual=actual - taken_off.get(t.id, 0), tips=tips,
                                    in_deposit=t.in_deposit))
     return cc.compute_count(
         float_amount=sheet.float_amount,
@@ -487,8 +513,8 @@ def count_form(sheet: CountSheet) -> dict:
         tenders[t.id] = {
             "pos": cc.input_dollars(e.pos), "actual": cc.input_dollars(e.actual),
             "tips": cc.input_dollars(e.tips),
-            "items": [{"id": i.id, "ref": i.ref, "amount": cc.input_dollars(i.amount)}
-                      for i in e.items],
+            "items": [{"id": i.id, "ref": i.ref, "amount": cc.input_dollars(i.amount),
+                       "paid_by": i.paid_by} for i in e.items],
             "terminals": {x.id: {"actual": cc.input_dollars(a.actual),
                                  "tips": cc.input_dollars(a.tips)}
                           for x in tender_terminals(t, snap)
@@ -500,6 +526,7 @@ def count_form(sheet: CountSheet) -> dict:
         "line_items": _lines_form(sheet.line_items),
         "pos_cash": cc.input_dollars(sheet.pos_cash),
         "pos_grand_total": cc.input_dollars(sheet.pos_grand_total),
+        "terminals": [{"id": x.id, "name": x.name} for x in snap.terminals],
         "tenders": tenders,
         "counted_by": sheet.counted_by, "second_person": sheet.second_person,
         "notes": sheet.notes,
@@ -513,12 +540,35 @@ def count_view(sheet: CountSheet, shifts: list[ShiftCount] = ()) -> dict:
     shifts = list(shifts)
     r = count_result(sheet, shifts)
     f = cc.format_cad
+    taken_off = card_rows(sheet)
+    names = {t.id: t.name for t in snap.tenders}
+    # Which payment types' rows were paid with each card tender.
+    sources: dict[str, list[str]] = {}
+    for t in snap.tenders:
+        for c in card_tenders(t, snap):
+            sources.setdefault(c.id, []).append(t.name.lower())
     tenders = []
     for t, out in zip(snap.tenders, r.tenders):
+        e = sheet.tenders.get(t.id) or TenderEntry()
+        # A paid_by tender's rows by how they were paid: cash first.
+        split = []
+        if t.paid_by and t.itemized:
+            cards = {c.id for c in card_tenders(t, snap)}
+            by: dict[str, int] = {}
+            for i in e.items:
+                key = i.paid_by if i.paid_by in cards else ""
+                by[key] = by.get(key, 0) + i.amount
+            split = [{"name": "Cash, sealed envelopes", "amount": f(by.get("", 0))}] + [
+                {"name": f"By {names[k]}", "amount": f(v)} for k, v in by.items() if k]
         tenders.append({
             "id": t.id, "name": t.name, "itemized": t.itemized, "includes_tips": t.includes_tips,
             "pos": f(out.pos), "actual": f(out.actual), "tips": f(out.tips),
             "net": f(out.net_actual), "variance": signed(out.variance), "status": out.status,
+            "typed": f(out.actual + taken_off.get(t.id, 0)),
+            "taken_off": f(taken_off[t.id]) if taken_off.get(t.id) else "",
+            "taken_off_label": (f"Less {' and '.join(sources.get(t.id, []))} paid by {t.name}"
+                                if taken_off.get(t.id) else ""),
+            "split": split,
         })
     non_cash_variance = sum(out.variance for out in r.tenders)
     non_cash = {
@@ -709,6 +759,15 @@ def apply_count_form(sheet: CountSheet, form: dict, auto_float: tuple[int, str])
     sheet.pos_grand_total = rd.money("pos_grand_total", form.get("pos_grand_total"),
                                      sheet.pos_grand_total)
 
+    # Terminals added (or taken back off) on this sheet. Only the count
+    # comes from the form; the names are the sheet's own or "Terminal N".
+    raw_x = form.get("terminals")
+    if isinstance(raw_x, list):
+        n = min(len(raw_x), MAX_TERMINALS)
+        snap.terminals = [snap.terminals[k] if k < len(snap.terminals)
+                          else Terminal(id=f"t{k + 1}", name=f"Terminal {k + 1}")
+                          for k in range(max(n, min(len(snap.terminals), 1)))]
+
     raw_tenders = _dict(form.get("tenders"))
     for t in snap.tenders:
         raw = _dict(raw_tenders.get(t.id))
@@ -716,21 +775,25 @@ def apply_count_form(sheet: CountSheet, form: dict, auto_float: tuple[int, str])
         e.pos = rd.money(f"tender.{t.id}.pos", raw.get("pos"), e.pos)
         if t.itemized:
             old_rows = {i.id: i for i in e.items}
+            cards = {c.id for c in card_tenders(t, snap)}
             rows = []
             for item in _list(raw.get("items"))[:MAX_ROWS]:
                 item = _dict(item)
                 iid = _clean_id(item.get("id"))
                 prev = old_rows.get(iid)
+                paid_by = str(item.get("paid_by") or "")
                 rows.append(TenderItem(
                     id=iid, ref=_text(item.get("ref"), MAX_REF),
                     amount=rd.money(f"titem.{t.id}.{iid}.amount", item.get("amount"),
                                     prev.amount if prev else 0),
+                    paid_by=paid_by if paid_by in cards else "",
                 ))
             e.items = rows
             if t.includes_tips:
                 e.tips = rd.money(f"tender.{t.id}.tips", raw.get("tips"), e.tips)
         elif terms := tender_terminals(t, snap):
             raw_terms = _dict(raw.get("terminals"))
+            e.terminals = {k: v for k, v in e.terminals.items() if any(x.id == k for x in terms)}
             for x in terms:
                 raw_x = _dict(raw_terms.get(x.id))
                 a = e.terminals.get(x.id) or TerminalAmount()
@@ -739,6 +802,7 @@ def apply_count_form(sheet: CountSheet, form: dict, auto_float: tuple[int, str])
                     a.tips = rd.money(f"tterm.{t.id}.{x.id}.tips", raw_x.get("tips"), a.tips)
                 e.terminals[x.id] = a
         else:
+            e.terminals = {}        # back to one field: any terminals were taken off
             e.actual = rd.money(f"tender.{t.id}.actual", raw.get("actual"), e.actual)
             if t.includes_tips:
                 e.tips = rd.money(f"tender.{t.id}.tips", raw.get("tips"), e.tips)
@@ -820,9 +884,11 @@ def _fields(sheet: CountSheet) -> dict[str, tuple[str, str]]:
         out[f"tender.{t.id}.pos"] = (f"{t.name}: POS", f(e.pos))
         terms = tender_terminals(t, snap)
         if t.itemized:
+            paid = {"": "cash", **{c.id: c.name for c in card_tenders(t, snap)}}
             for i in e.items:
+                how = paid.get(i.paid_by, "") if t.paid_by else ""
                 out[f"titem.{t.id}.{i.id}"] = (f"{t.name}: item",
-                                               ", ".join(p for p in (i.ref, f(i.amount)) if p))
+                                               ", ".join(p for p in (i.ref, f(i.amount), how) if p))
         elif terms:
             for x in terms:
                 a = e.terminals.get(x.id) or TerminalAmount()
@@ -1656,10 +1722,12 @@ def settings_from_form(data: dict, current: CashSettings) -> tuple[Optional[Cash
         t = Tender(id=_clean_id(raw.get("id")), name=raw["_name"],
                    itemized=bool(raw.get("itemized")), includes_tips=bool(raw.get("includes_tips")),
                    per_terminal=bool(raw.get("per_terminal")),
-                   in_deposit=bool(raw.get("in_deposit")),
+                   in_deposit=bool(raw.get("in_deposit")), paid_by=bool(raw.get("paid_by")),
                    active=bool(raw.get("active", True)))
         if t.itemized and t.per_terminal:
             errors[f"tenders.{i}.per_terminal"] = "Itemized or per terminal, not both"
+        if t.paid_by and not t.itemized:
+            errors[f"tenders.{i}.paid_by"] = "Only itemized rows can say how they were paid"
         tenders.append(t)
 
     categories = []
@@ -1722,7 +1790,8 @@ def settings_form(settings: CashSettings) -> dict:
                      "active": d.active, "saved": True} for d in settings.drawers],
         "tenders": [{"id": t.id, "name": t.name, "itemized": t.itemized,
                      "includes_tips": t.includes_tips, "per_terminal": t.per_terminal,
-                     "in_deposit": t.in_deposit, "active": t.active, "saved": True}
+                     "in_deposit": t.in_deposit, "paid_by": t.paid_by,
+                     "active": t.active, "saved": True}
                     for t in settings.tenders],
         "categories": [{"id": c.id, "name": c.name, "type": c.type, "active": c.active,
                         "saved": True} for c in settings.categories],
@@ -1755,9 +1824,15 @@ names.json            names typed on earlier sheets (for suggestions).
                       A count sheet's "tenders" hold each payment type's POS
                       figure and actual amount; a per-terminal one (Interac)
                       has "terminals": {"t1": {"actual", "tips"}, ...}, keyed
-                      by the snapshot's "terminals". Cheques go in the bank
-                      deposit ("in_deposit"); "bank_deposit" in a summary is
-                      the cash and "total_deposit" includes them.
+                      by the snapshot's "terminals" (a sheet can add more
+                      terminals than the drawer starts with). Cheques go in
+                      the bank deposit ("in_deposit"); "bank_deposit" in a
+                      summary is the cash and "total_deposit" includes them.
+                      A booking deposit row's "paid_by" is "" when it was
+                      paid in cash (sealed in an envelope, never in the
+                      drawer) or the payment type it was paid with
+                      ("interac"); a card row is taken off that payment
+                      type's actual amount, as it's in the batch totals.
 
                       A shift change count: "time" of the handover, the cash
                       "counts", "line_items" during the shift that ended,

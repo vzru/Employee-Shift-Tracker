@@ -105,11 +105,12 @@
     <p class="mt-1 text-sm text-slate-500"><strong>Itemized:</strong> the actual amount is a list of rows (cheque, certificate or booking # and amount).
       <strong>Includes tips:</strong> the actual amount from the terminal includes tips, so a tips field is taken off it.
       <strong>Per terminal:</strong> one batch total per card terminal at the drawer, added up; the POS figure stays one total.
-      <strong>In deposit:</strong> it goes in the bank deposit bag with the cash, like cheques.</p>
+      <strong>In deposit:</strong> it goes in the bank deposit bag with the cash, like cheques.
+      <strong>Cash or card:</strong> each row of an itemized type says how it was paid, like booking deposits: cash is sealed in an envelope right away, and a card row is taken off that card type's batch totals.</p>
     <table class="mt-3 w-full text-sm">
       <thead class="text-left text-xs uppercase tracking-wide text-slate-500">
         <tr><th class="w-14"></th><th class="py-1 pr-2 font-medium">Name</th><th class="w-24 py-1 font-medium">Itemized</th><th class="w-28 py-1 font-medium">Includes tips</th>
-            <th class="w-28 py-1 font-medium">Per terminal</th><th class="w-24 py-1 font-medium">In deposit</th><th class="w-16 py-1 font-medium">Active</th><th class="w-8"></th></tr>
+            <th class="w-28 py-1 font-medium">Per terminal</th><th class="w-24 py-1 font-medium">In deposit</th><th class="w-28 py-1 font-medium">Cash or card</th><th class="w-16 py-1 font-medium">Active</th><th class="w-8"></th></tr>
       </thead>
       <tbody>
         <template x-for="(t, i) in f.tenders" :key="t.id">
@@ -122,6 +123,8 @@
             <td class="py-1.5"><input type="checkbox" x-model="t.per_terminal" aria-label="Per terminal">
               <span x-show="err('tenders.' + i + '.per_terminal')" x-text="err('tenders.' + i + '.per_terminal')" class="block text-xs text-red-700"></span></td>
             <td class="py-1.5"><input type="checkbox" x-model="t.in_deposit" aria-label="In deposit"></td>
+            <td class="py-1.5"><input type="checkbox" x-model="t.paid_by" aria-label="Cash or card">
+              <span x-show="err('tenders.' + i + '.paid_by')" x-text="err('tenders.' + i + '.paid_by')" class="block text-xs text-red-700"></span></td>
             <td class="py-1.5"><input type="checkbox" x-model="t.active" aria-label="Active"></td>
             <td class="py-1.5 text-right"><button type="button" x-show="!t.saved" @click="remove('tenders', i)" class="rounded px-2 text-slate-400 hover:text-red-700" aria-label="Remove">&times;</button></td>
           </tr>
