@@ -56,9 +56,8 @@ def is_admin_configured() -> bool:
 
 
 def set_admin_password(plain: str) -> None:
-    admin = repo.load_admin()
-    admin.password_hash = hash_password(plain)
-    repo.save_admin(admin)
+    hashed = hash_password(plain)
+    repo.update_admin(lambda admin: setattr(admin, "password_hash", hashed))
 
 
 def check_admin_password(plain: str) -> bool:
@@ -76,16 +75,13 @@ def is_manager_configured() -> bool:
 
 
 def set_manager_password(plain: str) -> None:
-    admin = repo.load_admin()
-    admin.manager_password_hash = hash_password(plain)
-    repo.save_admin(admin)
+    hashed = hash_password(plain)
+    repo.update_admin(lambda admin: setattr(admin, "manager_password_hash", hashed))
 
 
 def clear_manager_password() -> None:
     """Turn manager access off (signs out any manager sessions)."""
-    admin = repo.load_admin()
-    admin.manager_password_hash = None
-    repo.save_admin(admin)
+    repo.update_admin(lambda admin: setattr(admin, "manager_password_hash", None))
 
 
 def check_manager_password(plain: str) -> bool:

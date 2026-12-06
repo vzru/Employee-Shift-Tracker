@@ -111,6 +111,7 @@
     <h2 class="text-lg font-semibold text-slate-900" x-text="'Availability: ' + a.name"></h2>
     <form method="post" action="/admin/schedule/availability/save" class="mt-4 space-y-3 text-sm">
       <input type="hidden" name="employee_id" :value="a.employee_id">
+      <input type="hidden" name="version" :value="a.version">
       {% for wd in order %}
       <div class="flex flex-wrap items-center gap-2">
         <span class="w-24 font-medium text-slate-700">{{ weekdays[wd] }}</span>
@@ -157,6 +158,7 @@
     <h2 class="text-lg font-semibold text-slate-900" x-text="t.id ? 'Edit time off' : 'Add time off'"></h2>
     <form method="post" action="/admin/schedule/time-off/save" class="mt-4 space-y-3 text-sm">
       <input type="hidden" name="id" :value="t.id">
+      <input type="hidden" name="version" :value="t.version">
       <label class="block">
         <span class="text-xs font-medium text-slate-500">Employee</span>
         <select name="employee_id" x-model="t.employee_id" required class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5">
@@ -202,11 +204,11 @@
 
 <script>
   function availabilityPage() {
-    const blankTo = { id: '', employee_id: '', start: '', end: '', start_time: '', end_time: '', reason: '', status: 'approved' };
+    const blankTo = { id: '', employee_id: '', start: '', end: '', start_time: '', end_time: '', reason: '', status: 'approved', version: '' };
     return {
       availOpen: false,
       toOpen: false,
-      a: { employee_id: '', name: '', days: Array.from({ length: 7 }, () => ({ mode: 'any', start: '', end: '' })), max_hours: '', min_hours: '', note: '' },
+      a: { employee_id: '', name: '', days: Array.from({ length: 7 }, () => ({ mode: 'any', start: '', end: '' })), max_hours: '', min_hours: '', note: '', version: '' },
       t: { ...blankTo },
       editAvail(form) { this.a = JSON.parse(JSON.stringify(form)); this.availOpen = true; },
       addTimeOff() { this.t = { ...blankTo }; this.toOpen = true; },

@@ -50,7 +50,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Callable, Optional
 
-from . import availability, employment, hours, paths, payroll, repo, staffing, storage
+from . import availability, employment, hours, paths, payroll, repo, staffing, storage, versions
 from .models import (
     Employee, Role, ScheduledShift, ScheduleTemplate, ScheduleWeek, Settings, TemplateShift,
 )
@@ -699,6 +699,7 @@ class PlannedShift:
             "break_minutes": s.break_minutes, "note": s.note,
             "break_time": self.break_span[0].strftime("%H:%M") if self.break_span else "",
             "series": bool(s.series_id), "name": self.name,
+            "version": versions.of(s),
         }
 
 

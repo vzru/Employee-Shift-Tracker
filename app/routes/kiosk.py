@@ -10,6 +10,11 @@ The dialog also lists that employee's shifts so far in the current pay week
 PIN and coworkers can see it. Each card also shows the role's published
 schedule for today, and /schedule shows the published weeks (see
 app/schedule.py): names, roles and times only, never pay.
+
+The kiosk can be open on several PCs at once. Each board asks /kiosk/state
+every few seconds and reloads itself when the board has changed (someone
+clocked in at another PC, a schedule was published...), but only while nobody
+is using it.
 """
 
 from __future__ import annotations
@@ -20,7 +25,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
-from .. import audit, hours, payroll, repo, schedule
+from .. import audit, hours, payroll, repo, schedule, versions
 from ..deps import templates
 from ..timeutil import (
     closest_to, elapsed, elapsed_hours, format_ampm, now_local, parse_hhmm, parse_iso,
@@ -82,9 +87,9 @@ def _week_shifts(settings, now: datetime,
                    for e, items in by_emp.items()}
 
 
-@router.get("/")
-def dashboard(request: Request, ok: str | None = None, err: str | None = None):
-    settings = repo.load_settings()
+def _board(settings) -> dict:
+    """Everything the kiosk board shows that comes from the data (the
+    fingerprint /kiosk/state compares is taken of this)."""
     # One pass: auto-close stale shifts AND get the current open map (avoids
     # scanning the week files twice).
     _closed, open_map = repo.sweep_and_open_shifts(settings)
@@ -168,15 +173,24 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
         for dept in sorted(by_department.keys(), key=str.lower)
     ]
 
+    return {
+        "sections": sections,
+        "week_shifts": week_shifts,
+        "upcoming": upcoming,
+        "week_label": f"{week_start:%a %b} {week_start.day}, {format_ampm(week_start)}",
+        "clocked_in_count": sum(1 for e in employees if e.id in open_map),
+    }
+
+
+@router.get("/")
+def dashboard(request: Request, ok: str | None = None, err: str | None = None):
+    board = _board(repo.load_settings())
     return templates.TemplateResponse(
         request,
         "dashboard.html",
         {
-            "sections": sections,
-            "week_shifts": week_shifts,
-            "upcoming": upcoming,
-            "week_label": f"{week_start:%a %b} {week_start.day}, {format_ampm(week_start)}",
-            "clocked_in_count": sum(1 for e in employees if e.id in open_map),
+            **board,
+            "state": versions.of(board),
             # The same bounds clock() enforces, so the dialog can say so first.
             "max_future_hours": _MAX_FUTURE.total_seconds() / 3600,
             "max_past_hours": _MAX_PAST.total_seconds() / 3600,
@@ -193,6 +207,13 @@ def _compact_time(dt: datetime) -> str:
     h = dt.hour % 12 or 12
     m = f":{dt.minute:02d}" if dt.minute else ""
     return f"{h}{m} {'AM' if dt.hour < 12 else 'PM'}"
+
+
+@router.get("/kiosk/state")
+def kiosk_state():
+    """The board's fingerprint, for a kiosk page to tell whether it's out of
+    date. Like opening the board, it closes shifts left open too long."""
+    return {"state": versions.of(_board(repo.load_settings()))}
 
 
 @router.get("/schedule")

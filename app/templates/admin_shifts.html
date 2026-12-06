@@ -275,6 +275,7 @@
                   <form method="post" action="/admin/shifts/edit" class="flex flex-wrap items-end gap-4">
                     <input type="hidden" name="week_start" value="{{ week_start.isoformat() }}">
                     <input type="hidden" name="shift_id" :value="s.id">
+                    <input type="hidden" name="version" :value="s.version">
 
                     <!-- Clock in: date + time in 5-minute steps -->
                     <div>

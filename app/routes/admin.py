@@ -18,6 +18,7 @@ from .. import (
     shift_import,
 )
 from ..deps import can_see_pay, redirect, require_admin, require_staff, templates
+from .. import storage, versions
 from pydantic import ValidationError
 
 from ..models import (
@@ -251,6 +252,8 @@ def employees_page(
     # Name order, as on the schedule, payroll and kiosk (file order is just
     # the order people were added).
     employees = sorted(repo.load_employees(), key=lambda e: (e.name.casefold(), not e.active))
+    # Taken from the saved records: a manager's copies below have no rates.
+    record_versions = {e.id: versions.of(e) for e in employees}
     if not can_see_pay(role):
         # The roles editor's data goes into the page source: blank the rates
         # (and vacation %) rather than relying on the template to hide them.
@@ -265,6 +268,7 @@ def employees_page(
         "admin_employees.html",
         {
             "employees": employees,
+            "versions": record_versions,
             "service": {e.id: employment.service_label(e, today) for e in employees},
             "reminders": [r for r in employment.reminders(employees, today)
                           if show_pay or not r.pay],
@@ -423,6 +427,7 @@ def employee_edit(
     email: str = Form(""),
     emergency_contact: str = Form(""),
     excess_hours_agreement: str | None = Form(None),
+    version: str = Form(""),
     role: str = Depends(require_staff),
 ):
     roles = _parse_roles(roles_json)
@@ -435,6 +440,10 @@ def employee_edit(
         return redirect("/admin/employees?err=" + quote_plus(str(exc)))
 
     employees = repo.load_employees()
+    current = next((e for e in employees if e.id == employee_id), None)
+    if versions.stale(version, current):
+        what = current.name if current else "This employee"
+        return redirect("/admin/employees?err=" + quote_plus(versions.message(what)))
     changes: dict[str, list] = {}
     renamed_roles: list[tuple[tuple[str, str], tuple[str, str]]] = []
     for e in employees:
@@ -597,6 +606,7 @@ def shifts_page(
             "auto_clocked_out": s.auto_clocked_out,
             "edited": s.edited,
             "voided": s.voided,
+            "version": versions.of(_shift_record(s, overrides.get(s.id, {}).get("minutes"))),
         })
 
     return templates.TemplateResponse(
@@ -704,18 +714,33 @@ def shift_edit(
     clock_in: str = Form(...),
     clock_out: str | None = Form(None),
     break_override: str | None = Form(None),
+    version: str = Form(""),
     _: str = Depends(require_staff),
 ):
     try:
         ws = date.fromisoformat(week_start)
     except ValueError:
         return redirect("/admin/shifts?err=Invalid+week")
+    # Held to the end: a clock-out at the kiosk or an automatic one can't
+    # land between the check below and this save.
+    with storage.locked():
+        return _shift_edit(ws, week_start, shift_id, clock_in, clock_out, break_override, version)
 
+
+def _shift_record(shift, override):
+    """What the shift edit form changes: the shift and its break override."""
+    return {"shift": shift, "break": override}
+
+
+def _shift_edit(ws, week_start, shift_id, clock_in, clock_out, break_override, version):
     # Snapshot the pre-edit state for the audit log.
     before = next(
         (s for s in repo.load_week_shifts(ws) if s.id == shift_id), None
     )
     before_override = repo.load_adjustments(ws).get(shift_id, {}).get("minutes")
+    if versions.stale(version, _shift_record(before, before_override) if before else None):
+        return redirect(f"/admin/shifts?week_start={week_start}&err="
+                        + quote_plus(versions.message("This shift")))
 
     # Break override: empty => clear (auto rule); otherwise fixed minutes.
     # Parsed BEFORE the shift is updated so a bad value changes nothing at all.
@@ -961,13 +986,21 @@ def settings_page(
     request: Request, ok: str | None = None, err: str | None = None,
     _: str = Depends(require_admin),
 ):
+    settings = repo.load_settings()
     return templates.TemplateResponse(
         request,
         "admin_settings.html",
-        {"s": repo.load_settings(), "today": now_local().date().isoformat(),
+        {"s": settings, "version": versions.of(_settings_page_part(settings)),
+         "today": now_local().date().isoformat(),
          "manager_enabled": security.is_manager_configured(),
          "ok": ok, "err": err},
     )
+
+
+def _settings_page_part(settings) -> dict:
+    """The settings this page saves (attendance thresholds and open hours
+    have their own pages)."""
+    return settings.model_dump(mode="json", exclude={"scheduling", "open_hours"})
 
 
 def _parse_role_catalog(raw: str) -> dict[str, list[str]]:
@@ -1035,8 +1068,11 @@ def settings_save(
     # clock safety buffer (undo mis-taps)
     clock_safety_enabled: str | None = Form(None),
     clock_buffer_minutes: int = Form(15),
+    version: str = Form(""),
     _: str = Depends(require_admin),
 ):
+    if versions.stale(version, _settings_page_part(repo.load_settings())):
+        return redirect("/admin/settings?err=" + quote_plus(versions.message("The settings")))
     try:
         # Open hours are edited on Schedule > Open hours; keep the saved ones
         # unless this form posted them.
@@ -1265,6 +1301,7 @@ def holiday_page(
     holiday: str | None = None,
     holiday_other: str | None = None,   # free date, used instead of the list
     ok: str | None = None,
+    err: str | None = None,
     _: str = Depends(require_staff),
 ):
     """
@@ -1276,7 +1313,6 @@ def holiday_page(
     holiday pay to everyone else when the holiday policy is on.
     """
     rows = window_start = window_end = None
-    err = None
     parsed = None
     holiday = (holiday_other or "").strip() or holiday
     if holiday:
@@ -1313,6 +1349,7 @@ def holiday_page(
             "policy": settings.holiday_pay,
             "ok": ok,
             "ineligible": ineligible,
+            "version": versions.of(ineligible) if rows is not None else "",
             "around": around,
             "totals": {
                 "regular_wages": round(sum(r.regular_wages for r in eligible_rows), 2),
@@ -1337,6 +1374,7 @@ def holiday_eligibility(
     holiday: str = Form(...),
     employee_ids: list[str] = Form([]),   # everyone listed on the page
     eligible: list[str] = Form([]),       # the ones left ticked
+    version: str = Form(""),
     _: str = Depends(require_staff),
 ):
     """Save who is NOT eligible for this holiday's pay (failed the "last and
@@ -1346,6 +1384,9 @@ def holiday_eligibility(
     except ValueError:
         return redirect("/admin/holiday?err=Enter+a+valid+holiday+date.")
     before = repo.load_holiday_ineligible(day)
+    if versions.stale(version, before):
+        return redirect(f"/admin/holiday?holiday={day.isoformat()}&err="
+                        + quote_plus(versions.message("Holiday pay eligibility")))
     listed = set(employee_ids)
     # Keep exceptions for people not on this page (e.g. listed under other data).
     ineligible = (before - listed) | (listed - set(eligible))

@@ -8,6 +8,7 @@ function scheduleEditor(cfg) {
   const blank = {
     id: '', week: '', employee_id: '', role: '', date: '', start: '16:00', end: '22:00',
     break_minutes: 0, break_time: '', note: '', repeat_until: '', scope: 'one', series: false, name: '',
+    version: '',
   };
   return {
     employees: cfg.employees,       // [{id, name, roles: ["Dept||Title", ...]}]

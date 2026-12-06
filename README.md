@@ -443,6 +443,15 @@ Cash link is left out on other PCs.
   setup page (and download the certificate); it can't send anything.
 - **The kiosk uses the main PC's clock**, so another PC's wrong clock doesn't
   change the time a shift is recorded at.
+- **Editing on two PCs at once:** saves are made one at a time, so two at
+  the same moment both count. If someone changes (or removes) an employee,
+  shift, setting or other record after you opened it, your save is refused
+  rather than undoing their change: the page says so and shows the latest
+  version to make your change on. Adding something new is never refused.
+- **The kiosk keeps itself up to date:** a kiosk page left open checks the
+  main PC every 15 seconds and reloads when the board has changed (someone
+  clocked in at another PC, a schedule was published), but only when nobody
+  has touched it for 30 seconds and no clock dialog or name search is open.
 - **Audit log:** anything done on another PC is logged with `"pc"`, the name
   it was approved under.
 

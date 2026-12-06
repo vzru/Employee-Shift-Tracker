@@ -16,7 +16,8 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from .. import assign, attendance, audit, availability, hours, repo, schedule, schedule_changes
+from .. import (assign, attendance, audit, availability, hours, repo, schedule, schedule_changes,
+               versions)
 from ..deps import can_see_pay, redirect, require_staff, templates
 from ..models import ScheduledShift, TemplateShift
 from ..timeutil import (
@@ -195,6 +196,7 @@ def shift_save(
     note: str = Form(""),
     repeat_until: str = Form(""),
     scope: str = Form("one"),
+    version: str = Form(""),
     _: str = Depends(require_staff),
 ):
     """Create a shift (optionally repeating weekly) or edit one — or, for a
@@ -266,6 +268,8 @@ def shift_save(
     old = schedule.find_shift(old_week, shift_id) if old_week else None
     if old is None:
         return _back(return_to, err="That shift no longer exists.")
+    if versions.stale(version, old):
+        return _back(return_to, err=versions.message("This shift"))
 
     if scope == "following" and old.series_id:
         delta = st - parse_iso(old.start)
@@ -768,12 +772,15 @@ def templates_page(request: Request, id: str = "", ok: str | None = None, err: s
 
 @router.post("/template/update")
 def template_update(request: Request, template_id: str = Form(...), name: str = Form(...),
-                    shifts_json: str = Form("[]"), _: str = Depends(require_staff)):
+                    shifts_json: str = Form("[]"), version: str = Form(""),
+                    _: str = Depends(require_staff)):
     """Save an edited template: its name and every shift."""
     t = schedule.get_template(template_id)
     back = f"/admin/schedule/templates?id={template_id}"
     if t is None:
         return _back("/admin/schedule/templates", err="That template no longer exists.")
+    if versions.stale(version, t):
+        return _back(back, err=versions.message(f"The template \"{t.name}\""))
     try:
         rows = json.loads(shifts_json)
         shifts = []

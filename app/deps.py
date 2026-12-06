@@ -14,7 +14,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from . import audit, hours, network, paths, repo, security
+from . import audit, hours, network, paths, repo, security, versions
 
 # Single templates instance, pointed at the bundled/dev templates directory.
 templates = Jinja2Templates(directory=str(paths.templates_dir()))
@@ -40,6 +40,8 @@ def _open_hours_unset() -> bool:
 
 
 templates.env.globals["open_hours_unset"] = _open_hours_unset
+# {{ record | version }}: what an edit form sends back (see app/versions.py).
+templates.env.filters["version"] = versions.of
 
 
 def _auth_context(request: Request) -> dict:

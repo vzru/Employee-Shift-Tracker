@@ -200,6 +200,12 @@
   // from the main PC's clock: the difference is measured when the page loads.
   const CLOCK_OFFSET = new Date({{ server_now | tojson }}).getTime() - Date.now();
   function serverNow() { return Date.now() + CLOCK_OFFSET; }
+  // What this board shows (see kiosk._board). When the main PC's board is
+  // different (someone clocked in at another PC, say), reload, but only
+  // while nobody is using this one.
+  const BOARD_STATE = {{ state | tojson }};
+  const CHECK_EVERY_MS = 15000;
+  const IDLE_MS = 30000;
 
   function kiosk() {
     return {
@@ -217,11 +223,31 @@
       // employee_id -> their published shifts for the next 7 days.
       upcoming: {{ upcoming | tojson }},
 
+      lastUsed: Date.now(),
+
       init() {
         // Tick the on-screen clock, and re-check the "over 12h" highlight so a
         // shift that crosses 12h while the kiosk sits idle turns yellow
         // without needing a reload.
         setInterval(() => { this.now = serverNow(); }, 5000);
+        for (const ev of ['pointerdown', 'keydown', 'input', 'wheel']) {
+          window.addEventListener(ev, () => { this.lastUsed = Date.now(); }, { passive: true });
+        }
+        setInterval(() => this.checkBoard(), CHECK_EVERY_MS);
+      },
+
+      inUse() {
+        return this.open || this.q.trim() !== '' || Date.now() - this.lastUsed < IDLE_MS;
+      },
+
+      async checkBoard() {
+        if (document.hidden || this.inUse()) return;
+        try {
+          const r = await fetch('/kiosk/state', { cache: 'no-store' });
+          // Redirected: this PC was signed out of the main PC.
+          const changed = r.redirected || (r.ok && (await r.json()).state !== BOARD_STATE);
+          if (changed && !this.inUse()) location.replace('/');
+        } catch (e) { /* the main PC is busy or off; try again next time */ }
       },
 
       clockTime() {

@@ -6,6 +6,8 @@ them (Admin > Settings > Other PCs, at the main PC only).
 
 from __future__ import annotations
 
+import asyncio
+import weakref
 from datetime import datetime
 from urllib.parse import quote_plus, urlsplit
 
@@ -34,6 +36,21 @@ HARDENING_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
 }
+
+
+# One lock per event loop (in use there's one: both listeners share it).
+_save_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" =     weakref.WeakKeyDictionary()
+
+
+def _one_save_at_a_time() -> asyncio.Lock:
+    """Held while a request that changes data runs: saves from different PCs
+    (or tabs) run one after another, so none reads a file another is midway
+    through changing and then writes back over that change."""
+    loop = asyncio.get_running_loop()
+    lock = _save_locks.get(loop)
+    if lock is None:
+        lock = _save_locks[loop] = asyncio.Lock()
+    return lock
 
 
 def client_ip(request: Request) -> str:
@@ -93,7 +110,8 @@ async def gate(request: Request, call_next):
     """
     Every request passes here first. Requests no page sends (another site's
     name as the Host, a backslash in the path, a post from another website)
-    are refused outright, wherever they come from. Then one from this PC
+    are refused outright, wherever they come from. Requests that change
+    data run one at a time (see _one_save_at_a_time). Then one from this PC
     goes straight through. Another PC must come over HTTPS, be approved (its
     cookie's key is on the list) and can't open the main-PC-only pages; one
     that isn't approved can only look at the setup page. Turning "other PCs"
@@ -108,7 +126,11 @@ async def gate(request: Request, call_next):
         # No page needs part of a file, and Starlette's Range handling before
         # 0.49.1 can be made to spin (GHSA-7f5h-v6xp-fcq8).
         request.scope["headers"] = [(k, v) for k, v in request.scope["headers"] if k != b"range"]
-        response = await _route(request, call_next, path)
+        if request.method in UNSAFE_METHODS:
+            async with _one_save_at_a_time():
+                response = await _route(request, call_next, path)
+        else:
+            response = await _route(request, call_next, path)
     for name, value in HARDENING_HEADERS.items():
         response.headers.setdefault(name, value)
     return response

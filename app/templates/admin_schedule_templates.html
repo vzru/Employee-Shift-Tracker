@@ -26,6 +26,7 @@
   <section x-data='templateEditor({{ current.shifts | tojson }}, {{ employees | tojson }})' class="min-w-0">
     <form method="post" action="/admin/schedule/template/update" @submit="prepare()" class="rounded-xl border border-slate-200 bg-white p-4 text-sm">
       <input type="hidden" name="template_id" value="{{ current.id }}">
+      <input type="hidden" name="version" value="{{ current | version }}">
       <input type="hidden" name="shifts_json" x-ref="json">
       <label class="block max-w-xs">
         <span class="text-xs font-medium text-slate-500">Name</span>

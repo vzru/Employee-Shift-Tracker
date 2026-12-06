@@ -124,9 +124,18 @@ def load_settings() -> Settings:
 
 
 def save_settings(settings: Settings) -> None:
-    admin = load_admin()
-    admin.settings = settings
-    save_admin(admin)
+    update_admin(lambda admin: setattr(admin, "settings", settings))
+
+
+def update_admin(change) -> AdminData:
+    """Read admin.json, change it and write it back under one lock hold, so
+    a settings save and a password change at the same moment can't undo
+    each other."""
+    with storage.locked():
+        admin = load_admin()
+        change(admin)
+        save_admin(admin)
+        return admin
 
 
 # --- Shifts ------------------------------------------------------------------

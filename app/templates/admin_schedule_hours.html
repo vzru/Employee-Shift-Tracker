@@ -80,6 +80,7 @@
     <h2 class="text-lg font-semibold text-slate-900">Regular week</h2>
     <p class="text-sm text-slate-500">Leave both times blank on a day you're closed. A closing time at or before the opening time means after midnight.</p>
     <form method="post" action="/admin/schedule/hours/regular" class="mt-4">
+      <input type="hidden" name="version" value="{{ regular_version }}">
       {{ day_rows("days") }}
       <button class="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">Save regular week</button>
     </form>
@@ -109,6 +110,7 @@
       </form>
       <form x-show="editing" x-cloak method="post" action="/admin/schedule/hours/season/save" class="mt-3 space-y-3">
         <input type="hidden" name="id" value="{{ s.id }}">
+        <input type="hidden" name="version" value="{{ s | version }}">
         <div class="flex flex-wrap gap-3 text-sm">
           <label class="block"><span class="text-xs font-medium text-slate-500">Name</span>
             <input type="text" name="name" value="{{ s.name }}" required maxlength="40" class="mt-1 block w-40 rounded-lg border border-slate-300 px-2 py-1.5"></label>
@@ -195,6 +197,7 @@
         <input type="date" x-model="f.day" :required="adding" class="mt-1 block rounded-lg border border-slate-300 px-2 py-1.5">
       </label>
       <input type="hidden" name="day" :value="f.day">
+      <input type="hidden" name="version" :value="f.version">
       <label class="block">
         <span class="text-xs font-medium text-slate-500">Name</span>
         <input type="text" name="name" x-model="f.name" maxlength="40" :placeholder="f.holiday || 'e.g. Christmas Eve'" :required="!f.holiday"
@@ -242,7 +245,7 @@
 
 <script>
   function hoursPage(calForms) {
-    const blank = { day: '', label: '', name: '', holiday: '', mode: 'normal', open: '', close: '', staff_like: '', exists: false };
+    const blank = { day: '', label: '', name: '', holiday: '', mode: 'normal', open: '', close: '', staff_like: '', exists: false, version: '' };
     return {
       dlg: false,
       adding: false,

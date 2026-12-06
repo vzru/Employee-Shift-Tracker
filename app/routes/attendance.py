@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Form, Request
 
-from .. import attendance, audit, repo, schedule
+from .. import attendance, audit, repo, schedule, versions
 from ..deps import require_staff, templates
 from ..timeutil import now_local, parse_iso, to_iso, week_start_for
 from .schedule import _back, _parse_date
@@ -109,7 +109,9 @@ def absence(request: Request, week: str = Form(...), shift_id: str = Form(...),
 def attendance_settings(request: Request, late_grace_minutes: int = Form(5),
                         no_show_minutes: int = Form(30), stayed_late_minutes: int = Form(30),
                         return_to: str = Form("/admin/schedule/attendance"),
-                        _: str = Depends(require_staff)):
+                        version: str = Form(""), _: str = Depends(require_staff)):
+    if versions.stale(version, repo.load_settings().scheduling):
+        return _back(return_to, err=versions.message("The late and no-show thresholds"))
     if not (0 <= late_grace_minutes <= 120 and late_grace_minutes < no_show_minutes <= 480
             and 0 <= stayed_late_minutes <= 480):
         return _back(return_to, err="Late must be under the no-show time, and all within 0–480 minutes.")
