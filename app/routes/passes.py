@@ -68,7 +68,7 @@ _ACTION_RE = re.compile(r"^(/passes/p/[^/]+)/(?:cancel|reinstate|visits/[^/]+/vo
 async def require_staff_passes(request: Request) -> str:
     """The manager or the admin; anyone else goes to the login page and
     comes back afterwards (async so the audit actor it sets stays set)."""
-    role = security.session_role(request.session)
+    role = security.use_session(request.session)
     if role is None:
         url = ""
         if request.method not in ("GET", "HEAD"):

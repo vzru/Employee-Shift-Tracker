@@ -470,6 +470,11 @@ only**, and the Cash and Passes links are left out on other PCs.
   written to the audit log (`wrong_password`, with the address).
 - **Changing the admin password** signs out every other admin session, on
   any PC.
+- **Idle sign-out:** a manager or admin is signed out after 30 minutes
+  without opening a page that needs the sign-in. The kiosk board's
+  background checks, clocking in and out, and the open Cash and Passes pages
+  don't count, so a sign-in left on the main PC ends on its own even with
+  the kiosk open.
 - **Requests no page of the app sends are refused**, on the main PC too:
   any address but this PC's name or a number address (which stops a web
   page from pointing its own name at this PC), a backslash in the address,

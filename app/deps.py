@@ -77,7 +77,7 @@ async def require_admin(request: Request) -> str:
     Not signed in: redirect to the login page. A manager: back to the home
     page with a note.
     """
-    role = security.session_role(request.session)
+    role = security.use_session(request.session)
     if role is None:
         raise _RedirectException()
     if role != security.ADMIN:
@@ -91,7 +91,7 @@ async def require_staff(request: Request) -> str:
     FastAPI dependency: the admin or a manager. Returns which, so a page can
     leave out pay for managers (see show_pay above).
     """
-    role = security.session_role(request.session)
+    role = security.use_session(request.session)
     if role is None:
         raise _RedirectException()
     audit.signed_in_as.set(role)

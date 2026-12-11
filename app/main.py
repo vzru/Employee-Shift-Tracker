@@ -42,11 +42,13 @@ HOST = "127.0.0.1"
 LAN_HOST = "0.0.0.0"
 PREFERRED_PORTS = [8765, 8766, 8767, 8000, 8080]
 
-# Admin session idle timeout. SessionMiddleware re-stamps the signed cookie on
-# every response that carries session data, so max_age acts as a SLIDING idle
-# window: the admin is logged out only after this many seconds with no request
-# from their browser. The kiosk has no session, so it's unaffected.
-SESSION_IDLE_SECONDS = 30 * 60
+# Sign-in idle timeout: a manager or admin is signed out after this long
+# without opening a page that needs the sign-in (security.use_session). The
+# cookie's max_age below is only a backstop: SessionMiddleware sends the
+# cookie again on every response while a session exists, and the kiosk board
+# checks in every 15 seconds in the same browser, so on the main PC the
+# cookie alone would never expire.
+SESSION_IDLE_SECONDS = security.SESSION_IDLE_SECONDS
 
 # The strict content policy for the tabs whose pages are open without a
 # login (Cash, Passes) and their settings pages: nothing may be loaded from
@@ -95,7 +97,8 @@ def create_app() -> FastAPI:
     app.middleware("http")(network_routes.gate)
 
     # Signed session cookies for the admin login (secret persisted in /data).
-    # max_age gives a 30-minute idle logout (see SESSION_IDLE_SECONDS).
+    # The sign-in's idle logout is checked in security.session_role; max_age
+    # also drops a cookie nothing has sent back for that long.
     app.add_middleware(
         SessionMiddleware,
         secret_key=security.get_session_secret(),

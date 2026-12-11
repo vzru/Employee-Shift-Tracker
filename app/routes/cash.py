@@ -49,7 +49,7 @@ def _login_url(request: Request, url: str = "") -> str:
 async def require_staff_cash(request: Request) -> str:
     """The manager or the admin; anyone else goes to the login page and
     comes back here afterwards."""
-    role = security.session_role(request.session)
+    role = security.use_session(request.session)
     if role is None:
         raise _RedirectException(_login_url(request))
     audit.signed_in_as.set(role)
