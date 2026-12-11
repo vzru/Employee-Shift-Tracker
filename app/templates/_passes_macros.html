@@ -1,0 +1,67 @@
+{#- Shared bits of the Passes pages. -#}
+
+{#- A pass's status badge; tone is passes.STATE_TONES' ok / info / muted / bad. -#}
+{% macro badge(tone, text, big=False) -%}
+{% set tones = {"ok": "bg-emerald-100 text-emerald-800 ring-emerald-300",
+                "info": "bg-sky-100 text-sky-800 ring-sky-300",
+                "muted": "bg-slate-100 text-slate-700 ring-slate-300",
+                "bad": "bg-red-100 text-red-800 ring-red-300"} %}
+<span class="inline-block whitespace-nowrap rounded-full font-semibold ring-1 {{ tones.get(tone, tones.muted) }} {{ 'px-4 py-1 text-base' if big else 'px-2.5 py-0.5 text-xs' }}">{{ text }}</span>
+{%- endmacro %}
+
+{#- A field's error message, if it has one. -#}
+{% macro field_error(errors, key) -%}
+{% if errors.get(key) %}<span class="mt-1 block text-sm text-red-700">{{ errors[key] }}</span>{% endif %}
+{%- endmacro %}
+
+{#- One adult's details on the sell and edit forms (fields adult1_first_name
+    ... adult2_postal_code, see passes.adults_from_form). Adult 1 needs a
+    first name, last name and phone; adult 2 is optional. Autocomplete is
+    off: the counter PC is shared, so it mustn't suggest another family. -#}
+{% macro adult_fields(n, form, errors) -%}
+{% set required = n == 1 %}
+{% set fields = [
+  ("first_name", "First name", "text", 60, required, ""),
+  ("last_name", "Last name", "text", 60, required, ""),
+  ("phone", "Phone", "tel", 20, required, "705-555-0123"),
+  ("email", "Email", "text", 120, False, "name@example.com"),
+  ("postal_code", "Postal code", "text", 10, False, "A1A 1A1"),
+] %}
+<fieldset class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+  <legend class="px-1 text-lg font-semibold text-slate-900">Adult {{ n }}{% if not required %} <span class="text-sm font-normal text-slate-500">(optional: both names if anything is filled in)</span>{% endif %}</legend>
+  <div class="grid gap-4 sm:grid-cols-2">
+    {% for f, label, type, maxlen, req, hint in fields %}
+    {% set key = "adult" ~ n ~ "_" ~ f %}
+    <label class="block">
+      <span class="text-sm font-medium text-slate-700">{{ label }}{% if req %} <span class="text-red-600" aria-hidden="true">*</span>{% elif f in ("email", "postal_code") %} <span class="font-normal text-slate-500">(optional)</span>{% endif %}</span>
+      <input type="{{ type }}" name="{{ key }}" value="{{ form.get(key, '') }}" maxlength="{{ maxlen }}" autocomplete="off"
+             {%- if f == "email" %} inputmode="email"{% endif %}
+             {%- if hint %} placeholder="{{ hint }}"{% endif %}
+             {%- if req %} required{% endif %}
+             {%- if errors.get(key) %} aria-invalid="true"{% endif %}
+             class="mt-1 block w-full rounded-lg border bg-white px-3 py-2.5 text-lg {{ 'border-red-500' if errors.get(key) else 'border-slate-300' }}">
+      {{ field_error(errors, key) }}
+    </label>
+    {% endfor %}
+  </div>
+</fieldset>
+{%- endmacro %}
+
+{#- The renewal mode choice (automatic billing is shown but can't be picked
+    until a provider is set up, see app/pass_billing.py). -#}
+{% macro renewal_mode_choice(modes, current, errors) -%}
+<fieldset class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+  <legend class="px-1 text-lg font-semibold text-slate-900">How the pass renews</legend>
+  <div class="space-y-2">
+    {% for m in modes %}
+    <label class="flex items-start gap-3 rounded-lg px-2 py-2 {{ 'text-slate-400' if m.disabled else 'cursor-pointer hover:bg-slate-50' }}">
+      <input type="radio" name="renewal_mode" value="{{ m.value }}" class="mt-1 h-5 w-5"
+             {%- if m.value == current %} checked{% endif %}{% if m.disabled %} disabled{% endif %}>
+      <span><span class="block text-base font-medium">{{ m.label }}</span>
+        {% if m.note %}<span class="block text-sm">{{ m.note }}</span>{% endif %}</span>
+    </label>
+    {% endfor %}
+  </div>
+  {{ field_error(errors, "renewal_mode") }}
+</fieldset>
+{%- endmacro %}

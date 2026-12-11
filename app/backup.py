@@ -93,7 +93,9 @@ def ensure_daily_backup() -> None:
                 # copying those zips every day would only fill the disk. The
                 # https folder holds private keys, which shouldn't spread to
                 # backup drives; it's remade if lost (other PCs then install
-                # the new certificate).
+                # the new certificate). Everything else is copied, the
+                # Passes tab's data/passes included (it has no backups of
+                # its own).
                 shutil.copytree(paths.data_dir(), dest, ignore=_top_level(
                     paths.cash_backups_dir().name, paths.https_dir().name))
         _prune(root)

@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "_passes_macros.html" import badge %}
+{% block title %}Expiring soon{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+{% include "_passes_nav.html" %}
+{#- Manager or admin: who to call about renewing (with contact details). -#}
+{% macro contacts(rows) -%}
+{% for c in rows %}
+<span class="block {{ 'mt-1' if not loop.first }}"><span class="font-medium">{{ c.name }}</span>
+  {% if c.phone %}<span class="whitespace-nowrap tabular-nums">{{ c.phone }}</span>{% endif %}
+  {% if c.email %}<span class="block break-all text-xs text-slate-500">{{ c.email }}</span>{% endif %}</span>
+{% endfor %}
+{%- endmacro %}
+
+<h1 class="text-2xl font-bold text-slate-900">Expiring soon</h1>
+<p class="mt-1 text-slate-600">Passes whose month ends in the next {{ v.within_days }} day{{ '' if v.within_days == 1 else 's' }} and haven't been renewed yet, for reminder calls; then passes that lapsed in the last {{ lapsed_days }} days.</p>
+
+<section class="mt-6" aria-labelledby="due-h">
+  <h2 id="due-h" class="text-lg font-semibold text-slate-900">Due to renew <span class="font-normal text-slate-500">({{ v.due|length }})</span></h2>
+  <div class="table-scroll mt-2 rounded-xl border border-slate-200 bg-white">
+    <table class="w-full text-sm">
+      <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+        <tr>
+          <th class="px-3 py-2 font-medium">Pass</th><th class="px-3 py-2 font-medium">Contact</th>
+          <th class="px-3 py-2 font-medium">Month ends</th><th class="px-3 py-2 text-right font-medium">Visits left</th>
+          <th class="px-3 py-2 font-medium">Renews</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in v.due %}
+        <tr class="border-t border-slate-100 align-top hover:bg-slate-50">
+          <td class="whitespace-nowrap px-3 py-2"><a href="{{ r.url }}" class="font-mono font-medium text-indigo-700 hover:underline">{{ r.number }}</a></td>
+          <td class="px-3 py-2">{{ contacts(r.contacts) }}</td>
+          <td class="whitespace-nowrap px-3 py-2">{{ r.ends }}
+            <span class="block text-xs {{ 'font-medium text-amber-700' if r.days_left <= 1 else 'text-slate-500' }}">{% if r.days_left == 0 %}today{% elif r.days_left == 1 %}tomorrow{% else %}in {{ r.days_left }} days{% endif %}</span></td>
+          <td class="px-3 py-2 text-right tabular-nums">{{ r.unused_visits }}</td>
+          <td class="px-3 py-2">{{ r.renewal_mode_label }}{% if r.next_billing_date %}<span class="block text-xs text-slate-500">Next billing date {{ r.next_billing_date }}</span>{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="px-3 py-6 text-center text-slate-500">No passes are due to renew in the next {{ v.within_days }} days.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="mt-8" aria-labelledby="lapsed-h">
+  <h2 id="lapsed-h" class="text-lg font-semibold text-slate-900">Lapsed in the last {{ lapsed_days }} days <span class="font-normal text-slate-500">({{ v.lapsed|length }})</span></h2>
+  <div class="table-scroll mt-2 rounded-xl border border-slate-200 bg-white">
+    <table class="w-full text-sm">
+      <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+        <tr>
+          <th class="px-3 py-2 font-medium">Pass</th><th class="px-3 py-2 font-medium">Contact</th>
+          <th class="px-3 py-2 font-medium">Ended</th><th class="px-3 py-2 text-right font-medium">Visits unused</th>
+          <th class="px-3 py-2 font-medium">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in v.lapsed %}
+        <tr class="border-t border-slate-100 align-top hover:bg-slate-50">
+          <td class="whitespace-nowrap px-3 py-2"><a href="{{ r.url }}" class="font-mono font-medium text-indigo-700 hover:underline">{{ r.number }}</a></td>
+          <td class="px-3 py-2">{{ contacts(r.contacts) }}</td>
+          <td class="whitespace-nowrap px-3 py-2">{{ r.ends }}<span class="block text-xs text-slate-500">{{ r.days_since }} day{{ '' if r.days_since == 1 else 's' }} ago</span></td>
+          <td class="px-3 py-2 text-right tabular-nums">{{ r.unused_visits }}</td>
+          <td class="px-3 py-2">{{ badge(r.tone, r.status) }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="px-3 py-6 text-center text-slate-500">None lapsed in the last {{ lapsed_days }} days.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

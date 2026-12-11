@@ -218,6 +218,27 @@ off, and when it closes; newest 90 kept). While Cash settings' "Keep
 records" is off the Cash tab is only a calculator: it writes no sheets and
 makes no backups. The daily backups of this whole folder leave cash-backups/ out.
 
+### passes/
+The Passes tab: membership passes (the "Family Bowl Pass"), all money in
+CENTS (5999 = $59.99) and the HST rate in basis points (1300 = 13%).
+passes/settings.json holds the pass settings: product name, pass number
+prefix, price before HST, visits a month, bowlers included and extra bowlers
+(and their price), the bonus arcade credits and which visit gets them, the
+days of the week (0 = Monday) and last start time a pass is for, the cap on
+active households (null = no cap), the sales window, the exclusion dates
+(holidays, school breaks) and how far ahead the Expiring soon list looks.
+passes/passes.json holds every pass ever sold and "next_number" (pass
+numbers are never reused, even after a cancel). Each pass has up to two
+registered adults (name, phone, email, postal code - contact details, keep
+this file private), its "periods" (one per paid month: start and end dates,
+inclusive; price, hst and total; the POS receipt number; "provider" -
+"counter" means it was paid in the POS; "status" paid or refunded) and its
+"visits" (date, time, which visit of the month, the adult who came, bowlers
+and extra bowlers, the Intercard receipt for bonus credits, any warnings
+allowed anyway with the reason, and "voided" for a visit undone). Card
+numbers are never stored. The daily backups of this whole folder include
+passes/.
+
 ## Reminder
 Payroll figures produced by the app are configurable ESTIMATES, not legal or
 payroll advice. Verify against the current Ontario Employment Standards Act.

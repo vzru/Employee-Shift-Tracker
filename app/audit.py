@@ -27,6 +27,14 @@ cash_shift_count_signed_off, cash_shift_count_reopened (with the reason),
 cash_shift_count_deleted, cash_sheet_moved, cash_settings_saved,
 cash_backup_exported, cash_backup_restored. (Each count sheet and shift change
 count also keeps its own, visible edit log.)
+The Passes tab (each names the pass by "pass_number"; phone, email and postal
+code are never logged): pass_sold, pass_renewed, pass_visit (with
+"overrides" and "override_reason" when a warning was allowed anyway),
+pass_credits_recorded, pass_edited (the names of the fields that changed,
+not their values), pass_cancelled, pass_reinstated, pass_visit_voided,
+pass_settings_saved, pass_export_downloaded (a CSV export, by its "file"
+name: passes.csv has the contact details), and from automatic billing
+(actor "auto"): pass_renewed, pass_auto_renewal_failed.
 Other PCs on the network: network_settings_saved, network_pc_approved,
 network_pc_removed, and wrong_password (a wrong admin or manager password,
 or a wrong admin password approving a PC, typed on another PC; with its

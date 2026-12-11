@@ -1,5 +1,6 @@
 {#- A time field: type a time ("4", "4:30p", "1630", "noon") or pick one from
-    the list; it rounds to the nearest 15 minutes. See static/js/timepick.js.
+    the list; it rounds to the nearest 15 minutes (or ``round``). See
+    static/js/timepick.js.
 
     model       Alpine expression it's bound to (x-model), e.g. "f.start"
     name        form field name (a hidden input carries "HH:MM"); or
@@ -16,12 +17,17 @@
     invalid     Alpine expression that turns the border red
     label       aria-label
     width       classes for the box's width and display
-    pad         padding classes for the text box -#}
+    pad         padding classes for the text box
+    round       minutes a typed time rounds to (default 15, like the list);
+                1 keeps the minutes as typed, for a time that's checked to
+                the minute (a pass visit's start against the last start) -#}
 {% macro time_input(model=None, name=None, name_expr=None, value="", required=False, required_expr=None,
                     rel=None, limit=None, suffix="", near="", on_change=None, invalid=None, label="",
-                    width="inline-block w-24", pad="px-2 py-1.5", placeholder="") -%}
+                    width="inline-block w-24", pad="px-2 py-1.5", placeholder="", round=None) -%}
+{%- set opts = {"value": value or "", "blank": not required, "suffix": suffix, "near": near} %}
+{%- if round %}{% set opts = dict(opts, round=round) %}{% endif %}
 <span class="{{ width }}"
-      x-data='timePick({{ {"value": value or "", "blank": not required, "suffix": suffix, "near": near} | tojson }})'
+      x-data='timePick({{ opts | tojson }})'
       {%- if model %} x-modelable="tpValue" x-model="{{ model }}"{% endif %}
       {%- if rel %} x-effect="tpRel = ({{ rel }}) || ''{% if limit %}; tpLimit = Number({{ limit }}) || 0{% endif %}"{% endif %}
       {%- if on_change %} @time-change="{{ on_change }}"{% endif %}>
@@ -33,7 +39,7 @@
          {%- if label %} aria-label="{{ label }}"{% endif %}
          {%- if required %} required{% elif required_expr %} :required="{{ required_expr }}"{% endif %}
          placeholder="{{ placeholder or ('e.g. 4:30p' if required or required_expr else '—') }}"
-         title="Type a time like 4, 4:30p or 1630, or pick one. Rounds to 15 minutes."
+         title="Type a time like 4, 4:30p or 1630, or pick one.{% if (round or 15) > 1 %} Rounds to {{ round or 15 }} minutes.{% endif %}"
          @focus="tpFocus()" @click="tpShow()" @blur="tpBlur()" @input="tpTyped()" @keydown="tpKey($event)"
          class="block w-full rounded-lg border bg-white {{ pad }} tabular-nums"
          :class="[{% if invalid %}({{ invalid }}) ? 'border-red-500' : {% endif %}'border-slate-300', tpBad ? 'ring-2 ring-red-300' : '']">

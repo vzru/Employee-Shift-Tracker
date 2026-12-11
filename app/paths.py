@@ -155,3 +155,20 @@ def cash_backups_dir() -> Path:
     """Cash backups (zips). Beside data/cash, not in it, so restoring never
     touches them; the daily whole-folder backup skips this folder."""
     return data_dir() / "cash-backups"
+
+
+# --- Passes tab (membership passes) -----------------------------------------
+
+def passes_dir() -> Path:
+    """Everything the Passes tab saves. The daily whole-folder backup
+    covers it; there are no separate pass backups."""
+    return data_dir() / "passes"
+
+
+def passes_settings_file() -> Path:
+    return passes_dir() / "settings.json"
+
+
+def passes_file() -> Path:
+    """Every pass sold (with its paid months and visits) and the next number."""
+    return passes_dir() / "passes.json"

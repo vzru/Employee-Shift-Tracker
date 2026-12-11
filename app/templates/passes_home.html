@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}{{ product_name }}{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+{% include "_passes_nav.html" %}
+
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <p class="text-sm font-medium uppercase tracking-wide text-slate-500">{{ v.today_text }}</p>
+    <h1 class="text-3xl font-bold text-slate-900">{{ v.product_name }}</h1>
+  </div>
+  <div class="rounded-xl border border-slate-200 bg-white px-5 py-3 text-right shadow-sm">
+    <p class="text-xs font-medium uppercase tracking-wide text-slate-500">Active households</p>
+    <p class="text-2xl font-bold tabular-nums {{ 'text-red-700' if v.full else 'text-slate-900' }}">{{ v.cap_text }}</p>
+  </div>
+</div>
+
+<form method="get" action="/passes/search" role="search" class="mt-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+  <label for="q" class="block text-lg font-semibold text-slate-800">Find a pass</label>
+  <div class="mt-2 flex flex-wrap gap-3">
+    <input id="q" name="q" type="search" autofocus autocomplete="off" spellcheck="false" maxlength="80"
+           placeholder="Pass number, name or phone"
+           class="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-5 py-4 text-2xl focus:border-indigo-500 focus:outline-none focus:ring-4 focus:ring-indigo-100">
+    <button type="submit" class="rounded-xl bg-indigo-600 px-8 py-4 text-xl font-semibold text-white hover:bg-indigo-500">Find</button>
+  </div>
+  <p class="mt-2 text-sm text-slate-500">The number on the family's pass slip (like {{ example }}, or just 12), an adult's name, or {% if signed_in %}4 or more digits of their phone number{% else %}their phone number (all of it, or the last 7 digits){% endif %}.</p>
+</form>
+
+{% if v.sales_block %}
+<div class="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900">{{ v.sales_block }}</div>
+{% elif v.full %}
+<div class="mt-4 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-amber-900">All passes are taken ({{ v.cap_text }}): a new pass can be sold when one lapses or is cancelled. Renewals still go through.</div>
+{% endif %}
+
+<div class="mt-5 flex flex-wrap gap-3">
+  <a href="/passes/new" class="rounded-xl bg-emerald-600 px-6 py-3 text-lg font-semibold text-white hover:bg-emerald-500">Sell a pass</a>
+  <a href="/passes/expiring" class="rounded-xl border border-slate-300 bg-white px-6 py-3 text-lg font-medium text-slate-700 hover:bg-slate-50">Expiring soon</a>
+  <a href="/passes/report" class="rounded-xl border border-slate-300 bg-white px-6 py-3 text-lg font-medium text-slate-700 hover:bg-slate-50">Report</a>
+</div>
+{% if not signed_in %}
+<p class="mt-2 text-sm text-slate-500">Selling a pass, Expiring soon and the report ask for the manager or admin password. Finding a pass and recording a visit don't.</p>
+{% endif %}
+
+{% if v.pending_credits %}
+<section class="mt-6 rounded-xl border-2 border-amber-400 bg-amber-50 p-5" aria-labelledby="pending-h">
+  <h2 id="pending-h" class="text-lg font-semibold text-amber-900">Bonus credits still to load</h2>
+  <p class="text-sm text-amber-800">Load the credits onto the family's Intercard game card, then record the receipt on the pass.</p>
+  <ul class="mt-3 flex flex-wrap gap-2">
+    {% for c in v.pending_credits %}
+    <li><a href="{{ c.url }}" class="block rounded-lg border border-amber-300 bg-white px-4 py-2 font-medium text-amber-900 hover:bg-amber-100"><span class="font-mono">{{ c.number }}</span> · {{ c.names }}</a></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="mt-6" aria-labelledby="today-h">
+  <h2 id="today-h" class="text-lg font-semibold text-slate-900">Today's visits <span class="font-normal text-slate-500">({{ v.visits_today|length }})</span></h2>
+  <div class="table-scroll mt-2 rounded-xl border border-slate-200 bg-white">
+    <table class="w-full text-base">
+      <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+        <tr>
+          <th class="px-4 py-2 font-medium">Time</th><th class="px-4 py-2 font-medium">Pass</th>
+          <th class="px-4 py-2 font-medium">Adult</th><th class="px-4 py-2 font-medium">Visit</th>
+          <th class="px-4 py-2 text-right font-medium">Bowlers</th><th class="px-4 py-2 font-medium">Credits</th>
+          <th class="px-4 py-2 font-medium">Allowed anyway</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in v.visits_today %}
+        <tr class="border-t border-slate-100 hover:bg-slate-50">
+          <td class="whitespace-nowrap px-4 py-3 tabular-nums">{{ r.time_text }}</td>
+          <td class="whitespace-nowrap px-4 py-3"><a href="{{ r.url }}" class="font-mono font-medium text-indigo-700 hover:underline">{{ r.number }}</a></td>
+          <td class="px-4 py-3">{{ r.adult_name }}</td>
+          <td class="whitespace-nowrap px-4 py-3">{{ r.label }}</td>
+          <td class="px-4 py-3 text-right tabular-nums">{{ r.bowlers }}{% if r.extra_bowlers %} <span class="text-sm text-slate-500">({{ r.extra_bowlers }} extra)</span>{% endif %}</td>
+          <td class="px-4 py-3">{% if r.credits %}{{ r.credits }}{% if r.credits_pending %} <span class="font-medium text-amber-700">pending</span>{% endif %}{% endif %}</td>
+          <td class="px-4 py-3 text-sm text-slate-600">{{ r.overrides|join(", ") }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="7" class="px-4 py-6 text-center text-slate-500">No pass visits yet today.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

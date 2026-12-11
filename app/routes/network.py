@@ -20,9 +20,11 @@ from ..timeutil import format_ampm, parse_iso
 
 router = APIRouter()
 
-# Opened only at the main PC: the Cash tab (its counting pages need no login)
-# and the settings on this page.
-MAIN_PC_ONLY = ("/cash", "/admin/settings/cash", "/admin/settings/network")
+# Opened only at the main PC: the Cash and Passes tabs (their counting,
+# lookup and visit pages need no login), their settings, and the settings on
+# this page.
+MAIN_PC_ONLY = ("/cash", "/admin/settings/cash", "/passes", "/admin/settings/passes",
+                "/admin/settings/network")
 # All a PC that isn't approved yet may open (and only open: it can't send
 # anything): the setup page, what it loads, and the certificate to install.
 SETUP_PATHS = ("/device", "/device/status", "/device/certificate")
@@ -162,7 +164,8 @@ async def _route(request: Request, call_next, path: str):
                         approved=False)
     if main_pc_only(path):
         return _blocked(request, "Main PC only",
-                        "The Cash tab and the network settings open on the main PC only.",
+                        "The Cash and Passes tabs and the network settings open on the "
+                        "main PC only.",
                         approved=True)
     audit.from_pc.set(pc.name)
     response = await call_next(request)

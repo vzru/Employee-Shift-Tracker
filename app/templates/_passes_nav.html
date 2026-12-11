@@ -1,0 +1,24 @@
+{#- The Passes tab's sections. Finding a pass and recording visits need no
+    login; selling, the Expiring soon list and the report need the manager
+    or admin password (a lock until signed in); settings are the admin's.
+    Big tap targets: this is used at the front desk. -#}
+{% set items = [
+  ("home", "/passes", "Find a pass", False),
+  ("new", "/passes/new", "Sell a pass", True),
+  ("expiring", "/passes/expiring", "Expiring soon", True),
+  ("report", "/passes/report", "Report", True),
+] + ([("settings", "/admin/settings/passes", "Settings", True)] if is_admin else []) %}
+<nav class="-mt-2 mb-5 flex gap-1 overflow-x-auto border-b border-slate-200 text-base print:hidden" aria-label="Pass sections">
+  {% for key, href, text, locked in items %}
+  <a href="{{ href }}"
+     class="-mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-4 py-3 {% if section == key %}border-emerald-600 font-semibold text-emerald-700{% else %}border-transparent text-slate-600 hover:text-slate-900{% endif %}">
+    {{ text }}
+    {% if locked and not signed_in %}
+    <svg class="h-3.5 w-3.5 text-slate-400" viewBox="0 0 20 20" fill="currentColor" aria-label="needs sign-in"><path fill-rule="evenodd" d="M10 2a4 4 0 00-4 4v2H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2h-1V6a4 4 0 00-4-4zm2 6V6a2 2 0 10-4 0v2h4z" clip-rule="evenodd"/></svg>
+    {% endif %}
+  </a>
+  {% endfor %}
+  {% if signed_in %}
+  <span class="ml-auto self-center whitespace-nowrap px-2 text-xs text-slate-500">Signed in as {{ 'admin' if is_admin else 'manager' }}</span>
+  {% endif %}
+</nav>

@@ -7,6 +7,8 @@
  * shows each time's length ("10:00 PM · 6h"), and "4" means the next 4
  * o'clock after it. The value is "HH:MM" (24-hour), or "" when blank is
  * allowed. Changes fire a "time-change" event once the bound model has them.
+ * opts.round sets what a typed time rounds to (1 keeps it to the minute);
+ * the list stays in steps of opts.step (15).
  *
  * Loaded before Alpine (both deferred), so x-data="timePick(...)" finds it.
  */
@@ -14,6 +16,7 @@ let timePickCount = 0;
 
 function timePick(opts) {
   const STEP = opts.step || 15;
+  const ROUND = opts.round || STEP;     // what a typed time rounds to
   const toMin = v => {
     if (typeof v !== 'string' || !/^\d{1,2}:\d{2}/.test(v)) return null;
     const [h, m] = v.split(':').map(Number);
@@ -98,7 +101,7 @@ function timePick(opts) {
     },
 
     // "4", "4p", "4:30 pm", "430", "1630", "noon" -> minutes after midnight,
-    // rounded to the step; null if it isn't a time.
+    // rounded to ROUND (the step, unless opts.round); null if it isn't a time.
     tpParse(text) {
       let s = String(text || '').toLowerCase().replace(/[\s.]/g, '');
       if (/^(noon|midday|12noon)$/.test(s)) return 720;
@@ -124,7 +127,7 @@ function timePick(opts) {
       }
       let m = h * 60 + mm;
       if (!ap && h >= 1 && h <= 12) m = this.tpGuess((h % 12) * 60 + mm);
-      return Math.round(m / STEP) * STEP % 1440;
+      return Math.round(m / ROUND) * ROUND % 1440;
     },
     // A time typed without AM/PM (am: its morning reading). After a start,
     // the next one after it; otherwise the reading nearer the field's usual

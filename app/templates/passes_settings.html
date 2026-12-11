@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% from "_time_input.html" import time_input %}
+{% from "_passes_macros.html" import field_error %}
+{% block title %}Pass settings{% endblock %}
+{% block content %}
+{#- Admin only. A change applies from now on: a month already sold keeps the
+    price it was sold at and a recorded visit keeps what it was recorded
+    with (pass_models snapshots them). -#}
+{% set card = "rounded-xl border border-slate-200 bg-white p-5 shadow-sm" %}
+{% macro text_field(key, label, help="", width="w-full", inputmode="", maxlength=20, type="text", placeholder="") -%}
+<label class="block">
+  <span class="text-sm font-medium text-slate-700">{{ label }}</span>
+  <input type="{{ type }}" name="{{ key }}" value="{{ f[key] }}" maxlength="{{ maxlength }}" autocomplete="off"
+         {%- if inputmode %} inputmode="{{ inputmode }}"{% endif %}{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}
+         class="mt-1 block {{ width }} rounded-lg border bg-white px-3 py-2 {{ 'border-red-500' if errors.get(key) else 'border-slate-300' }}">
+  {% if help %}<span class="mt-1 block text-xs text-slate-500">{{ help }}</span>{% endif %}
+  {{ field_error(errors, key) }}
+</label>
+{%- endmacro %}
+
+<div class="space-y-6 pb-12">
+  <div>
+    <a href="/admin/settings" class="text-sm text-indigo-700 hover:underline">&larr; Settings</a>
+    <h1 class="mt-1 text-2xl font-bold text-slate-900">Pass settings</h1>
+    <p class="mt-1 text-sm text-slate-600">The membership pass on the <a href="/passes" class="underline">Passes</a> tab: its price, what a month includes,
+      when it can be used, and the dates it can't. A change applies from now on: months already sold keep their price and
+      recorded visits keep what they were recorded with.</p>
+  </div>
+
+  <form method="post" action="/admin/settings/passes" class="space-y-6">
+    <section class="{{ card }}" aria-labelledby="pass-h">
+      <h2 id="pass-h" class="text-lg font-semibold text-slate-900">The pass</h2>
+      <div class="mt-4 grid gap-5 sm:grid-cols-2">
+        {{ text_field("product_name", "Name", "Shown on the Passes pages and the slip.", maxlength=60) }}
+        {{ text_field("number_prefix", "Pass number prefix", "New passes are numbered like " ~ (f.number_prefix or "") ~ "0013. Numbers already given out don't change.", width="w-32", maxlength=10) }}
+      </div>
+    </section>
+
+    <section class="{{ card }}" aria-labelledby="price-h">
+      <h2 id="price-h" class="text-lg font-semibold text-slate-900">Price</h2>
+      <p class="text-sm text-slate-500">Saved now: {{ f.price_preview.price_text }} + HST {{ f.price_preview.hst_text }} = {{ f.price_preview.total_text }} a month. Payment is taken in the POS; this is what's recorded.</p>
+      <div class="mt-4 grid gap-5 sm:grid-cols-3">
+        {{ text_field("price", "Price a month, before HST ($)", width="w-32", inputmode="decimal") }}
+        {{ text_field("hst_rate", "HST rate (%)", width="w-24", inputmode="decimal") }}
+        {{ text_field("extra_bowler_price", "Each extra bowler, per visit, before HST ($)", width="w-32", inputmode="decimal") }}
+      </div>
+    </section>
+
+    <section class="{{ card }}" aria-labelledby="visits-h">
+      <h2 id="visits-h" class="text-lg font-semibold text-slate-900">What a month includes</h2>
+      <div class="mt-4 grid gap-5 sm:grid-cols-3">
+        {{ text_field("visits_per_period", "Visits a month", width="w-24", inputmode="numeric") }}
+        {{ text_field("bowlers_included", "Bowlers included", width="w-24", inputmode="numeric") }}
+        {{ text_field("max_extra_bowlers", "Extra bowlers allowed", "At the extra bowler price.", width="w-24", inputmode="numeric") }}
+        {{ text_field("bonus_credits", "Bonus arcade credits", "Loaded once a month. 0 = none.", width="w-28", inputmode="numeric") }}
+        {{ text_field("bonus_on_visit", "On visit number", "Which visit of the month gets them.", width="w-24", inputmode="numeric") }}
+      </div>
+    </section>
+
+    <section class="{{ card }}" aria-labelledby="when-h">
+      <h2 id="when-h" class="text-lg font-semibold text-slate-900">When it can be used</h2>
+      <p class="text-sm text-slate-500">A visit on another day or after the last start time can still be recorded: staff tick "Allow anyway" and give a reason.</p>
+      <fieldset class="mt-4">
+        <legend class="text-sm font-medium text-slate-700">Pass days</legend>
+        <div class="mt-1 flex flex-wrap gap-2">
+          {% for w in f.weekdays %}
+          <label class="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+            <input type="checkbox" name="weekday_{{ w.value }}" value="1" class="h-4 w-4"{% if w.checked %} checked{% endif %}> {{ w.name }}
+          </label>
+          {% endfor %}
+        </div>
+        {{ field_error(errors, "allowed_weekdays") }}
+      </fieldset>
+      <div class="mt-4">
+        <span class="block text-sm font-medium text-slate-700">Last start time</span>
+        {{ time_input(name="last_start", value=f.last_start, required=True, near="19:00", label="Last start time",
+                      width="mt-1 block w-36", invalid=("true" if errors.get("last_start") else "false")) }}
+        {{ field_error(errors, "last_start") }}
+      </div>
+    </section>
+
+    <section class="{{ card }}" aria-labelledby="sales-h">
+      <h2 id="sales-h" class="text-lg font-semibold text-slate-900">Sales</h2>
+      <div class="mt-4 grid gap-5 sm:grid-cols-2">
+        {{ text_field("household_cap", "Most active households", "New passes stop when this many are active. Renewals of an active pass always go through. Blank = no cap.", width="w-28", inputmode="numeric") }}
+        {{ text_field("expiring_days", "Expiring soon looks ahead (days)", width="w-24", inputmode="numeric") }}
+        {{ text_field("sales_start", "First day of sales", "Blank = no start date.", width="w-44", type="date") }}
+        {{ text_field("sales_end", "Last day of sales", "Blank = no end date. Applies to renewals too.", width="w-44", type="date") }}
+      </div>
+    </section>
+
+    <div class="flex items-center gap-3">
+      <button type="submit" class="rounded-lg bg-indigo-600 px-6 py-2.5 font-semibold text-white hover:bg-indigo-500">Save pass settings</button>
+      <a href="/admin/settings/passes" class="text-sm text-slate-600 hover:underline">Undo changes</a>
+    </div>
+  </form>
+
+  <section class="{{ card }}" aria-labelledby="excl-h">
+    <h2 id="excl-h" class="text-lg font-semibold text-slate-900">Holidays and school breaks</h2>
+    <p class="text-sm text-slate-500">Dates the pass isn't for. They're listed on the slip; a visit on one needs "Allow anyway" and a reason. Saved straight away.</p>
+
+    <div class="table-scroll mt-3 rounded-lg border border-slate-200">
+      <table class="w-full text-sm">
+        <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+          <tr><th class="px-3 py-2 font-medium">Dates</th><th class="px-3 py-2 font-medium">What</th><th class="px-3 py-2"><span class="sr-only">Remove</span></th></tr>
+        </thead>
+        <tbody>
+          {% for x in f.exclusions %}
+          <tr class="border-t border-slate-100 {{ 'text-slate-400' if x.past }}">
+            <td class="whitespace-nowrap px-3 py-2">{{ x.dates }}</td>
+            <td class="px-3 py-2">{{ x.label }}{% if x.past %} <span class="text-xs">(past)</span>{% endif %}</td>
+            <td class="px-3 py-2 text-right">
+              <form method="post" action="/admin/settings/passes/exclusions/{{ x.id }}/remove">
+                <button type="submit" class="text-sm font-medium text-red-700 hover:underline" aria-label="Remove {{ x.label }}">Remove</button>
+              </form>
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="3" class="px-3 py-4 text-center text-slate-500">No dates yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <form method="post" action="/admin/settings/passes/exclusions" class="mt-4 flex flex-wrap items-end gap-3">
+      <label class="block">
+        <span class="text-sm font-medium text-slate-700">From</span>
+        <input type="date" name="start" value="{{ xf.get('start', '') }}" required
+               class="mt-1 block rounded-lg border bg-white px-3 py-2 {{ 'border-red-500' if x_errors.get('start') else 'border-slate-300' }}">
+        {{ field_error(x_errors, "start") }}
+      </label>
+      <label class="block">
+        <span class="text-sm font-medium text-slate-700">To <span class="font-normal text-slate-500">(blank = one day)</span></span>
+        <input type="date" name="end" value="{{ xf.get('end', '') }}"
+               class="mt-1 block rounded-lg border bg-white px-3 py-2 {{ 'border-red-500' if x_errors.get('end') else 'border-slate-300' }}">
+        {{ field_error(x_errors, "end") }}
+      </label>
+      <label class="block min-w-[14rem] flex-1">
+        <span class="text-sm font-medium text-slate-700">What it is</span>
+        <input type="text" name="label" value="{{ xf.get('label', '') }}" required maxlength="80" placeholder="March break" autocomplete="off"
+               class="mt-1 block w-full rounded-lg border bg-white px-3 py-2 {{ 'border-red-500' if x_errors.get('label') else 'border-slate-300' }}">
+        {{ field_error(x_errors, "label") }}
+      </label>
+      <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500">Add</button>
+    </form>
+
+    <div class="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+      {% for year in f.holiday_years %}
+      <form method="post" action="/admin/settings/passes/holidays">
+        <input type="hidden" name="year" value="{{ year }}">
+        <button type="submit" class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Add Ontario public holidays for {{ year }}</button>
+      </form>
+      {% endfor %}
+      <p class="w-full text-xs text-slate-500">Adds each public holiday as a one-day date, skipping any already covered. School breaks differ by board: add them above.</p>
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,250 @@
+{% extends "base.html" %}
+{% from "_passes_macros.html" import badge %}
+{% block title %}{{ v.number }} · {{ v.product_name }}{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+{% include "_passes_nav.html" %}
+{#- Open to anyone at the main PC. Without a sign-in pass_view leaves out the
+    contact details, notes and billing (the keys are there but empty), so
+    nothing private can show here by mistake. -#}
+{% set button = "rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-base font-medium text-slate-700 hover:bg-slate-50" %}
+
+{% if sold %}
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-indigo-300 bg-indigo-50 px-5 py-4 text-indigo-900">
+  <span class="text-lg">Print the pass slip for the family: it has their pass number and the rules.</span>
+  <a href="{{ v.url }}/slip" class="rounded-lg bg-indigo-600 px-6 py-3 text-lg font-semibold text-white hover:bg-indigo-500">Print the slip</a>
+</div>
+{% endif %}
+
+<div class="flex flex-wrap items-start justify-between gap-4">
+  <div>
+    <a href="/passes" class="text-sm text-indigo-700 hover:underline">&larr; Find a pass</a>
+    <h1 class="mt-1 flex flex-wrap items-center gap-3">
+      <span class="font-mono text-4xl font-bold tracking-wide text-slate-900">{{ v.number }}</span>
+      {{ badge(v.tone, v.status, big=True) }}
+    </h1>
+    <p class="mt-1 text-2xl text-slate-700">{{ v.names }}</p>
+  </div>
+  <a href="{{ v.url }}/slip" class="{{ button }}">Print the slip</a>
+</div>
+
+<div class="mt-6 grid gap-6 lg:grid-cols-3">
+  <section class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2" aria-label="This month">
+    {% if v.current %}
+    <div class="flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <p class="text-sm font-medium uppercase tracking-wide text-slate-500">This membership month</p>
+        <p class="text-2xl font-semibold text-slate-900">{{ v.current.dates }}</p>
+        <p class="mt-1 text-slate-600">{{ v.visits_used }} of {{ v.visits_per_period }} visit{{ '' if v.visits_per_period == 1 else 's' }} used. Unused visits expire on {{ v.current.end_text }}.</p>
+      </div>
+      <div class="text-right">
+        <p class="text-7xl font-bold leading-none tabular-nums {{ 'text-emerald-700' if v.visits_left else 'text-slate-400' }}">{{ v.visits_left }}</p>
+        <p class="mt-1 text-base text-slate-600">visit{{ '' if v.visits_left == 1 else 's' }} left</p>
+      </div>
+    </div>
+    {% elif v.queued %}
+    <p class="text-sm font-medium uppercase tracking-wide text-slate-500">Next membership month</p>
+    <p class="text-2xl font-semibold text-slate-900">{{ v.queued.dates }}</p>
+    {% elif v.last %}
+    <p class="text-sm font-medium uppercase tracking-wide text-slate-500">Last membership month</p>
+    <p class="text-2xl font-semibold text-slate-900">{{ v.last.dates }}</p>
+    {% else %}
+    <p class="text-lg text-slate-600">No paid membership month.</p>
+    {% endif %}
+    {% if v.current and v.queued %}
+    <p class="mt-4 rounded-lg bg-sky-50 px-4 py-2 text-sky-900">Renewed: the next month is {{ v.queued.dates }}.</p>
+    {% endif %}
+
+    <div class="mt-6">
+      {% if v.can_redeem %}
+      {% if v.next_visit_bonus %}
+      <p class="mb-3 rounded-lg border-2 border-amber-400 bg-amber-50 px-4 py-3 text-lg font-medium text-amber-900">{{ v.next_visit_bonus }}</p>
+      {% endif %}
+      <a href="{{ v.url }}/redeem" class="block rounded-xl bg-emerald-600 px-6 py-5 text-center text-2xl font-semibold text-white shadow hover:bg-emerald-500">Record a visit</a>
+      {% else %}
+      <div class="rounded-xl border-2 border-slate-300 bg-slate-50 px-5 py-4 text-lg text-slate-800" role="status">
+        <span class="font-semibold">No visit can be recorded:</span> {{ v.redeem_block }}
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
+  <div class="space-y-4">
+    {% for c in v.pending_credits %}
+    <form method="post" action="{{ v.url }}/credits" class="rounded-xl border-2 border-amber-400 bg-amber-50 p-5">
+      <p class="text-lg font-semibold text-amber-900">{{ c.message }}</p>
+      <p class="text-sm text-amber-800">For the visit on {{ c.date_text }}. Load them onto the family's Intercard game card first.</p>
+      <input type="hidden" name="visit_id" value="{{ c.visit_id }}">
+      <label class="mt-3 block">
+        <span class="text-sm font-medium text-slate-700">Intercard receipt number</span>
+        <input type="text" name="intercard_receipt" required maxlength="60" autocomplete="off"
+               class="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-lg">
+      </label>
+      <button type="submit" class="mt-3 w-full rounded-lg bg-amber-600 px-4 py-3 text-lg font-semibold text-white hover:bg-amber-500">Save the receipt</button>
+    </form>
+    {% endfor %}
+
+    {% if v.signed_in %}
+    <section class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="family-h">
+      <h2 id="family-h" class="text-lg font-semibold text-slate-900">Family details</h2>
+      {% for c in v.contacts %}
+      <div class="mt-3 {{ 'border-t border-slate-100 pt-3' if not loop.first }}">
+        <p class="font-semibold text-slate-900">{{ c.name }}</p>
+        <dl class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
+          <dt class="text-slate-500">Phone</dt><dd>{{ c.phone or "—" }}</dd>
+          <dt class="text-slate-500">Email</dt><dd class="break-all">{{ c.email or "—" }}</dd>
+          <dt class="text-slate-500">Postal code</dt><dd>{{ c.postal_code or "—" }}</dd>
+        </dl>
+      </div>
+      {% endfor %}
+      {% if v.notes %}
+      <div class="mt-3 border-t border-slate-100 pt-3">
+        <p class="text-sm font-medium text-slate-500">Notes</p>
+        <p class="whitespace-pre-line text-sm text-slate-800">{{ v.notes }}</p>
+      </div>
+      {% endif %}
+      <dl class="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 border-t border-slate-100 pt-3 text-sm">
+        <dt class="text-slate-500">Renewal</dt><dd>{{ v.renewal_mode_label }}</dd>
+        <dt class="text-slate-500">Next billing date</dt><dd>{{ v.next_billing_date or "—" }}</dd>
+        <dt class="text-slate-500">Sold</dt><dd>{{ v.created }}</dd>
+      </dl>
+    </section>
+
+    <section class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm" aria-labelledby="actions-h">
+      <h2 id="actions-h" class="text-lg font-semibold text-slate-900">Manage the pass</h2>
+      {% if v.cancelled %}
+      <p class="mt-2 text-sm text-red-800">Cancelled {{ v.cancelled_at }}{% if v.cancelled_by %} by {{ v.cancelled_by }}{% endif %}: {{ v.cancel_reason }}</p>
+      <form method="post" action="{{ v.url }}/reinstate" class="mt-3">
+        <button type="submit" class="w-full {{ button }}">Reinstate the pass</button>
+      </form>
+      <p class="mt-1 text-xs text-slate-500">Undoes the cancel. Months that were refunded stay refunded.</p>
+      {% else %}
+      <div class="mt-3 space-y-2">
+        {% if v.can_renew %}
+        <a href="{{ v.url }}/renew" class="block rounded-lg bg-emerald-600 px-4 py-2.5 text-center text-base font-semibold text-white hover:bg-emerald-500">Renew</a>
+        {% else %}
+        <p class="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">Can't renew: {{ v.renew_block }}</p>
+        {% endif %}
+        <a href="{{ v.url }}/edit" class="block text-center {{ button }}">Edit the family's details</a>
+      </div>
+      <details class="mt-3 rounded-lg border border-red-200">
+        <summary class="cursor-pointer px-4 py-2.5 text-base font-medium text-red-700">Cancel the pass</summary>
+        <form method="post" action="{{ v.url }}/cancel" class="space-y-3 border-t border-red-100 px-4 py-3">
+          <label class="block">
+            <span class="text-sm font-medium text-slate-700">Why it's being cancelled</span>
+            <input type="text" name="reason" required maxlength="300" autocomplete="off"
+                   class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2">
+          </label>
+          {% if v.refundable %}
+          <fieldset>
+            <legend class="text-sm font-medium text-slate-700">Refund (optional)</legend>
+            {% for r in v.refundable %}
+            <label class="mt-1 flex items-start gap-2 text-sm">
+              <input type="checkbox" name="refund" value="{{ r.id }}" class="mt-0.5 h-4 w-4">
+              <span>{{ r.kind_label }}, {{ r.dates }}{% for b in v.billing if b.id == r.id %} ({{ b.total }} with HST){% endfor %}{% if r.visits_used %}: {{ r.visits_used }} visit{{ '' if r.visits_used == 1 else 's' }} used{% endif %}</span>
+            </label>
+            {% endfor %}
+            <p class="mt-1 text-xs text-slate-500">A refunded month no longer gives visits. Give the money back in the POS.</p>
+          </fieldset>
+          {% endif %}
+          <button type="submit" class="w-full rounded-lg bg-red-600 px-4 py-2.5 text-base font-semibold text-white hover:bg-red-500">Cancel the pass</button>
+        </form>
+      </details>
+      {% endif %}
+    </section>
+    {% else %}
+    <p class="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">
+      Manager or admin: <a href="{{ login_url }}" class="font-medium text-indigo-700 underline">sign in</a>
+      to see the family's contact details, or to renew, edit or cancel the pass or void a visit.
+    </p>
+    {% endif %}
+  </div>
+</div>
+
+<section class="mt-8" aria-labelledby="visits-h">
+  <h2 id="visits-h" class="text-lg font-semibold text-slate-900">Visits</h2>
+  <div class="table-scroll mt-2 rounded-xl border border-slate-200 bg-white">
+    <table class="w-full text-base">
+      <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+        <tr>
+          <th class="px-4 py-2 font-medium">Date</th><th class="px-4 py-2 font-medium">Visit</th>
+          <th class="px-4 py-2 font-medium">Adult</th><th class="px-4 py-2 text-right font-medium">Bowlers</th>
+          <th class="px-4 py-2 font-medium">Lane / staff</th><th class="px-4 py-2 font-medium">Credits</th>
+          <th class="px-4 py-2 font-medium">Notes</th>
+          {% if v.signed_in %}<th class="px-4 py-2"><span class="sr-only">Void</span></th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in v.visits %}
+        {% set struck = "text-slate-400 line-through" if r.voided else "" %}
+        <tr class="border-t border-slate-100 align-top">
+          <td class="whitespace-nowrap px-4 py-3 {{ struck }}">{{ r.date_text }}<span class="block text-sm text-slate-500">{{ r.time_text }}</span></td>
+          <td class="whitespace-nowrap px-4 py-3 {{ struck }}">{{ r.label }}<span class="block text-xs text-slate-500">{{ r.period }}</span></td>
+          <td class="px-4 py-3 {{ struck }}">{{ r.adult_name }}</td>
+          <td class="whitespace-nowrap px-4 py-3 text-right tabular-nums {{ struck }}">{{ r.bowlers }}{% if r.extra_bowlers %}<span class="block text-sm text-slate-500">{{ r.extra_bowlers }} extra, {{ r.extra_charge }}</span>{% endif %}</td>
+          <td class="px-4 py-3 text-sm {{ struck }}">{% if r.lane %}Lane {{ r.lane }}{% endif %}{% if r.lane and r.staff %}<br>{% endif %}{{ r.staff }}</td>
+          <td class="px-4 py-3 text-sm {{ struck }}">{% if r.credits %}{{ r.credits }} credits
+            {% if r.credits_pending %}<span class="block font-medium text-amber-700">pending</span>
+            {% elif r.intercard_receipt %}<span class="block text-slate-500">Intercard {{ r.intercard_receipt }}</span>{% endif %}{% endif %}</td>
+          <td class="px-4 py-3 text-sm text-slate-600">
+            {% if r.overrides %}<span class="block">Allowed anyway: {{ r.overrides|join(", ") }}. {{ r.override_reason }}</span>{% endif %}
+            {% if r.voided %}<span class="block font-medium text-red-700">Voided{% if r.voided_at %} {{ r.voided_at }}{% endif %}{% if r.voided_by %} by {{ r.voided_by }}{% endif %}: {{ r.void_reason }}</span>{% endif %}
+          </td>
+          {% if v.signed_in %}
+          <td class="px-4 py-3 text-right">
+            {% if not r.voided %}
+            <details class="inline-block text-left">
+              <summary class="cursor-pointer text-sm font-medium text-red-700 hover:underline">Void</summary>
+              <form method="post" action="{{ v.url }}/visits/{{ r.id }}/void" class="mt-2 w-56 space-y-2">
+                <label class="block text-sm"><span class="text-slate-600">Why</span>
+                  <input type="text" name="reason" required maxlength="300" autocomplete="off"
+                         class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5"></label>
+                <button type="submit" class="w-full rounded-lg bg-red-600 px-3 py-2 text-sm font-semibold text-white hover:bg-red-500">Void this visit</button>
+              </form>
+            </details>
+            {% endif %}
+          </td>
+          {% endif %}
+        </tr>
+        {% else %}
+        <tr><td colspan="{{ 8 if v.signed_in else 7 }}" class="px-4 py-6 text-center text-slate-500">No visits yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% if v.signed_in %}
+<section class="mt-8" aria-labelledby="billing-h">
+  <h2 id="billing-h" class="text-lg font-semibold text-slate-900">Billing history</h2>
+  <div class="table-scroll mt-2 rounded-xl border border-slate-200 bg-white">
+    <table class="w-full text-sm">
+      <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+        <tr>
+          <th class="px-3 py-2 font-medium">Month</th><th class="px-3 py-2 font-medium">Kind</th>
+          <th class="px-3 py-2 text-right font-medium">Price</th><th class="px-3 py-2 text-right font-medium">HST</th>
+          <th class="px-3 py-2 text-right font-medium">Total</th><th class="px-3 py-2 font-medium">Paid</th>
+          <th class="px-3 py-2 font-medium">Receipt</th><th class="px-3 py-2 font-medium">Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in v.billing %}
+        <tr class="border-t border-slate-100 align-top">
+          <td class="whitespace-nowrap px-3 py-2">{{ b.dates }}</td>
+          <td class="px-3 py-2">{{ b.kind_label }}</td>
+          <td class="px-3 py-2 text-right tabular-nums">{{ b.price }}</td>
+          <td class="px-3 py-2 text-right tabular-nums">{{ b.hst }}</td>
+          <td class="px-3 py-2 text-right font-medium tabular-nums">{{ b.total }}</td>
+          <td class="px-3 py-2">{{ b.provider_label }}<span class="block text-xs text-slate-500">{{ b.paid_at }}{% if b.sold_by %} by {{ b.sold_by }}{% endif %}</span></td>
+          <td class="px-3 py-2">{{ b.pos_receipt or b.provider_ref or "—" }}</td>
+          <td class="px-3 py-2 {{ 'text-red-700' if b.status == 'refunded' }}">{{ b.status_label }}{% if b.refunded_at %}<span class="block text-xs">{{ b.refunded_at }}: {{ b.refund_reason }}</span>{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="px-3 py-6 text-center text-slate-500">No billing records.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

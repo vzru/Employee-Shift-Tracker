@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_passes_macros.html" import adult_fields, renewal_mode_choice %}
+{% block title %}Edit {{ p.number }}{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+{% include "_passes_nav.html" %}
+{#- Manager or admin: the family's details, notes and renewal mode. The
+    audit log records which fields changed, never their values. -#}
+<a href="{{ url }}" class="text-sm text-indigo-700 hover:underline">&larr; Back to the pass</a>
+<h1 class="mt-1 text-3xl font-bold text-slate-900">Edit <span class="font-mono">{{ p.number }}</span></h1>
+<p class="mt-1 text-xl text-slate-700">{{ names }}</p>
+
+<form method="post" action="{{ url }}/edit" class="mt-6 max-w-3xl space-y-5">
+  {% if errors %}
+  <div class="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-red-800" role="alert">Nothing was saved: check the fields marked in red.</div>
+  {% endif %}
+  {{ adult_fields(1, form, errors) }}
+  {{ adult_fields(2, form, errors) }}
+  <p class="text-sm text-slate-500">To take adult 2 off the pass, clear all of their fields. Visits already recorded keep the name they were recorded with.</p>
+  {{ renewal_mode_choice(modes, form.get('renewal_mode') or 'counter', errors) }}
+  <label class="block rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+    <span class="text-lg font-semibold text-slate-900">Notes <span class="text-sm font-normal text-slate-500">(staff only)</span></span>
+    <textarea name="notes" rows="3" maxlength="2000" class="mt-2 block w-full rounded-lg border border-slate-300 px-3 py-2 text-base">{{ form.get('notes', '') }}</textarea>
+  </label>
+  <div class="flex flex-wrap gap-3">
+    <button type="submit" class="rounded-xl bg-indigo-600 px-6 py-3 text-lg font-semibold text-white hover:bg-indigo-500">Save</button>
+    <a href="{{ url }}" class="rounded-xl border border-slate-300 bg-white px-6 py-3 text-lg font-medium text-slate-700 hover:bg-slate-50">Cancel</a>
+  </div>
+</form>
+{% endblock %}

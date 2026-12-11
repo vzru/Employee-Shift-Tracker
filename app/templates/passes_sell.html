@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% from "_passes_macros.html" import adult_fields, renewal_mode_choice, field_error %}
+{% block title %}Sell a pass{% endblock %}
+{% block footer %}{% endblock %}
+{% block flash_err %}{% endblock %}
+{% block content %}
+{% include "_passes_nav.html" %}
+{#- Manager or admin. The payment is taken in the POS first; this records
+    the sale with its POS receipt number. -#}
+<h1 class="text-3xl font-bold text-slate-900">Sell a {{ v.product_name }}</h1>
+<p class="mt-1 text-slate-600">Active households: {{ v.cap_text }}.</p>
+
+{% if err or v.blocked %}
+<div class="mt-4 rounded-xl border-2 border-red-300 bg-red-50 px-5 py-4 text-lg text-red-900" role="alert">{{ err or v.blocked }}</div>
+{% endif %}
+
+{% if not v.blocked %}
+<form method="post" action="/passes/new" class="mt-6 grid gap-6 lg:grid-cols-3">
+  <div class="space-y-5 lg:col-span-2">
+    {% if errors %}
+    <div class="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-red-800" role="alert">Nothing was saved: check the fields marked in red.</div>
+    {% endif %}
+    {{ adult_fields(1, form, errors) }}
+    {{ adult_fields(2, form, errors) }}
+    {{ renewal_mode_choice(v.renewal_modes, form.get('renewal_mode') or 'counter', errors) }}
+    <label class="block rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <span class="text-lg font-semibold text-slate-900">Notes <span class="text-sm font-normal text-slate-500">(optional, staff only)</span></span>
+      <textarea name="notes" rows="3" maxlength="2000" class="mt-2 block w-full rounded-lg border border-slate-300 px-3 py-2 text-base">{{ form.get('notes', '') }}</textarea>
+    </label>
+  </div>
+
+  <aside class="space-y-5">
+    <section class="rounded-xl border-2 border-emerald-300 bg-white p-5 shadow-sm" aria-labelledby="price-h">
+      <h2 id="price-h" class="text-lg font-semibold text-slate-900">First month</h2>
+      <p class="mt-1 text-xl font-semibold text-slate-900">{{ v.period }}</p>
+      <dl class="mt-3 space-y-1 text-base">
+        <div class="flex justify-between"><dt class="text-slate-600">Price before HST</dt><dd class="tabular-nums">{{ v.price_text }}</dd></div>
+        <div class="flex justify-between"><dt class="text-slate-600">HST ({{ v.hst_rate_text }})</dt><dd class="tabular-nums">{{ v.hst_text }}</dd></div>
+        <div class="flex justify-between border-t border-slate-200 pt-1 text-xl font-bold"><dt>Total</dt><dd class="tabular-nums">{{ v.total_text }}</dd></div>
+      </dl>
+      <p class="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{{ v.payment_note }}</p>
+      <label class="mt-4 block">
+        <span class="text-sm font-medium text-slate-700">POS receipt number <span class="text-red-600" aria-hidden="true">*</span></span>
+        <input type="text" name="pos_receipt" value="{{ form.get('pos_receipt', '') }}" required maxlength="60" autocomplete="off"
+               class="mt-1 block w-full rounded-lg border bg-white px-3 py-2.5 text-lg {{ 'border-red-500' if errors.get('pos_receipt') else 'border-slate-300' }}">
+        {{ field_error(errors, "pos_receipt") }}
+      </label>
+      <button type="submit" class="mt-4 w-full rounded-xl bg-emerald-600 px-6 py-4 text-xl font-semibold text-white hover:bg-emerald-500">Record the sale</button>
+    </section>
+
+    <section class="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-700 shadow-sm" aria-labelledby="rules-h">
+      <h2 id="rules-h" class="text-base font-semibold text-slate-900">The rules to explain</h2>
+      <ul class="mt-2 list-disc space-y-1 pl-5">
+        {% for line in v.rules %}<li>{{ line }}</li>{% endfor %}
+      </ul>
+    </section>
+  </aside>
+</form>
+{% endif %}
+{% endblock %}

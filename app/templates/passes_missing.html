@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}No such pass{% endblock %}
+{% block footer %}{% endblock %}
+{% block content %}
+{% include "_passes_nav.html" %}
+<div class="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+  <h1 class="text-2xl font-bold text-slate-900">There's no pass {{ number }}</h1>
+  <p class="mt-2 text-slate-600">Check the number on the family's pass slip, or search by an adult's name or phone.</p>
+  <form method="get" action="/passes/search" role="search" class="mt-4 flex flex-wrap gap-3">
+    <label for="q" class="sr-only">Find a pass</label>
+    <input id="q" name="q" type="search" autofocus autocomplete="off" spellcheck="false" maxlength="80"
+           placeholder="Pass number, name or phone"
+           class="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-5 py-3 text-xl">
+    <button type="submit" class="rounded-xl bg-indigo-600 px-8 py-3 text-lg font-semibold text-white hover:bg-indigo-500">Find</button>
+  </form>
+</div>
+{% endblock %}

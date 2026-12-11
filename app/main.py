@@ -34,6 +34,7 @@ from .routes import schedule_setup as schedule_setup_routes
 from .routes import attendance as attendance_routes
 from .routes import cash as cash_routes
 from .routes import network as network_routes
+from .routes import passes as passes_routes
 
 # This PC only; the port is chosen at runtime (see run()).
 HOST = "127.0.0.1"
@@ -47,9 +48,37 @@ PREFERRED_PORTS = [8765, 8766, 8767, 8000, 8080]
 # from their browser. The kiosk has no session, so it's unaffected.
 SESSION_IDLE_SECONDS = 30 * 60
 
-CASH_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
-            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
-            "form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+# The strict content policy for the tabs whose pages are open without a
+# login (Cash, Passes) and their settings pages: nothing may be loaded from
+# or sent anywhere but this app. (Alpine.js needs 'unsafe-eval' for its x-
+# expressions.)
+STRICT_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+              "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+              "form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+CASH_CSP = STRICT_CSP   # the name it had when only the Cash tab used it
+STRICT_CSP_PATHS = ("/cash", "/admin/settings/cash", "/passes", "/admin/settings/passes")
+
+# Pages the browser must not keep (Cache-Control: no-store): the Passes
+# pages show families' phone numbers and emails to a signed-in manager at
+# the shared counter PC, and a kept copy could come back with the Back
+# button after the manager signs out.
+NO_STORE_PATHS = ("/passes", "/admin/settings/passes")
+
+
+def _under(path: str, prefixes: tuple[str, ...]) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in prefixes)
+
+
+def strict_csp_path(path: str) -> bool:
+    """Whether a page gets STRICT_CSP: one of STRICT_CSP_PATHS or anything
+    under it."""
+    return _under(path, STRICT_CSP_PATHS)
+
+
+def no_store_path(path: str) -> bool:
+    """Whether a page is sent with Cache-Control: no-store (NO_STORE_PATHS
+    or anything under them)."""
+    return _under(path, NO_STORE_PATHS)
 
 
 def create_app() -> FastAPI:
@@ -95,17 +124,20 @@ def create_app() -> FastAPI:
     app.include_router(schedule_setup_routes.router)
     app.include_router(attendance_routes.router)
     app.include_router(cash_routes.router)
+    app.include_router(passes_routes.router)
     app.include_router(network_routes.router)
 
-    # The Cash pages are open without a login, so they get a strict
-    # content policy: nothing may be loaded from or sent anywhere but this
-    # app. (Alpine.js needs 'unsafe-eval' for its x- expressions.)
+    # The Cash and Passes pages are open without a login, so they get a
+    # strict content policy (STRICT_CSP); the Passes pages are also never
+    # kept by the browser (NO_STORE_PATHS).
     @app.middleware("http")
-    async def _cash_csp(request: Request, call_next):
+    async def _strict_csp(request: Request, call_next):
         response = await call_next(request)
         path = request.scope["path"]   # what routing used (see network.gate)
-        if path == "/cash" or path.startswith(("/cash/", "/admin/settings/cash")):
-            response.headers.setdefault("Content-Security-Policy", CASH_CSP)
+        if strict_csp_path(path):
+            response.headers.setdefault("Content-Security-Policy", STRICT_CSP)
+        if no_store_path(path):
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     # Outermost, so it sees every cookie set (the session's included).

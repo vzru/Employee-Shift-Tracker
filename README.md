@@ -239,6 +239,29 @@ payroll export.
   out `data/cash-backups/`, which the Cash tab manages itself.)
 - **Cash tab:** closing count sheets and float sheets for the cash drawers
   (see [Cash tab](#cash-tab-count-sheets-and-floats) below).
+- **Passes tab (membership passes, the "Family Bowl Pass"):** a register of
+  monthly family passes. **Passes** in the top bar opens it in a new browser
+  tab, on the main PC only (like Cash). Each pass gets a number (`FBP-0012`)
+  printed on a slip for the family; up to two adults are registered. Anyone
+  at the PC, without a login, can find a pass by its number, an adult's name
+  or phone (the whole number or its last 7 digits; any part of it only for
+  the manager or admin), see it (names, status, the month's dates, visits
+  left, visit history; never the phone, email or postal code), record a
+  visit, record a late Intercard receipt for the bonus arcade credits, and
+  print the slip.
+  Hard rules can't be overridden (cancelled, no paid month today, the
+  month's visits used, one visit a day, too many bowlers); a visit on
+  another day, after the last start time or on a holiday or school break can
+  be allowed anyway with a typed reason, which is kept. The **manager or
+  admin password** is needed to sell a pass, renew, edit a family's details,
+  cancel (with refunds) or reinstate, void a visit, and for the Expiring
+  soon list (with contact details for reminder calls), the pilot report and
+  the CSV exports. The price, days, last start time, household cap,
+  holidays and school breaks are the admin's (Admin > Settings > Pass
+  settings). Payment is taken in the POS: the app records the price, HST,
+  total and POS receipt number, and **never stores card numbers** (there is
+  a slot for an automatic-billing provider later, which would keep only its
+  own reference). Pass data is in `data/passes/` and is in the daily backup.
 - **Other PCs on the network** (off by default): other PCs on the business's
   own network can use the kiosk and the admin/manager pages in a browser
   over HTTPS, while the main PC keeps all the data. Each PC is approved once
@@ -411,8 +434,8 @@ PC), and other PCs connect over HTTPS on a second, fixed port.
 
 **What other PCs can use:** the kiosk (clock in/out and the staff schedule)
 and the admin and manager pages, with the same passwords as on the main PC.
-**The Cash tab and the network settings open on the main PC only**, and the
-Cash link is left out on other PCs.
+**The Cash and Passes tabs and the network settings open on the main PC
+only**, and the Cash and Passes links are left out on other PCs.
 
 **Good to know:**
 
@@ -488,6 +511,9 @@ data/
 │  ├─ settings.json      # drawers, payment types, line-item categories, denominations, tolerance, cutoff
 │  ├─ names.json         # names typed on earlier sheets (suggestions)
 │  └─ <YYYY>/<YYYY-MM-DD>.json   # one business date: { floats: {drawer: sheet}, counts: {drawer: sheet} }
+├─ passes/               # the Passes tab, money in cents (the README.md above documents it)
+│  ├─ settings.json      # price, HST rate, visits a month, bowlers, pass days, last start, cap, exclusions
+│  └─ passes.json        # every pass sold: adults, paid months (the billing records), visits; next pass number
 └─ cash-backups/         # cash-<date>-<time>-<why>.zip (newest 90) and last-export.json
 ```
 

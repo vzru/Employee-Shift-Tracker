@@ -18,7 +18,7 @@ routes/network.gate):
 * The PC is then remembered by a random key in a long-lived cookie (Secure
   and HttpOnly), not by its address, which another device could take. Only
   the key's SHA-256 is stored here. Removing the PC signs it out at once.
-* The Cash tab and these settings open on the main PC only.
+* The Cash and Passes tabs and these settings open on the main PC only.
 
 ``data/network.json``::
 

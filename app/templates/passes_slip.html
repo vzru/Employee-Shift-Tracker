@@ -1,0 +1,79 @@
+<!doctype html>
+{#- The pass slip for the family: one Letter page, no app chrome, no contact
+    details (open without a login). Uses the cash printouts' page styles
+    and fit-to-page script (_cash_print.html). -#}
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ s.product_name }} {{ s.number }}</title>
+  <link rel="icon" href="/static/favicon.ico">
+  {% with part = "styles" %}{% include "_cash_print.html" %}{% endwith %}
+  <style>
+    .slip { border: 2.5px solid #0f172a; border-radius: 10px; padding: 16px 20px; }
+    .number { font: 700 30pt/1.1 Consolas, "Courier New", monospace; letter-spacing: .04em; }
+    .names { font-size: 15pt; margin-top: 4px; }
+    .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+    .fact { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; }
+    .fact .k { font-size: 8.5pt; text-transform: uppercase; letter-spacing: .06em; color: #475569; }
+    .fact .v { font-size: 13pt; font-weight: 700; margin-top: 2px; }
+    ul.rules { margin: 4px 0 0; padding-left: 20px; font-size: 11pt; }
+    ul.rules li { margin: 3px 0; }
+    .status { font-size: 10pt; font-weight: 600; padding: 2px 10px; border-radius: 999px; border: 1px solid #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button type="button" class="print">Print</button>
+    <a href="{{ back }}">Back to the pass</a>
+  </div>
+
+  <div class="sheet"><div class="content">
+    <header>
+      <div>
+        <div class="biz">{{ business_name or s.product_name }}</div>
+        <h1>{{ s.product_name }}</h1>
+      </div>
+      <div class="period">
+        <span class="status">{{ s.status }}</span>
+        <span class="muted" style="display:block;margin-top:4px">Printed {{ s.printed }}</span>
+      </div>
+    </header>
+
+    <div class="slip" style="margin-top:14px">
+      <div class="muted">Pass number: show it or say it at the front desk</div>
+      <div class="number">{{ s.number }}</div>
+      <div class="names">{{ s.names|join(" & ") }}</div>
+
+      <div class="facts">
+        <div class="fact">
+          <div class="k">{{ s.period_label }}</div>
+          <div class="v">{{ s.period or "No paid month" }}</div>
+        </div>
+        <div class="fact">
+          <div class="k">{{ s.visits_label }}</div>
+          <div class="v">{{ s.visits_left }} of {{ s.visits_per_period }}</div>
+        </div>
+      </div>
+      {% if s.queued %}<p style="margin:8px 0 0">Renewed: the next month is <strong>{{ s.queued }}</strong>.</p>{% endif %}
+    </div>
+
+    <h2>How the pass works</h2>
+    <ul class="rules">
+      {% for line in s.rules %}<li>{{ line }}</li>{% endfor %}
+    </ul>
+
+    {% if s.exclusions %}
+    <h2>Not valid on these dates</h2>
+    <table>
+      <tbody>
+        {% for x in s.exclusions %}<tr><td style="width:40%">{{ x.dates }}</td><td>{{ x.label }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    <footer>Keep this slip. Renew at the front desk before your month ends; unused visits don't carry over.</footer>
+  </div></div>
+  {% with part = "script", orient_key = "passSlipOrient", default_orient = "portrait" %}{% include "_cash_print.html" %}{% endwith %}
+</body>
+</html>
