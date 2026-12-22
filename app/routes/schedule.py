@@ -2,9 +2,10 @@
 Admin shift scheduling (see app/schedule.py): the overview, week roster, day
 timeline, month view, templates, version history and printable week, and the
 actions behind them — add/edit/delete shifts (optionally repeating weekly),
-drag on the timeline and the week view, bulk actions, copy a week forward,
-templates and rotations, and publishing. Each action that changes draft
-shifts is recorded for Undo and Redo (app/schedule_undo.py).
+drag on the timeline and the week view, bulk actions, paste copied or cut
+shifts and copy a day to other days (app/schedule_copy.py), copy a week
+forward, templates and rotations, and publishing. Each action that changes
+draft shifts is recorded for Undo and Redo (app/schedule_undo.py).
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from .. import (assign, attendance, audit, availability, hours, repo, schedule, schedule_changes,
-               schedule_undo, versions)
+               schedule_copy, schedule_undo, versions)
 from ..deps import can_see_pay, redirect, require_staff, templates
 from ..models import ScheduledShift, TemplateShift
 from ..timeutil import (
@@ -172,6 +173,9 @@ def week_page(request: Request, week: str | None = None, ok: str | None = None,
         "templates_list": schedule.load_templates(),
         # The "Undo auto-fill" quick fix, while it would still reopen something.
         "autofill_left": assign.autofill_left(wp.week),
+        # Employee id -> the departments their row shows under (selecting a
+        # whole day selects only what the department filter shows).
+        "row_depts": {r.employee.id: r.departments for r in wp.rows},
         "return_to": f"/admin/schedule?week={ws.isoformat()}",
         "ok": ok, "err": err,
         **_editor_context(settings, employees, wp),
@@ -756,6 +760,95 @@ def _bulk_label(action: str, done: int, days: int, employee_id: str,
         return f"Duplicated {n} {_COPY_TO[days]}"
     step = "a week" if abs(days) == 7 else "a day"
     return f"Moved {n} {step} {'later' if days > 0 else 'earlier'}"
+
+
+# --- Copy, cut and paste; copy a day ------------------------------------------
+
+@router.post("/paste")
+def paste(request: Request, items: list[str] = Form([]), mode: str = Form("copy"),
+          day: str = Form(""), row: str = Form(""), return_to: str = Form("/admin/schedule"),
+          _: str = Depends(require_staff)):
+    """Paste shifts copied or cut on the week or day view (the clipboard is
+    kept in the browser): ``items`` are "WEEK|SHIFT_ID". The earliest lands
+    on ``day``; ``row`` "" keeps each one's person, "open" makes them open,
+    an employee id gives them to that person. See app/schedule_copy.py."""
+    wsw = repo.load_settings().overtime.week_start_weekday
+    if not items:
+        return _back(return_to, err="Copy or cut some shifts first.")
+    if len(items) > schedule_copy.MAX_PASTE:
+        return _back(return_to, err=f"Paste up to {schedule_copy.MAX_PASTE} shifts at a time.")
+    parsed = schedule_copy.parse_items(items, wsw)
+    if parsed is None:
+        return _back(return_to, err="The copied shifts couldn't be read. Copy them again.")
+    d = _parse_date(day)
+    if d is None or mode not in ("copy", "cut"):
+        return _back(return_to, err="Choose a day to paste on.")
+    employees = repo.load_employees()
+    if row not in ("", "open"):
+        emp = next((e for e in employees if e.id == row), None)
+        if emp is None or not emp.active:
+            return _back(return_to, err="That employee isn't active.")
+    names, cut = schedule_undo.Names(employees), mode == "cut"
+    with _recording("Pasted shifts", return_to) as rec:
+        report = schedule_copy.paste(parsed, cut, d, row, employees, wsw)
+        rec.label = schedule_copy.paste_label(report, cut, d, names)
+    if not report.created:
+        return _back(return_to, err="Nothing was pasted: the copied shifts are no longer on the "
+                                    "schedule (deleted or moved since). Copy them again.")
+    audit.log("schedule_pasted", "admin", paste_mode=mode, day=d.isoformat(), row=row or None,
+              shift_ids=[i for _, i in parsed], created=report.created, opened=report.opened,
+              missing=report.missing, removed=report.removed)
+    return _back(return_to, ok=schedule_copy.paste_message(report, cut, d, names))
+
+
+@router.post("/copy-day")
+def copy_day(request: Request, day: str = Form(""), targets: list[str] = Form([]),
+             weeks: str = Form("0"), keep_employees: str = Form(""), mode: str = Form("add"),
+             department: str = Form(""), return_to: str = Form("/admin/schedule"),
+             _: str = Depends(require_staff)):
+    """Copy a day's draft shifts (one department's, if given) to the ticked
+    days, and to the same days for the next ``weeks`` weeks."""
+    wsw = repo.load_settings().overtime.week_start_weekday
+    source = _parse_date(day)
+    if source is None:
+        return _back(return_to, err="Choose the day to copy.")
+    chosen = [_parse_date(t) for t in targets]
+    if None in chosen:
+        return _back(return_to, err="One of the days isn't a date.")
+    if source in chosen:
+        return _back(return_to, err="Tick days other than the one you're copying.")
+    if len(chosen) > schedule_copy.MAX_COPY_DAYS:
+        return _back(return_to, err=f"Copy to at most {schedule_copy.MAX_COPY_DAYS} days at a time.")
+    try:
+        n_weeks = int(weeks or 0)
+    except ValueError:
+        n_weeks = -1
+    if not 0 <= n_weeks <= schedule_copy.MAX_COPY_WEEKS:
+        return _back(return_to, err=f"Copy into up to {schedule_copy.MAX_COPY_WEEKS} more weeks.")
+    if mode not in schedule_copy.COPY_DAY_MODES:
+        return _back(return_to, err="Choose what to do with days that already have shifts.")
+    dates = schedule_copy.copy_targets(source, chosen, n_weeks)
+    if not dates:
+        return _back(return_to, err="Tick at least one day to copy it to, or choose more weeks.")
+    department = department.strip()
+    if not schedule_copy.day_sources(source, department, wsw):
+        what = f"{department} shifts" if department else "shifts"
+        return _back(return_to, err=f"There are no {what} on {schedule_undo.day_label(source)} to copy.")
+    employees = repo.load_employees()
+    keep = bool(keep_employees)
+    with _recording("Copied a day", return_to) as rec:
+        report = schedule_copy.copy_day(source, dates, keep, mode, department, employees, wsw)
+        if report.days:
+            rec.label = schedule_copy.copy_day_label(report, source, department)
+    if not report.created:
+        days = ", ".join(schedule_undo.day_label(x) for x in report.skipped_days)
+        return _back(return_to, err=f"Nothing was copied: every day already had shifts ({days}).")
+    audit.log("schedule_day_copied", "admin", day=source.isoformat(),
+              targets=[x.isoformat() for x in report.days], weeks=n_weeks, keep_employees=keep,
+              copy_mode=mode, department=department or None, created=report.created,
+              opened=report.opened, replaced=report.replaced,
+              skipped=[x.isoformat() for x in report.skipped_days])
+    return _back(return_to, ok=schedule_copy.copy_day_message(report, keep, schedule_undo.Names(employees)))
 
 
 # --- Undo and redo -----------------------------------------------------------

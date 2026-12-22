@@ -3,9 +3,64 @@
  * dialog (with duplicating a shift and adding it on several days at once),
  * and on the day timeline, dragging bars to move or resize shifts. Also
  * holds what the page's Undo and Redo buttons would do (cfg.undo, cfg.redo).
+ *
+ * Selecting a whole day, a person's week or the open shifts (week view),
+ * the clipboard (copy or cut shifts, then paste them on any day of any week;
+ * kept in localStorage under CLIP_KEY so it survives changing pages) and the
+ * "Copy day to..." dialog. Pasting posts /admin/schedule/paste and copying a
+ * day /admin/schedule/copy-day (app/schedule_copy.py); both come back with
+ * a message.
+ *
  * Loaded before Alpine (which is deferred), so x-data="scheduleEditor(...)"
  * can find it.
  */
+
+// The schedule clipboard: {mode: "copy"|"cut", items: [{id, week}], summary, at}.
+const CLIP_KEY = 'schedule.clipboard';
+// Set while a cut is being pasted (to the clipboard's "at"): when the page
+// comes back without an error, the cut is done and the clipboard is cleared.
+const CUT_KEY = 'schedule.cutPending';
+
+function readClipboard() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CLIP_KEY) || 'null');
+    if (!c || (c.mode !== 'copy' && c.mode !== 'cut') || !Array.isArray(c.items)) return null;
+    const items = c.items.filter(i => i && typeof i.id === 'string' && i.id
+                                       && typeof i.week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(i.week));
+    if (!items.length) return null;
+    return { mode: c.mode, items, summary: String(c.summary || `${items.length} shift(s)`), at: String(c.at || '') };
+  } catch (e) {
+    return null;            // missing, damaged, or storage turned off
+  }
+}
+
+function writeClipboard(clip) {
+  try {
+    if (clip) localStorage.setItem(CLIP_KEY, JSON.stringify(clip));
+    else localStorage.removeItem(CLIP_KEY);
+  } catch (e) { /* storage full or turned off: the page still has it */ }
+}
+
+// Post a form the ordinary way: the server redirects back with a message.
+// An array value sends the field once per item.
+function submitForm(action, fields) {
+  const form = document.createElement('form');
+  form.method = 'post';
+  form.action = action;
+  form.style.display = 'none';
+  for (const [name, value] of Object.entries(fields)) {
+    for (const v of [].concat(value)) {
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = name;
+      input.value = v;
+      form.appendChild(input);
+    }
+  }
+  document.body.appendChild(form);
+  form.submit();
+}
+
 function scheduleEditor(cfg) {
   const blank = {
     id: '', week: '', employee_id: '', role: '', date: '', start: '16:00', end: '22:00',
@@ -56,6 +111,161 @@ function scheduleEditor(cfg) {
     dragId: null,
     dropTarget: '',
     actionError: '',
+    page: cfg.page || '',           // "week" or "day"
+    pageDay: cfg.day || '',         // the day page's date
+    returnTo: cfg.returnTo || (window.location.pathname + window.location.search),
+    rowDepts: cfg.rowDepts || {},   // week view: employee id -> departments of their row
+    clip: readClipboard(),          // see CLIP_KEY, or null
+    pointed: null,                  // week view: the roster cell under the pointer, {day, row}
+    submitting: false,              // a paste or day copy is on its way (ignore repeats)
+    // "Copy day to..." dialog: the day, ticked days, how many more weeks,
+    // keep the people, and what to do with days that already have shifts.
+    cd: { open: false, day: '', targets: [], weeks: 0, keep: true, mode: 'add' },
+
+    init() {
+      // Back from pasting a cut: done unless it came back with an error.
+      try {
+        const pending = sessionStorage.getItem(CUT_KEY);
+        if (pending !== null) {
+          sessionStorage.removeItem(CUT_KEY);
+          const q = new URLSearchParams(window.location.search);
+          if (q.has('ok') && !q.has('err') && this.clip && this.clip.at === pending) this.clearClipboard();
+        }
+      } catch (e) { /* storage turned off */ }
+      // Copied in another tab, or this page shown again with the Back button.
+      window.addEventListener('storage', e => {
+        if (e.key === CLIP_KEY || e.key === null) this.clip = readClipboard();
+      });
+      window.addEventListener('pageshow', e => {
+        if (e.persisted) { this.submitting = false; this.clip = readClipboard(); }
+      });
+    },
+
+    // --- Week view: select a whole day, a person's week, the open shifts ---
+    // Whether a shift's chip shows under the department filter: a person's
+    // whole row shows or hides; an open shift goes by its own department.
+    visible(id) {
+      const s = this.shifts[id];
+      if (!s) return false;
+      if (s.employee_id) return s.employee_id in this.rowDepts && this.showRow(this.rowDepts[s.employee_id]);
+      return this.showRow([s.role.split('||')[0]]);
+    },
+    shiftIds(test) { return Object.keys(this.shifts).filter(id => test(this.shifts[id], id)); },
+    dayIds(day) { return this.shiftIds((s, id) => s.date === day && this.visible(id)); },
+    personIds(employeeId) { return this.shiftIds(s => s.employee_id === employeeId); },
+    openIds() { return this.shiftIds((s, id) => !s.employee_id && this.visible(id)); },
+    allSelected(ids) { return ids.length > 0 && ids.every(id => this.selected.includes(id)); },
+    // Select them all, or if they all are already, unselect them.
+    toggleMany(ids) {
+      if (this.allSelected(ids)) this.selected = this.selected.filter(id => !ids.includes(id));
+      else this.selected = this.selected.concat(ids.filter(id => !this.selected.includes(id)));
+    },
+    // The day header's box: "all", "some" or "none" of its shifts selected.
+    daySelection(day) {
+      const ids = this.dayIds(day);
+      if (this.allSelected(ids)) return 'all';
+      return ids.some(id => this.selected.includes(id)) ? 'some' : 'none';
+    },
+
+    // --- Clipboard: copy or cut shifts, paste them on any day or week ---
+    // "3 shifts · Ana Ruiz · Mon, Nov 9 – Wed, Nov 11", "4 shifts · Ana Ruiz,
+    // Ben Ode and 1 open · Mon, Nov 9", "2 shifts · open shifts · Tue, Nov 10"
+    summarize(ids) {
+      const list = ids.map(id => this.shifts[id]).filter(Boolean)
+        .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+      if (!list.length) return '';
+      const people = [...new Set(list.filter(s => s.employee_id).map(s => s.name))];
+      const open = list.filter(s => !s.employee_id).length;
+      const parts = people.length > 2 ? [people[0], people[1], `${people.length - 2} more`] : [...people];
+      if (open) parts.push(people.length ? `${open} open` : (open === 1 ? 'open shift' : 'open shifts'));
+      const who = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+      const first = list[0].date, last = list[list.length - 1].date;
+      const when = first === last ? this.dayLabel(first) : `${this.dayLabel(first)} – ${this.dayLabel(last)}`;
+      return `${list.length} shift${list.length === 1 ? '' : 's'} · ${who} · ${when}`;
+    },
+    setClipboard(mode, ids) {
+      ids = ids.filter(id => this.shifts[id]);
+      if (!ids.length) return;
+      this.clip = {
+        mode, items: ids.map(id => ({ id, week: this.shifts[id].week })),
+        summary: this.summarize(ids), at: new Date().toISOString(),
+      };
+      writeClipboard(this.clip);
+    },
+    // Copy (or cut) the selected shifts; the selection is cleared and the
+    // clipboard bar shows what was taken.
+    copySelected() { this.setClipboard('copy', this.selected); this.selected = []; },
+    cutSelected() { this.setClipboard('cut', this.selected); this.selected = []; },
+    clearClipboard() { this.clip = null; writeClipboard(null); },
+    isCut(id) { return !!this.clip && this.clip.mode === 'cut' && this.clip.items.some(i => i.id === id); },
+    // Paste so the earliest shift starts on ``day``. row: an employee id
+    // (theirs, if the shifts were one person's), "open", or "" (keep people).
+    pasteAt(day, row) {
+      const c = this.clip;
+      if (!c || !day || this.submitting) return;
+      this.submitting = true;
+      if (c.mode === 'cut') {
+        try { sessionStorage.setItem(CUT_KEY, c.at); } catch (e) { /* the clipboard just stays */ }
+      }
+      submitForm('/admin/schedule/paste', {
+        items: c.items.map(i => `${i.week}|${i.id}`), mode: c.mode, day, row: row || '',
+        return_to: this.returnTo,
+      });
+    },
+    // The roster cell under the pointer, for pasting from the keyboard.
+    pointAt(day, row) { this.pointed = day ? { day, row } : null; },
+    // Paste where the pointer is (the week view's cell, or the day page's
+    // day). False when there's nowhere to paste.
+    pastePointed() {
+      if (!this.clip) return false;
+      if (this.page === 'day') { this.pasteHere(); return true; }
+      if (!this.pointed) return false;
+      this.pasteAt(this.pointed.day, this.pointed.row);
+      return true;
+    },
+    // A form's @submit: send it only once (a double click on "Copy" would
+    // otherwise copy the day twice). Reset when the page comes back (pageshow).
+    submitOnce(ev) {
+      if (this.submitting) ev.preventDefault();
+      this.submitting = true;
+    },
+    // Day timeline: copy all the day's shifts (people kept), or paste here.
+    copyDay() { this.setClipboard('copy', this.shiftIds(s => s.date === this.pageDay)); },
+    pasteHere() { this.pasteAt(this.pageDay, ''); },
+
+    // --- "Copy day to..." ---
+    openCopyDay(day) {
+      this.cd = { open: true, day, targets: [], weeks: 0, keep: true, mode: 'add' };
+    },
+    // The day's shifts the copy takes (only the filtered department's).
+    copyDayIds() {
+      return this.shiftIds(s => s.date === this.cd.day && (!this.dept || s.role.split('||')[0] === this.dept));
+    },
+    toggleTarget(iso) {
+      const i = this.cd.targets.indexOf(iso);
+      if (i >= 0) this.cd.targets.splice(i, 1); else this.cd.targets.push(iso);
+    },
+    // Days in all: the ticked ones, then each later week the ticked days
+    // and the day itself.
+    copyDayCount() {
+      const t = this.cd.targets.length, k = Number(this.cd.weeks) || 0;
+      return t + k * (t + 1);
+    },
+    copyDayNote() {
+      const n = this.copyDayIds().length;
+      const what = n === 1 ? '1 shift' : `${n} shifts`;
+      const only = this.dept ? ` (${this.dept} shifts only)` : '';
+      if (!n) return `${this.dayLabel(this.cd.day)} has no ${this.dept ? this.dept + ' ' : ''}shifts to copy.`;
+      return `${this.dayLabel(this.cd.day)}: ${what}${only}. Tick the days to copy ${n === 1 ? 'it' : 'them'} to.`;
+    },
+    copyDaySummary() {
+      const days = this.copyDayCount(), k = Number(this.cd.weeks) || 0;
+      if (!days) return 'Tick at least one day, or choose more weeks.';
+      const weekday = iso => { const d = parseDate(iso); return d ? d.toLocaleDateString('en-CA', { weekday: 'short' }) : ''; };
+      const each = [this.cd.day, ...this.cd.targets].sort().map(weekday).join(', ');
+      const later = k === 1 ? ` Next week gets ${each} too.` : k ? ` Each of the next ${k} weeks gets ${each}.` : '';
+      return `Copies to ${days} day${days === 1 ? '' : 's'} in all.${later}`;
+    },
 
     // --- Week view: select, drag to move/copy, drop on a shift to swap ---
     chipClick(ev, id) {
@@ -156,8 +366,10 @@ function scheduleEditor(cfg) {
       return s1 < s2 + len && s2 < s1 + len1;
     },
     // The seven days of the schedule week holding the dialog's date.
-    weekDays() {
-      const day = parseDate(this.f.date);
+    weekDays() { return this.weekDaysOf(this.f.date); },
+    // The seven days of the schedule week holding ``iso``: [{iso, label}].
+    weekDaysOf(iso) {
+      const day = parseDate(iso);
       if (!day) return [];
       const back = ((day.getDay() + 6) % 7 - this.weekStart + 7) % 7;   // getDay(): Sunday=0
       const first = new Date(day.getFullYear(), day.getMonth(), day.getDate() - back);

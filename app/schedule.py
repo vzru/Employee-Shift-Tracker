@@ -33,7 +33,10 @@ people than an hourly minimum are on shift.
 
 Who can work a shift, and auto-fill, are in app/assign.py; changes that
 reach across weeks (an employee leaving or renamed, published conflicts,
-drag/swap/bulk edits) are in app/schedule_changes.py.
+drag/swap/bulk edits) are in app/schedule_changes.py; pasting copied or cut
+shifts and copying a day to other days are in app/schedule_copy.py. Copy
+forward, templates, paste and copy a day share one check of whether a
+copied shift can keep its person (Bookings).
 
 COST: an estimate of wages before vacation pay. Paid hours (minus the planned
 break) at the employee's current role rate; weekly overtime allocated
@@ -49,7 +52,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
-from typing import Callable, Optional
+from typing import Callable, Iterable, Optional
 
 from . import (
     availability, employment, hours, paths, payroll, repo, schedule_undo, staffing, storage, versions,
@@ -311,8 +314,9 @@ class FillReport:
     created: int = 0
     weeks: list[date] = field(default_factory=list)
     skipped_weeks: list[date] = field(default_factory=list)
-    # Shifts whose employee couldn't be kept (inactive, no longer holds the
-    # role, already busy then, or on approved time off), saved as open shifts.
+    # Shifts whose employee couldn't be kept (see Bookings: inactive, not
+    # employed that day, no longer holds the role, already busy then, or on
+    # approved time off), saved as open shifts.
     opened: int = 0
 
     def message(self) -> str:
@@ -326,6 +330,48 @@ class FillReport:
         return "; ".join(parts) + "."
 
 
+class Bookings:
+    """Who is on shift when, to decide whether a copied shift can keep its
+    person (copy forward, templates, paste, copy a day). They keep it only if
+    they're active, employed that day, hold its role, aren't already on shift
+    then and aren't on approved time off; otherwise it becomes an open shift.
+    Each shift a person keeps counts as busy for the next one checked."""
+
+    def __init__(self, employees: dict[str, Employee], shifts: Iterable[ScheduledShift] = ()):
+        self.employees = employees
+        self.time_off = [t for t in availability.load_time_off() if t.status == "approved"]
+        self.busy: dict[str, list[ScheduledShift]] = {}
+        for s in shifts:
+            self.book(s)
+
+    def book(self, s: ScheduledShift) -> None:
+        """Count ``s`` as time its person is on shift."""
+        if s.employee_id:
+            self.busy.setdefault(s.employee_id, []).append(s)
+
+    def can_take(self, s: ScheduledShift) -> bool:
+        """Whether the shift's person can work it (see the class)."""
+        emp = self.employees.get(s.employee_id) if s.employee_id else None
+        if emp is None or not emp.active or holds_role(emp, s.department, s.role_title) is None:
+            return False
+        start, end = parse_iso(s.start), parse_iso(s.end)
+        return not (employment.not_employed_on(emp, start.date())
+                    or any(_overlaps(s, b) for b in self.busy.get(emp.id, []))
+                    or availability.time_off_overlapping(emp.id, start, end, self.time_off))
+
+    def place(self, s: ScheduledShift) -> bool:
+        """Keep the shift's person if they can take it (and count them busy
+        then), else make it an open shift. False when it was made open; an
+        open shift stays open and gives True."""
+        if not s.employee_id:
+            return True
+        if self.can_take(s):
+            self.book(s)
+            return True
+        s.employee_id = None
+        return False
+
+
 def _fill_week(target: date, planned: list[ScheduledShift], mode: str,
                keep_employees: bool, employees: dict[str, Employee],
                report: FillReport) -> None:
@@ -336,26 +382,14 @@ def _fill_week(target: date, planned: list[ScheduledShift], mode: str,
     if current.shifts and mode == "skip":
         report.skipped_weeks.append(target)
         return
-    time_off = [t for t in availability.load_time_off() if t.status == "approved"]
-    busy: dict[str, list[ScheduledShift]] = {}
-    if mode != "replace":
-        for s in current.shifts:
-            if s.employee_id:
-                busy.setdefault(s.employee_id, []).append(s)
+    bookings = Bookings(employees, current.shifts if mode != "replace" else ())
     for s in planned:
         if not s.employee_id:
             continue
-        emp = employees.get(s.employee_id)
         if not keep_employees:
             s.employee_id = None
-        elif (emp is None or not emp.active or holds_role(emp, s.department, s.role_title) is None
-              or any(_overlaps(s, b) for b in busy.get(s.employee_id, []))
-              or availability.time_off_overlapping(
-                  s.employee_id, parse_iso(s.start), parse_iso(s.end), time_off)):
-            s.employee_id = None
+        elif not bookings.place(s):
             report.opened += 1
-        else:
-            busy.setdefault(s.employee_id, []).append(s)
 
     def change(w: ScheduleWeek) -> None:
         if mode == "replace":

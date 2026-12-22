@@ -11,7 +11,10 @@
        weekStart: {{ week_start_weekday }},
        window: { start: "{{ dp.window_start.strftime('%Y-%m-%dT%H:%M:%S') }}", minutes: {{ window_minutes }} },
        undo: {{ undo | tojson }},
-       redo: {{ redo | tojson }}
+       redo: {{ redo | tojson }},
+       page: "day",
+       day: "{{ day.isoformat() }}",
+       returnTo: {{ return_to | tojson }}
      })'>
 
 <h1 class="text-2xl font-bold text-slate-900">{{ day.strftime('%A, %B') }} {{ day.day }}, {{ day.year }}</h1>
@@ -44,6 +47,16 @@
               title="Pick each break's time so roles stay at their staffing minimums (replaces this day's break times)">Plan breaks</button>
     </form>
     {% endif %}
+    <div class="inline-flex divide-x divide-slate-300 overflow-hidden rounded-lg border border-slate-300 bg-white" role="group" aria-label="Copy and paste">
+      <button type="button" @click="copyDay()" {% if not shifts %}disabled{% endif %}
+              title="Copy all of this day's shifts, then paste them on another day or week"
+              class="px-3 py-1.5 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Copy day</button>
+      <button type="button" @click='openCopyDay("{{ day.isoformat() }}")' {% if not shifts %}disabled{% endif %}
+              title="Copy this day's shifts to other days and weeks"
+              class="px-3 py-1.5 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Copy day to…</button>
+      <button type="button" x-show="clip" x-cloak @click="pasteHere()" :title="clip ? 'Paste ' + clip.summary + ' here (people kept)' : ''"
+              class="px-3 py-1.5 font-medium text-indigo-700 hover:bg-slate-50">Paste here</button>
+    </div>
     <button type="button" @click='openAdd({ date: "{{ day.isoformat() }}" })'
             class="rounded-lg bg-indigo-600 px-4 py-1.5 font-medium text-white hover:bg-indigo-500">+ Add shift</button>
   </span>
@@ -126,6 +139,8 @@
   </div>
   <p class="mt-3 text-xs text-slate-400">
     Drag a bar to move a shift, or drag its ends to change the start or end (15-minute steps). Click a bar to edit.
+    Copy day takes all of this day's shifts to paste on another day (here or on the week view); Copy day to… copies
+    them to other days and weeks in one go.
     Changes are saved as a draft. Publish the week from the week view to show them on the kiosk.
   </p>
 </div>
@@ -185,7 +200,15 @@
 </div>
 {% endif %}
 
+<!-- Room to scroll past the bar below, then what's copied -->
+<div x-show="clip" x-cloak class="h-20"></div>
+<div x-show="clip" x-cloak class="fixed inset-x-0 bottom-0 z-30 shadow-lg">
+{% set clip_hint = "Click Paste here to add them to this day, people kept, or open another day or the week view to paste there." %}
+{% include "_schedule_clipboard.html" %}
+</div>
+
 {% include "_schedule_shift_dialog.html" %}
+{% include "_schedule_copy_day.html" %}
 </div>
 <script src="/static/js/schedule.js"></script>
 {% endblock %}

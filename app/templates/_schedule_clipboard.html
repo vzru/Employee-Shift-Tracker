@@ -1,0 +1,16 @@
+{#- What's on the schedule clipboard (shifts copied or cut on the week or day
+    view, kept in the browser: see static/js/schedule.js), how to paste it
+    (clip_hint, set by the page), and Clear. Used inside
+    x-data="scheduleEditor(...)", in the page's bar at the bottom. -#}
+<div x-show="clip" x-cloak class="border-t border-indigo-200 bg-indigo-50 px-4 py-2 text-sm">
+  <div class="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1">
+    <strong class="text-indigo-900" x-text="clip && clip.mode === 'cut' ? 'Cut:' : 'Copied:'"></strong>
+    <span class="text-indigo-900" x-text="clip ? clip.summary : ''"></span>
+    <span class="text-xs text-indigo-700">
+      <span x-show="clip && clip.mode === 'cut'">They move when you paste them.</span>
+      {{ clip_hint }}
+    </span>
+    <button type="button" @click="clearClipboard()" title="Forget the copied shifts"
+            class="ml-auto rounded-lg px-3 py-1 text-indigo-700 hover:bg-indigo-100">Clear</button>
+  </div>
+</div>

@@ -1,0 +1,57 @@
+{#- "Copy day to…": copy one day's draft shifts to other days of its week and
+    to the same days of later weeks (POST /admin/schedule/copy-day, see
+    app/schedule_copy.py). Used inside x-data="scheduleEditor(...)" on the
+    week and day pages; follows the week view's department filter (dept).
+    Expects return_to. -#}
+<div x-show="cd.open" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
+     @keydown.escape.window="cd.open = false">
+  <div class="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" @click.outside="cd.open = false">
+    <h2 class="text-lg font-semibold text-slate-900">Copy a day</h2>
+    <p class="text-sm text-slate-500" x-text="copyDayNote()"></p>
+    <form method="post" action="/admin/schedule/copy-day" @submit="submitOnce($event)" class="mt-4 space-y-3 text-sm">
+      <input type="hidden" name="day" :value="cd.day">
+      <input type="hidden" name="department" :value="dept">
+      <input type="hidden" name="return_to" value="{{ return_to }}">
+      <div>
+        <span class="text-xs font-medium text-slate-500">Copy it to</span>
+        <div class="mt-1 flex flex-wrap gap-1.5" role="group" aria-label="Copy it to">
+          <template x-for="d in weekDaysOf(cd.day)" :key="d.iso">
+            <button type="button" @click="toggleTarget(d.iso)" :disabled="d.iso === cd.day"
+                    :aria-pressed="d.iso === cd.day || cd.targets.includes(d.iso)"
+                    :title="d.iso === cd.day ? 'The day being copied' : ''"
+                    class="rounded-full border px-2.5 py-0.5 text-xs tabular-nums disabled:cursor-default"
+                    :class="d.iso === cd.day ? 'border-indigo-600 bg-indigo-600 text-white'
+                           : cd.targets.includes(d.iso) ? 'border-indigo-400 bg-indigo-100 font-medium text-indigo-800'
+                           : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'"
+                    x-text="d.label"></button>
+          </template>
+        </div>
+        <template x-for="d in cd.targets" :key="d"><input type="hidden" name="targets" :value="d"></template>
+      </div>
+      <label class="block">
+        <span class="text-xs font-medium text-slate-500">Also on the same days for the next</span>
+        <select name="weeks" x-model.number="cd.weeks" class="mt-1 block rounded-lg border border-slate-300 px-2 py-1.5">
+          <option value="0">0 weeks (this week only)</option>
+          {% for n in range(1, 13) %}<option value="{{ n }}">{{ n }} week{{ 's' if n > 1 }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="flex items-start gap-2">
+        <input type="checkbox" name="keep_employees" value="1" x-model="cd.keep" class="mt-0.5">
+        <span>Keep the same people<br><span class="text-xs text-slate-500">Untick to copy only the times and roles, as open shifts. A copy someone can't work (busy, on time off, not in the role) is left open instead.</span></span>
+      </label>
+      <fieldset>
+        <legend class="text-xs font-medium text-slate-500" x-text="dept ? 'If a day already has ' + dept + ' shifts' : 'If a day already has shifts'"></legend>
+        <label class="mt-1 flex items-center gap-2"><input type="radio" name="mode" value="add" x-model="cd.mode"> Add these alongside</label>
+        <label class="flex items-center gap-2"><input type="radio" name="mode" value="replace" x-model="cd.mode">
+          <span x-text="dept ? 'Replace its draft ' + dept + ' shifts' : 'Replace its draft shifts'"></span></label>
+        <label class="flex items-center gap-2"><input type="radio" name="mode" value="skip" x-model="cd.mode"> Leave that day alone</label>
+      </fieldset>
+      <p class="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600" x-text="copyDaySummary()"></p>
+      <div class="flex justify-end gap-2 pt-1">
+        <button type="button" @click="cd.open = false" class="rounded-lg px-4 py-2 text-slate-600 hover:bg-slate-100">Cancel</button>
+        <button :disabled="!copyDayIds().length || !copyDayCount()"
+                class="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-500 disabled:opacity-40">Copy</button>
+      </div>
+    </form>
+  </div>
+</div>

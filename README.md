@@ -117,9 +117,9 @@ payroll export.
   times), the most hours they want a week, and their time off (whole or part
   days; approved, pending or denied), all entered by an admin. A shift during
   approved time off blocks publishing; pending time off, shifts outside
-  someone's availability and weeks over their max are warnings. Copy forward
-  and templates leave a shift open rather than assign someone on approved time
-  off.
+  someone's availability and weeks over their max are warnings. Copy forward,
+  templates, paste and copy a day leave a shift open rather than assign
+  someone on approved time off.
 - **"Who can work it"**: the shift dialog lists everyone who holds the role,
   best first: those free, with the fewest warnings (outside availability,
   overtime, student 28h, max hours, rest rules), then the fewest hours that
@@ -154,16 +154,39 @@ payroll export.
   to copy), drop it on another shift to swap the people, or Shift-click to
   select several and make them open, assign them, move them a day,
   **duplicate** them (to the next day, the day before or next week), or delete
-  them. A new shift can be added on several days of the week at once, and an
-  existing one **duplicated** from its dialog (warning if the copy would
-  double-book the same person).
+  them. Tick the box in a day's header to select all that day's shifts (only
+  what the department filter shows), or click a person's name, or
+  "Unassigned", to select all their shifts that week. A new shift can be added
+  on several days of the week at once, and an existing one **duplicated** from
+  its dialog (warning if the copy would double-book the same person).
+- **Copy, cut and paste** (week and day views): copy or cut the selected
+  shifts (or a whole day, with **Copy day** on the day timeline), then point
+  at any day, in this week or another, and click **Paste** (or **Paste here**
+  on a day's timeline). The first shift lands on that day and the rest keep
+  their days apart (Mon–Fri pasted on a Wednesday lands Wed–Sun, into next
+  week), with the same times, role, break and note. Pasted on a person's row,
+  shifts that were one person's (or open) become theirs; several people's
+  keep their own people; on the Unassigned row they're open. Cut moves them.
+  What's copied stays until cleared, even on other pages, so a copy can be
+  pasted many times. Each paste is one Undo.
+- **Copy a day to other days** (**Copy…** under each day on the week view, or
+  **Copy day to…** on the day timeline): tick days of that week, optionally
+  the same days for up to 12 more weeks, keep the people or copy them as open
+  shifts, and choose whether a day that already has shifts gets these
+  alongside, is replaced, or is left alone. With a department chosen on the
+  week view, only that department's shifts are copied or replaced.
+- **Copies keep only people who can work them**: copy forward, templates,
+  paste and copy a day leave a shift open (and say how many) when its person
+  can't take it: inactive, not employed that day, not in the role, already on
+  shift then, or on approved time off.
 - **Undo and Redo** (week and day views): every change to the draft can be
   undone, one at a time, back through the last 30 changes: adding, editing,
-  moving, copying, swapping or deleting shifts, bulk actions, copy forward,
-  templates and rotations, auto-fill, planned breaks, open shifts for staffing
-  needs, and an employee's shifts made open. Pointing at the button shows
-  what it will undo ("Undo: Moved Ana's Fri shift"); a change that reached
-  into other weeks is undone in all of them at once, and Redo puts it back.
+  moving, copying, swapping or deleting shifts, bulk actions, pasting,
+  copying a day, copy forward, templates and rotations, auto-fill, planned
+  breaks, open shifts for staffing needs, and an employee's shifts made open.
+  Pointing at the button shows what it will undo ("Undo: Moved Ana's Fri
+  shift"); a change that reached into other weeks is undone in all of them at
+  once, and Redo puts it back.
   It's safe with several PCs editing: if a week was changed since (on another
   PC or page), Undo says which week and leaves everything as it is rather
   than throw that change away. Undo only changes the draft; publish again to

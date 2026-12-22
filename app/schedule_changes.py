@@ -3,7 +3,8 @@ Changes that reach across the schedule: an employee leaving or having a role
 renamed (their future shifts follow or are released as open shifts),
 published shifts that no longer work (time off approved later, a day marked
 closed, an inactive employee), and editing on the week view (drag to move or
-copy, drop on a shift to swap people, bulk actions on selected shifts).
+copy, drop on a shift to swap people, bulk actions on selected shifts; copy,
+cut and paste, and copying a day, are in app/schedule_copy.py).
 The routes record each of these for Undo (app/schedule_undo.py).
 """
 
