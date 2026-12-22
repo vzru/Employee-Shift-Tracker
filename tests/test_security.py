@@ -54,7 +54,10 @@ class TestSessionSecret:
 
 
 class TestSessionHelpers:
-    def test_login_logout_flags_session(self):
+    def test_login_logout_flags_session(self, data_dir):
+        # A sign-in only counts while the admin password it was made with is
+        # still set, so set one in the test's own data folder.
+        security.set_admin_password("pw1234")
         session: dict = {}
         assert security.is_logged_in(session) is False
         security.login_session(session)
@@ -62,7 +65,7 @@ class TestSessionHelpers:
         security.logout_session(session)
         assert security.is_logged_in(session) is False
 
-    def test_logout_is_idempotent(self):
+    def test_logout_is_idempotent(self, data_dir):
         session: dict = {}
         security.logout_session(session)  # no KeyError on empty
         assert security.is_logged_in(session) is False
