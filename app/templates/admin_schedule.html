@@ -33,7 +33,9 @@
        breakRule: {{ break_rule | tojson }},
        shifts: {{ shift_forms | tojson }},
        weekStart: {{ week_start_weekday }},
-       issuesOpen: {{ (wp.blocking_count > 0) | tojson }}
+       issuesOpen: {{ (wp.blocking_count > 0) | tojson }},
+       undo: {{ undo | tojson }},
+       redo: {{ redo | tojson }}
      })'>
 
 <h1 class="text-2xl font-bold text-slate-900">Schedule</h1>
@@ -61,6 +63,7 @@
       Situational fixes get their own row below. -#}
   {% set seg = "px-3 py-1.5 text-sm hover:bg-slate-50" %}
   <div class="ml-auto flex flex-wrap items-center gap-3">
+    {% include "_schedule_undo.html" %}
     {{ status_pill(wp.status) }}
     <div class="inline-flex divide-x divide-slate-300 overflow-hidden rounded-lg border border-slate-300 bg-white" role="group" aria-label="Plan">
       {% if wp.open_shifts or wp.missing_total %}
@@ -100,7 +103,7 @@
   </div>
 </div>
 
-{% if wp.missing_total or wp.unplanned_breaks or wp.week.last_autofill or wp.week.previous_draft is not none %}
+{% if wp.missing_total or wp.unplanned_breaks or autofill_left %}
 <div class="mt-2 flex flex-wrap items-center gap-2 text-sm">
   <span class="text-xs font-medium uppercase tracking-wide text-slate-400">Quick fixes</span>
   {% if wp.missing_total %}
@@ -122,20 +125,12 @@
       Plan {{ wp.unplanned_breaks }} break time{{ 's' if wp.unplanned_breaks != 1 }}</button>
   </form>
   {% endif %}
-  {% if wp.week.last_autofill %}
+  {% if autofill_left %}
   <form method="post" action="/admin/schedule/autofill/undo">
     <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">
     <input type="hidden" name="return_to" value="{{ return_to }}">
     <button class="rounded-lg border border-slate-300 bg-white px-3 py-1 hover:bg-slate-50"
             title="Make the shifts the last auto-fill assigned open again">Undo auto-fill</button>
-  </form>
-  {% endif %}
-  {% if wp.week.previous_draft is not none %}
-  <form method="post" action="/admin/schedule/restore">
-    <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">
-    <input type="hidden" name="return_to" value="{{ return_to }}">
-    <button class="rounded-lg border border-slate-300 bg-white px-3 py-1 hover:bg-slate-50"
-            title="Put back this week's draft as it was before {{ wp.week.previous_label }}">Restore previous draft</button>
   </form>
   {% endif %}
 </div>
@@ -432,7 +427,7 @@
     <p class="text-sm text-slate-500">
       Picks when each unpaid break starts so every role stays at its staffing minimum. Breaks in the same role
       are staggered, go in quieter times where possible, and aren't in a shift's first or last hour or more than
-      5 hours in. It's saved as a draft; Restore previous draft puts the old times back.
+      5 hours in. It's saved as a draft; Undo puts the old times back.
     </p>
     <form method="post" action="/admin/schedule/breaks/plan" class="mt-4 space-y-3 text-sm">
       <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">

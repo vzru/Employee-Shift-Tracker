@@ -14,9 +14,10 @@ until the week is published again. Week templates live in
 data/schedule_templates.json.
 
 HISTORY: publishing keeps the earlier published versions (``history``), so
-staff can see what changed; bulk changes (copy forward, templates, rotations,
-series and bulk edits) keep the draft as it was (``previous_draft``) so it can
-be restored.
+staff can see what changed. Every change to a week's draft can be undone and
+redone (app/schedule_undo.py, data/schedule_undo.json): _update_week, the one
+place schedule.json is written, notes the draft before and after for the
+action being recorded.
 
 CHECKS: a week is checked against the same Ontario rules payroll flags after
 the fact (payroll.rest_period_flags is shared), plus conflicts that block
@@ -50,7 +51,9 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Callable, Optional
 
-from . import availability, employment, hours, paths, payroll, repo, staffing, storage, versions
+from . import (
+    availability, employment, hours, paths, payroll, repo, schedule_undo, staffing, storage, versions,
+)
 from .models import (
     Employee, Role, ScheduledShift, ScheduleTemplate, ScheduleWeek, Settings, TemplateShift,
 )
@@ -136,14 +139,24 @@ def load_week(week_start: date) -> ScheduleWeek:
 
 
 def _update_week(week_start: date, change: Callable[[ScheduleWeek], None]) -> ScheduleWeek:
-    """Atomic read-modify-write of one week's schedule.json."""
+    """Atomic read-modify-write of one week's schedule.json, the one place it
+    is written. Inside schedule_undo.recording(), the week's draft shifts
+    before the first change and after the latest are noted for Undo."""
+    rec = schedule_undo.active()
+
     def mutator(current: dict) -> dict:
         week = ScheduleWeek(**current)
+        if rec is not None and rec.wants_before(week_start):
+            rec.note_before(week_start, week.shifts)
         change(week)
         return week.model_dump()
 
-    return ScheduleWeek(**storage.update_json(
-        paths.schedule_file(week_start), default={}, mutator=mutator))
+    with storage.locked():
+        week = ScheduleWeek(**storage.update_json(
+            paths.schedule_file(week_start), default={}, mutator=mutator))
+        if rec is not None:
+            rec.note_after(week_start, week.shifts)
+    return week
 
 
 def schedule_weeks_on_disk() -> list[date]:
@@ -258,28 +271,6 @@ def compare_versions(old: list[ScheduledShift], new: list[ScheduledShift]
     return added, changed, removed
 
 
-def snapshot(week_start: date, label: str) -> None:
-    """Keep the draft as it is now, before a bulk change, for restore_previous."""
-    def change(w: ScheduleWeek) -> None:
-        w.previous_draft = [s.model_copy() for s in w.shifts]
-        w.previous_label = label
-    _update_week(week_start, change)
-
-
-def restore_previous(week_start: date) -> bool:
-    """Put back the draft saved before the last bulk change."""
-    done = []
-
-    def change(w: ScheduleWeek) -> None:
-        if w.previous_draft is not None:
-            w.shifts = w.previous_draft
-            w.previous_draft = None
-            w.previous_label = ""
-            done.append(True)
-    _update_week(week_start, change)
-    return bool(done)
-
-
 def changes_since_published(week: ScheduleWeek) -> tuple[set[str], int]:
     """(ids of draft shifts added or edited since publishing, number of
     published shifts since removed). Nothing for a week never published."""
@@ -337,7 +328,7 @@ class FillReport:
 
 def _fill_week(target: date, planned: list[ScheduledShift], mode: str,
                keep_employees: bool, employees: dict[str, Employee],
-               report: FillReport, label: str = "a bulk change") -> None:
+               report: FillReport) -> None:
     """Add ``planned`` (already dated inside ``target``) to that week. With
     mode "skip" a week that already has shifts is left alone; "add" adds
     alongside; "replace" removes the week's draft shifts first."""
@@ -367,8 +358,6 @@ def _fill_week(target: date, planned: list[ScheduledShift], mode: str,
             busy.setdefault(s.employee_id, []).append(s)
 
     def change(w: ScheduleWeek) -> None:
-        w.previous_draft = [s.model_copy() for s in w.shifts]
-        w.previous_label = label
         if mode == "replace":
             w.shifts = []
         w.shifts.extend(planned)
@@ -390,8 +379,7 @@ def copy_week_forward(source: date, count: int, keep_employees: bool, mode: str,
             "start": to_iso(parse_iso(s.start) + offset),
             "end": to_iso(parse_iso(s.end) + offset),
         }) for s in src]
-        _fill_week(source + offset, planned, mode, keep_employees, by_id, report,
-                   label=f"copying the week of {source:%b} {source.day}")
+        _fill_week(source + offset, planned, mode, keep_employees, by_id, report)
     return report
 
 
@@ -452,8 +440,7 @@ def apply_template(template: ScheduleTemplate, first_week: date, count: int, eve
     by_id = {e.id: e for e in employees}
     for i in range(count):
         target = first_week + timedelta(weeks=i * every)
-        _fill_week(target, _template_shifts(template, target), mode, keep_employees, by_id,
-                   report, label=f'applying template "{template.name}"')
+        _fill_week(target, _template_shifts(template, target), mode, keep_employees, by_id, report)
     return report
 
 
@@ -463,12 +450,10 @@ def apply_rotation(templates: list[ScheduleTemplate], first_week: date, count: i
     then round again, for ``count`` weeks (e.g. A/B weeks)."""
     report = FillReport()
     by_id = {e.id: e for e in employees}
-    names = " / ".join(t.name for t in templates)
     for i in range(count):
         target = first_week + timedelta(weeks=i)
         t = templates[i % len(templates)]
-        _fill_week(target, _template_shifts(t, target), mode, keep_employees, by_id, report,
-                   label=f"applying the {names} rotation")
+        _fill_week(target, _template_shifts(t, target), mode, keep_employees, by_id, report)
     return report
 
 
@@ -557,7 +542,7 @@ def place_breaks(week_start: date, settings: Optional[Settings] = None,
     15-minute steps under a minimum, then overlaps the fewest same-role
     breaks, then falls in the quietest time by the staffing slots, then sits
     nearest the middle of the shift. ``replace`` False keeps breaks already
-    planned. A draft change; the week's previous draft is kept to restore."""
+    planned. A draft change, which Undo can take back."""
     settings = settings or repo.load_settings()
     employees = repo.load_employees()
     wp = analyze_week(week_start, settings, employees)
@@ -624,8 +609,6 @@ def place_breaks(week_start: date, settings: Optional[Settings] = None,
         placed = {p.id: p.shift.break_at for p in todo}
 
         def change(w: ScheduleWeek) -> None:
-            w.previous_draft = [s.model_copy() for s in w.shifts]
-            w.previous_label = "planning breaks"
             for s in w.shifts:
                 if s.id in placed:
                     s.break_at = placed[s.id]

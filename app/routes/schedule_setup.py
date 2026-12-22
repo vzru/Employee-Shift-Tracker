@@ -20,7 +20,7 @@ from ..models import (
     StaffingMinimum, StaffingSlot, TimeOff,
 )
 from ..timeutil import now_local, to_iso, week_start_for
-from .schedule import _back, _parse_date
+from .schedule import _back, _parse_date, _recording
 
 router = APIRouter(prefix="/admin/schedule")
 
@@ -234,7 +234,10 @@ def needs_fill(request: Request, week: str = Form(...), day: str = Form(""),
         return _back(return_to, err="Invalid week.")
     ws = week_start_for(ws, settings.overtime.week_start_weekday)
     wp = schedule.analyze_week(ws, settings)
-    added = schedule.fill_needs(wp, settings, _parse_date(day))
+    on = _parse_date(day)
+    with _recording("Added open shifts for staffing needs" + (f" on {on:%a}" if on else ""),
+                    return_to, [ws]):
+        added = schedule.fill_needs(wp, settings, on)
     if added:
         audit.log("schedule_needs_filled", "admin", week=ws.isoformat(), day=day or None, added=added)
         return _back(return_to, ok=f"Added {added} open shift(s) for the unfilled needs. Assign them by clicking each one.")

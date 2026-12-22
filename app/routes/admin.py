@@ -14,8 +14,8 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
 from .. import (
-    attendance, audit, employment, network, payroll, repo, schedule, schedule_changes, security,
-    shift_import,
+    attendance, audit, employment, network, payroll, repo, schedule, schedule_changes,
+    schedule_undo, security, shift_import,
 )
 from ..deps import can_see_pay, redirect, require_admin, require_staff, templates
 from .. import storage, versions
@@ -497,8 +497,10 @@ def employee_edit(
     msg = "Employee updated"
     if renamed_roles:
         wsw = repo.load_settings().overtime.week_start_weekday
-        moved = sum(schedule_changes.rename_role(employee_id, old, new, now_local(), wsw)
-                    for old, new in renamed_roles)
+        who = schedule_undo.Names(employees).person(employee_id)
+        with schedule_undo.recording(f"Renamed the role on {who}'s shifts"):
+            moved = sum(schedule_changes.rename_role(employee_id, old, new, now_local(), wsw)
+                        for old, new in renamed_roles)
         if moved:
             msg += f"; {moved} scheduled shift(s) moved to the renamed role"
     return redirect("/admin/employees?ok=" + quote_plus(msg + _schedule_note(employee_id)))

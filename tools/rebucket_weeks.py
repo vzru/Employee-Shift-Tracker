@@ -11,8 +11,10 @@ folders the current setting expects:
 * adjustments.json - each break override follows its shift
 * schedule.json    - draft and published shifts go to the week of their start,
                      with any absence notes; the target week stays published if
-                     the shifts were. Version history, the saved previous draft
+                     the shifts were. Version history, any saved previous draft
                      and the last auto-fill record of a moved week are dropped.
+* schedule_undo.json - the schedule's Undo/Redo lists name weeks by their old
+                     start dates, so they are cleared.
 
 Usage (with the app closed; back up the data folder first):
 
@@ -133,6 +135,8 @@ def rebucket(data_dir: Path, apply: bool = False) -> dict:
             (folder / name).unlink(missing_ok=True)
         if not any(folder.iterdir()):
             folder.rmdir()
+    if folders:
+        (data_dir / "schedule_undo.json").unlink(missing_ok=True)
     return counts
 
 
@@ -153,6 +157,7 @@ def main() -> None:
           f"out of {counts['folders']} folder(s).")
     if counts["history_dropped"]:
         print(f"{counts['history_dropped']} earlier published version(s) of those weeks are not kept.")
+    print("The schedule's Undo and Redo history " + ("was" if apply else "would be") + " cleared.")
     if not apply:
         print("Dry run: nothing changed. Run again with --apply to do it.")
 

@@ -140,8 +140,7 @@ payroll export.
   floor and names them. A break time can also be set in the shift dialog; it
   moves with the shift, is kept by templates and copy forward, shows on the day
   timeline and the printed schedule, and staff see it on the kiosk. "Keep
-  times already set" only fills in the missing ones, and Restore previous draft
-  undoes a run.
+  times already set" only fills in the missing ones, and Undo takes a run back.
 - **Weekly labour budgets** (Staffing needs page): a budget per department,
   compared with the estimated full labour cost (wages, plus vacation pay, plus
   an employer-costs % for CPP/EI/EHT); the week view warns when over and the
@@ -157,9 +156,18 @@ payroll export.
   **duplicate** them (to the next day, the day before or next week), or delete
   them. A new shift can be added on several days of the week at once, and an
   existing one **duplicated** from its dialog (warning if the copy would
-  double-book the same person). Copy forward, templates, rotations, series
-  edits and bulk actions keep the draft as it was: **Restore previous draft**
-  puts it back.
+  double-book the same person).
+- **Undo and Redo** (week and day views): every change to the draft can be
+  undone, one at a time, back through the last 30 changes: adding, editing,
+  moving, copying, swapping or deleting shifts, bulk actions, copy forward,
+  templates and rotations, auto-fill, planned breaks, open shifts for staffing
+  needs, and an employee's shifts made open. Pointing at the button shows
+  what it will undo ("Undo: Moved Ana's Fri shift"); a change that reached
+  into other weeks is undone in all of them at once, and Redo puts it back.
+  It's safe with several PCs editing: if a week was changed since (on another
+  PC or page), Undo says which week and leaves everything as it is rather
+  than throw that change away. Undo only changes the draft; publish again to
+  show the result on the kiosk.
 - **Templates** (Schedule > Templates): edit a template's shifts directly, and
   apply a **rotation** of 2–4 templates in turn (Week A / Week B).
 - **History and printing**: each week keeps its last 10 published versions,
@@ -488,6 +496,8 @@ only**, and the Cash and Passes links are left out on other PCs.
   shift, setting or other record after you opened it, your save is refused
   rather than undoing their change: the page says so and shows the latest
   version to make your change on. Adding something new is never refused.
+  The schedule's Undo follows the same rule: it won't undo a change once
+  that week has been changed again since.
 - **The kiosk keeps itself up to date:** a kiosk page left open checks the
   main PC every 15 seconds and reloads when the board has changed (someone
   clocked in at another PC, a schedule was published), but only when nobody

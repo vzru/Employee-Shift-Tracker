@@ -19,7 +19,8 @@ hours_season_saved/_deleted, hours_date_saved/_deleted; availability_saved,
 time_off_saved, time_off_status, time_off_deleted, attendance_settings_saved,
 schedule_autofilled, schedule_autofill_undone, staffing_budgets_saved,
 schedule_shift_copied, schedule_shifts_swapped, schedule_bulk_change,
-schedule_draft_restored, schedule_shifts_released, schedule_template_edited,
+schedule_undone, schedule_redone (each with the change's "label" and
+"weeks"), schedule_shifts_released, schedule_template_edited,
 schedule_rotation_applied, attendance_absence_set; manager access:
 manager_access_turned_on, manager_password_changed, manager_access_turned_off;
 the Cash tab: cash_count_finalized, cash_count_reopened (with the reason),

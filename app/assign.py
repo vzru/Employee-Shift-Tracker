@@ -191,15 +191,27 @@ def autofill(week_start: date, settings: Optional[Settings] = None,
     return report
 
 
+def _still_autofilled(w: ScheduleWeek) -> set[str]:
+    """Ids of the draft shifts still assigned as the last auto-fill left them."""
+    mine = {b.get("shift_id"): b.get("employee_id") for b in w.last_autofill}
+    return {s.id for s in w.shifts if s.id in mine and s.employee_id == mine[s.id]}
+
+
+def autofill_left(w: ScheduleWeek) -> int:
+    """How many shifts "Undo auto-fill" would make open again: none once
+    they were all changed since, or Undo already took the auto-fill back."""
+    return len(_still_autofilled(w)) if w.last_autofill else 0
+
+
 def undo_autofill(week_start: date) -> int:
     """Make the last auto-fill's shifts open again where they're still
     assigned as it left them. Returns how many were reverted."""
     reverted = []
 
     def change(w: ScheduleWeek) -> None:
-        mine = {b["shift_id"]: b["employee_id"] for b in w.last_autofill}
+        mine = _still_autofilled(w)
         for s in w.shifts:
-            if s.id in mine and s.employee_id == mine[s.id]:
+            if s.id in mine:
                 s.employee_id = None
                 reverted.append(s.id)
         w.last_autofill = []

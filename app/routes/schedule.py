@@ -3,21 +3,22 @@ Admin shift scheduling (see app/schedule.py): the overview, week roster, day
 timeline, month view, templates, version history and printable week, and the
 actions behind them — add/edit/delete shifts (optionally repeating weekly),
 drag on the timeline and the week view, bulk actions, copy a week forward,
-templates and rotations, restoring the previous draft, and publishing.
+templates and rotations, and publishing. Each action that changes draft
+shifts is recorded for Undo and Redo (app/schedule_undo.py).
 """
 
 from __future__ import annotations
 
 import json
 from datetime import date, datetime, timedelta
-from urllib.parse import quote_plus
+from urllib.parse import parse_qs, quote_plus, urlsplit
 
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from .. import (assign, attendance, audit, availability, hours, repo, schedule, schedule_changes,
-               versions)
+               schedule_undo, versions)
 from ..deps import can_see_pay, redirect, require_staff, templates
 from ..models import ScheduledShift, TemplateShift
 from ..timeutil import (
@@ -69,6 +70,85 @@ def _editor_context(settings, employees, wp: schedule.WeekPlan) -> dict:
     }
 
 
+def _undo_context(weeks: list[date]) -> dict:
+    """The Undo and Redo buttons (_schedule_undo.html) for a page showing
+    ``weeks``: each {id, label, ok, why}, or None when there's nothing."""
+    undo, redo = schedule_undo.targets(weeks)
+    return {"undo": undo.to_json() if undo else None,
+            "redo": redo.to_json() if redo else None,
+            "undo_weeks": [w.isoformat() for w in weeks]}
+
+
+def _month_weeks(first: date, wsw: int) -> list[date]:
+    """Start dates of the weeks the month view of ``first``'s month shows."""
+    nxt = (first + timedelta(days=32)).replace(day=1)
+    weeks, ws = [], week_start_for(first, wsw)
+    while ws < nxt:
+        weeks.append(ws)
+        ws += timedelta(weeks=1)
+    return weeks
+
+
+def _page_weeks(return_to: str) -> list[date]:
+    """The weeks the schedule page at ``return_to`` shows (the week, day or
+    month view), or [] for any other page."""
+    parts = urlsplit(return_to)
+    query = parse_qs(parts.query)
+    arg = (query.get({"/admin/schedule": "week", "/admin/schedule/day": "date",
+                      "/admin/schedule/month": "month"}.get(parts.path, "")) or [""])[0]
+    wsw = repo.load_settings().overtime.week_start_weekday
+    if parts.path == "/admin/schedule/month":
+        try:
+            y, m = (int(x) for x in arg.split("-"))
+            return _month_weeks(date(y, m, 1), wsw)
+        except ValueError:
+            return _month_weeks(now_local().date().replace(day=1), wsw)
+    if parts.path in ("/admin/schedule", "/admin/schedule/day"):
+        return [week_start_for(_parse_date(arg) or now_local().date(), wsw)]
+    return []
+
+
+def _recording(label: str, return_to: str = "", weeks: list[date] = ()):
+    """Record an action for Undo (see app/schedule_undo.py), to be offered
+    on the page it came from (``return_to``) and on ``weeks`` as well as on
+    the weeks it changes."""
+    return schedule_undo.recording(label, shown=[*weeks, *_page_weeks(return_to)])
+
+
+def _names() -> schedule_undo.Names:
+    return schedule_undo.Names(repo.load_employees())
+
+
+def _added_label(new: list[ScheduledShift], names: schedule_undo.Names) -> str:
+    """"Added a shift for Ana on Fri Nov 13", "Added 3 shifts for Ana"..."""
+    s = new[0]
+    if len(new) == 1:
+        day = schedule_undo.day_label(parse_iso(s.start).date())
+        return (f"Added a shift for {names.person(s.employee_id)} on {day}" if s.employee_id
+                else f"Added an open {s.role_title} shift on {day}")
+    return (f"Added {len(new)} shifts for {names.person(s.employee_id)}" if s.employee_id
+            else f"Added {len(new)} open {s.role_title} shifts")
+
+
+def _drag_label(s: ScheduledShift | None, day: date, employee_id: str | None, copy: bool,
+                names: schedule_undo.Names) -> str:
+    """A week-view drag: "Moved Ana's Fri shift to Ben on Sat", "Copied
+    Ana's Fri shift to Sat", "Made Ana's Fri shift open"..."""
+    if s is None:
+        return "Copied a shift" if copy else "Moved a shift"
+    whose = names.shift(s)
+    same_day = parse_iso(s.start).date() == day
+    on, to = ("", "") if same_day else (f" on {day:%a}", f" to {day:%a}")
+    verb = "Copied" if copy else "Moved"
+    if (employee_id or None) == s.employee_id:
+        return f"{verb} {whose}{to}"
+    if employee_id:
+        return f"{verb} {whose} to {names.person(employee_id)}{on}"
+    if not copy and same_day:
+        return f"Made {whose} open"
+    return f"{verb} {whose}{to} as an open shift"
+
+
 # --- Pages -------------------------------------------------------------------
 
 @router.get("")
@@ -90,9 +170,12 @@ def week_page(request: Request, week: str | None = None, ok: str | None = None,
         "today": now_local().date(),
         "this_week": week_start_for(now_local().date(), wsw),
         "templates_list": schedule.load_templates(),
+        # The "Undo auto-fill" quick fix, while it would still reopen something.
+        "autofill_left": assign.autofill_left(wp.week),
         "return_to": f"/admin/schedule?week={ws.isoformat()}",
         "ok": ok, "err": err,
         **_editor_context(settings, employees, wp),
+        **_undo_context([ws]),
     })
 
 
@@ -123,6 +206,7 @@ def day_page(request: Request, ok: str | None = None, err: str | None = None,
         "return_to": f"/admin/schedule/day?date={day.isoformat()}",
         "ok": ok, "err": err,
         **_editor_context(settings, employees, wp),
+        **_undo_context([wp.week_start]),
     })
 
 
@@ -138,11 +222,7 @@ def month_page(request: Request, month: str | None = None, staff: str = Depends(
     except ValueError:
         first = today.replace(day=1)
     nxt = (first + timedelta(days=32)).replace(day=1)
-    weeks = []
-    ws = week_start_for(first, wsw)
-    while ws < nxt:
-        weeks.append(schedule.analyze_week(ws, settings, employees))
-        ws += timedelta(weeks=1)
+    weeks = [schedule.analyze_week(ws, settings, employees) for ws in _month_weeks(first, wsw)]
     if not can_see_pay(staff):
         for wp in weeks:
             wp.hide_pay()
@@ -272,7 +352,8 @@ def shift_save(
                                    start=to_iso(d_st + timedelta(weeks=k)),
                                    end=to_iso(d_en + timedelta(weeks=k)), **fields)
                     for k in range(count)]
-        schedule.add_shifts(new, wsw)
+        with _recording(_added_label(new, _names()), return_to):
+            schedule.add_shifts(new, wsw)
         audit.log("schedule_shift_added", "admin", shift_ids=[s.id for s in new],
                   employee_id=emp_id, department=department, role_title=role_title,
                   start=new[0].start, end=new[0].end, days=[d.isoformat() for d in sorted(days)],
@@ -296,19 +377,21 @@ def shift_save(
         delta = st - parse_iso(old.start)
         length = en - st
         targets = schedule.series_from(old.series_id, parse_iso(old.start), wsw)
-        for ws in {ws for ws, _s in targets}:
-            schedule.snapshot(ws, "editing a repeating shift")
-        for ws, s in targets:
-            new_start = parse_iso(s.start) + delta
-            schedule.replace_shift(ws, s.model_copy(update={
-                **fields, "start": to_iso(new_start), "end": to_iso(new_start + length)}), wsw)
+        whose = _names().shift(old)
+        label = f"Edited {len(targets)} repeats of {whose}" if len(targets) > 1 else f"Edited {whose}"
+        with _recording(label, return_to):
+            for ws, s in targets:
+                new_start = parse_iso(s.start) + delta
+                schedule.replace_shift(ws, s.model_copy(update={
+                    **fields, "start": to_iso(new_start), "end": to_iso(new_start + length)}), wsw)
         audit.log("schedule_shift_edited", "admin", shift_ids=[s.id for _, s in targets],
                   series_id=old.series_id, before=old.model_dump(),
                   after={**fields, "start": to_iso(st), "end": to_iso(en)})
         return _back(return_to, ok=f"{len(targets)} shifts updated")
 
     updated = old.model_copy(update={**fields, "start": to_iso(st), "end": to_iso(en)})
-    schedule.replace_shift(old_week, updated, wsw)
+    with _recording(f"Edited {_names().shift(old)}", return_to):
+        schedule.replace_shift(old_week, updated, wsw)
     audit.log("schedule_shift_edited", "admin", shift_id=shift_id,
               before=old.model_dump(), after=updated.model_dump())
     return _back(return_to, ok="Shift updated")
@@ -350,7 +433,11 @@ def shift_move(
         return JSONResponse({"error": "That shift length isn't allowed."}, status_code=400)
     updated = old.model_copy(update={"start": to_iso(st), "end": to_iso(en),
                                      "break_at": _moved_break(old, st, en)})
-    schedule.replace_shift(old_week, updated, wsw)
+    same_length = en - st == parse_iso(old.end) - parse_iso(old.start)
+    whose = _names().shift(old)
+    with schedule_undo.recording(f"Moved {whose}" if same_length else f"Changed the times of {whose}",
+                                 shown=[old_week]):
+        schedule.replace_shift(old_week, updated, wsw)
     audit.log("schedule_shift_edited", "admin", shift_id=shift_id,
               before={"start": old.start, "end": old.end},
               after={"start": updated.start, "end": updated.end})
@@ -378,10 +465,11 @@ def shift_delete(
     by_week: dict[date, set[str]] = {}
     for w, s in targets:
         by_week.setdefault(w, set()).add(s.id)
-    for w, ids in by_week.items():
-        if len(targets) > 1:
-            schedule.snapshot(w, "deleting a repeating shift")
-        schedule.remove_shifts(w, ids)
+    whose = _names().shift(old)
+    with _recording(f"Deleted {len(targets)} repeats of {whose}" if len(targets) > 1
+                    else f"Deleted {whose}", return_to):
+        for w, ids in by_week.items():
+            schedule.remove_shifts(w, ids)
     audit.log("schedule_shift_deleted", "admin", shifts=[s.model_dump() for _, s in targets])
     return _back(return_to, ok="Shift deleted" if len(targets) == 1 else f"{len(targets)} shifts deleted")
 
@@ -417,8 +505,9 @@ def autofill(request: Request, week: str = Form(...), allow_warnings: str = Form
     ws = _week_from_form(week, settings.overtime.week_start_weekday)
     if ws is None:
         return _back(return_to, err="Invalid week.")
-    report = assign.autofill(ws, settings, allow_warnings=bool(allow_warnings),
-                               include_needs=bool(include_needs))
+    with _recording("Auto-filled open shifts", return_to, [ws]):
+        report = assign.autofill(ws, settings, allow_warnings=bool(allow_warnings),
+                                 include_needs=bool(include_needs))
     audit.log("schedule_autofilled", "admin", week=ws.isoformat(),
               allow_warnings=bool(allow_warnings), include_needs=bool(include_needs),
               assigned=len(report.assigned), left_open=len(report.left_open),
@@ -435,7 +524,9 @@ def breaks_plan(request: Request, week: str = Form(...), day: str = Form(""),
     ws = _week_from_form(week, settings.overtime.week_start_weekday)
     if ws is None:
         return _back(return_to, err="Invalid week.")
-    report = schedule.place_breaks(ws, settings, day=_parse_date(day), replace=not keep)
+    on = _parse_date(day)
+    with _recording("Planned breaks" + (f" on {on:%a}" if on else ""), return_to, [ws]):
+        report = schedule.place_breaks(ws, settings, day=on, replace=not keep)
     audit.log("schedule_breaks_planned", "admin", week=ws.isoformat(), day=day or None,
               placed=report.placed, short=len(report.short))
     return _back(return_to, ok=report.message())
@@ -447,7 +538,8 @@ def autofill_undo(request: Request, week: str = Form(...), return_to: str = Form
     ws = _week_from_form(week, repo.load_settings().overtime.week_start_weekday)
     if ws is None:
         return _back(return_to, err="Invalid week.")
-    n = assign.undo_autofill(ws)
+    with _recording("Undid auto-fill", return_to, [ws]):
+        n = assign.undo_autofill(ws)
     audit.log("schedule_autofill_undone", "admin", week=ws.isoformat(), reverted=n)
     return _back(return_to, ok=f"Auto-fill undone: {n} shift(s) are open again")
 
@@ -488,8 +580,10 @@ def copy_forward(
     args = _fill_args(count, mode, schedule.MAX_FILL_WEEKS)
     if ws is None or args is None:
         return _back(return_to, err="Check the number of weeks.")
-    report = schedule.copy_week_forward(ws, args[0], bool(keep_employees), args[1],
-                                        repo.load_employees())
+    into = "into next week" if args[0] == 1 else f"into {args[0]} weeks"
+    with _recording(f"Copied {schedule_undo.week_label(ws)} {into}", return_to, [ws]):
+        report = schedule.copy_week_forward(ws, args[0], bool(keep_employees), args[1],
+                                            repo.load_employees())
     audit.log("schedule_copied", "admin", week=ws.isoformat(), weeks=args[0],
               keep_employees=bool(keep_employees), mode=args[1], created=report.created)
     return _back(return_to, ok=report.message())
@@ -536,8 +630,9 @@ def template_apply(
         step = 0
     if t is None or ws is None or args is None or not 1 <= step <= 4:
         return _back(return_to, err="Check the template, weeks and repeat options.")
-    report = schedule.apply_template(t, ws, args[0], step, bool(keep_employees), args[1],
-                                     repo.load_employees())
+    with _recording(f'Applied template "{t.name}"', return_to, [ws]):
+        report = schedule.apply_template(t, ws, args[0], step, bool(keep_employees), args[1],
+                                         repo.load_employees())
     audit.log("schedule_template_applied", "admin", template_id=t.id, name=t.name,
               week=ws.isoformat(), weeks=args[0], every=step,
               keep_employees=bool(keep_employees), mode=args[1], created=report.created)
@@ -559,7 +654,7 @@ def template_delete(
     return _back(return_to, ok=f"Deleted template \"{t.name}\"")
 
 
-# --- Week view: drag, swap, bulk, restore ------------------------------------
+# --- Week view: drag, swap, bulk ---------------------------------------------
 
 @router.post("/shift/move-to")
 def shift_move_to(request: Request, shift_id: str = Form(...), week: str = Form(...),
@@ -571,8 +666,11 @@ def shift_move_to(request: Request, shift_id: str = Form(...), week: str = Form(
         return JSONResponse({"error": "Invalid date."}, status_code=400)
     wsw = repo.load_settings().overtime.week_start_weekday
     before = schedule.find_shift(ws, shift_id)
-    err = schedule_changes.move_shift(ws, shift_id, d, employee_id or None, bool(duplicate),
-                              repo.load_employees(), wsw)
+    employees = repo.load_employees()
+    label = _drag_label(before, d, employee_id or None, bool(duplicate), schedule_undo.Names(employees))
+    with schedule_undo.recording(label, shown=[ws]):
+        err = schedule_changes.move_shift(ws, shift_id, d, employee_id or None, bool(duplicate),
+                                          employees, wsw)
     if err:
         return JSONResponse({"error": err}, status_code=400)
     audit.log("schedule_shift_copied" if duplicate else "schedule_shift_edited", "admin",
@@ -588,7 +686,16 @@ def shift_swap(request: Request, week: str = Form(...), a: str = Form(...), b: s
     ws = _parse_date(week)
     if ws is None:
         return JSONResponse({"error": "Invalid week."}, status_code=400)
-    err = schedule_changes.swap_shifts(ws, a, b, repo.load_employees())
+    employees = repo.load_employees()
+    sa, sb = schedule.find_shift(ws, a), schedule.find_shift(ws, b)
+    label = "Swapped two shifts"
+    if sa and sb:
+        names = schedule_undo.Names(employees)
+        label = (f"Swapped {names.person(sa.employee_id)} and {names.person(sb.employee_id)}"
+                 if sa.employee_id and sb.employee_id
+                 else f"Swapped {names.shift(sa)} and {names.shift(sb)}")
+    with schedule_undo.recording(label, shown=[ws]):
+        err = schedule_changes.swap_shifts(ws, a, b, employees)
     if err:
         return JSONResponse({"error": err}, status_code=400)
     audit.log("schedule_shifts_swapped", "admin", week=ws.isoformat(), shifts=[a, b])
@@ -613,31 +720,77 @@ def bulk(request: Request, week: str = Form(...), shift_ids: list[str] = Form([]
         return _back(return_to, err="Move or duplicate by a day or a week.")
     if action == "assign" and not employee_id:
         return _back(return_to, err="Choose who to assign them to.")
-    done, skipped = schedule_changes.bulk_change(ws, shift_ids, action, repo.load_employees(),
-                                         employee_id, days, settings.overtime.week_start_weekday)
+    employees = repo.load_employees()
+    with _recording("Changed shifts", return_to, [ws]) as rec:
+        done, skipped = schedule_changes.bulk_change(ws, shift_ids, action, employees,
+                                                     employee_id, days,
+                                                     settings.overtime.week_start_weekday)
+        rec.label = _bulk_label(action, done, days, employee_id, schedule_undo.Names(employees))
     audit.log("schedule_bulk_change", "admin", week=ws.isoformat(), bulk_action=action,
               shift_ids=shift_ids, employee_id=employee_id or None, days=days, done=done)
-    if action == "copy" and days in (-7, 7):
-        which = "next" if days > 0 else "last"
-        return _back(return_to, ok=f"{done} shift(s) duplicated into {which} week. "
-                                   f"Restore that week's previous draft to undo.")
-    verbs = {"open": "made open", "assign": "assigned", "delete": "deleted", "shift": "moved",
-             "copy": "duplicated"}
+    if action == "copy":
+        return _back(return_to, ok=f"{done} shift(s) duplicated {_COPY_TO[days]}. "
+                                   "Undo takes the copies out again.")
+    verbs = {"open": "made open", "assign": "assigned", "delete": "deleted", "shift": "moved"}
     msg = f"{done} shift(s) {verbs[action]}"
     if skipped:
         msg += f"; {skipped} skipped (they don't hold that role)"
-    return _back(return_to, ok=msg + ". Restore the previous draft to undo.")
+    return _back(return_to, ok=msg + ". Undo puts them back.")
 
 
-@router.post("/restore")
-def restore(request: Request, week: str = Form(...), return_to: str = Form("/admin/schedule"),
-            _: str = Depends(require_staff)):
-    ws = _week_from_form(week, repo.load_settings().overtime.week_start_weekday)
-    label = schedule.load_week(ws).previous_label if ws else ""
-    if ws is None or not schedule.restore_previous(ws):
-        return _back(return_to, err="There's no earlier draft to restore.")
-    audit.log("schedule_draft_restored", "admin", week=ws.isoformat(), before=label)
-    return _back(return_to, ok=f"Restored the draft from before {label}")
+_COPY_TO = {1: "to the next day", -1: "to the day before", 7: "into next week", -7: "into last week"}
+
+
+def _bulk_label(action: str, done: int, days: int, employee_id: str,
+                names: schedule_undo.Names) -> str:
+    """"Deleted 4 shifts", "Assigned 3 shifts to Ben", "Moved 3 shifts a day
+    later", "Duplicated 3 shifts into next week"..."""
+    n = schedule_undo.plural(done, "shift")
+    if action == "open":
+        return f"Made {n} open"
+    if action == "assign":
+        return f"Assigned {n} to {names.person(employee_id)}"
+    if action == "delete":
+        return f"Deleted {n}"
+    if action == "copy":
+        return f"Duplicated {n} {_COPY_TO[days]}"
+    step = "a week" if abs(days) == 7 else "a day"
+    return f"Moved {n} {step} {'later' if days > 0 else 'earlier'}"
+
+
+# --- Undo and redo -----------------------------------------------------------
+
+def _undo_or_redo(kind: str, weeks: list[str], entry_id: str, return_to: str):
+    wsw = repo.load_settings().overtime.week_start_weekday
+    shown = sorted({ws for ws in (_week_from_form(w, wsw) for w in weeks) if ws})
+    if not shown or not entry_id:
+        return _back(return_to, err=f"There's nothing to {kind}.")
+    try:
+        if kind == "undo":
+            entry = schedule_undo.apply_undo(entry_id, shown)
+        else:
+            entry = schedule_undo.apply_redo(entry_id, shown)
+    except schedule_undo.UndoError as exc:
+        return _back(return_to, err=str(exc))
+    label = entry.get("label", "")
+    audit.log("schedule_undone" if kind == "undo" else "schedule_redone", "admin",
+              label=label, weeks=sorted(entry["weeks"]))
+    return _back(return_to, ok=f"{'Undone' if kind == 'undo' else 'Redone'}: {label}")
+
+
+@router.post("/undo")
+def undo(request: Request, weeks: list[str] = Form([]), entry_id: str = Form(""),
+         return_to: str = Form("/admin/schedule"), _: str = Depends(require_staff)):
+    """Undo the newest change to the weeks the page shows (``weeks``), if it
+    is still the one the button offered (``entry_id``)."""
+    return _undo_or_redo("undo", weeks, entry_id, return_to)
+
+
+@router.post("/redo")
+def redo(request: Request, weeks: list[str] = Form([]), entry_id: str = Form(""),
+         return_to: str = Form("/admin/schedule"), _: str = Depends(require_staff)):
+    """Redo the newest undone change to the weeks the page shows."""
+    return _undo_or_redo("redo", weeks, entry_id, return_to)
 
 
 @router.post("/employee/release")
@@ -649,7 +802,9 @@ def employee_release(request: Request, employee_id: str = Form(...),
     if emp is None:
         msg = "err=" + quote_plus("Unknown employee.")
         return redirect(f"{dest}?{msg}") if dest else _back(return_to, err="Unknown employee.")
-    n = schedule_changes.release_problem_shifts(emp, now_local(), repo.load_settings().overtime.week_start_weekday)
+    with _recording(f"Made {_names().person(emp.id)}'s shifts open", return_to):
+        n = schedule_changes.release_problem_shifts(
+            emp, now_local(), repo.load_settings().overtime.week_start_weekday)
     audit.log("schedule_shifts_released", "admin", employee_id=emp.id, count=n)
     text = f"{n} of {emp.name}'s future shift(s) are now open shifts"
     return redirect(f"{dest}?ok={quote_plus(text)}") if dest else _back(return_to, ok=text)
@@ -844,8 +999,10 @@ def template_rotation(request: Request, template_ids: list[str] = Form([]), week
     args = _fill_args(count, mode, schedule.MAX_FILL_WEEKS)
     if ws is None or len(chosen) < 2 or None in chosen or args is None:
         return _back(return_to, err="Choose at least two templates, a start week and how many weeks.")
-    report = schedule.apply_rotation(chosen, ws, args[0], bool(keep_employees), args[1],
-                                     repo.load_employees())
+    names = " / ".join(t.name for t in chosen)
+    with _recording(f"Applied the {names} rotation", return_to):
+        report = schedule.apply_rotation(chosen, ws, args[0], bool(keep_employees), args[1],
+                                         repo.load_employees())
     audit.log("schedule_rotation_applied", "admin", templates=[t.name for t in chosen],
               week=ws.isoformat(), weeks=args[0], mode=args[1], created=report.created)
     return _back(return_to, ok=report.message())

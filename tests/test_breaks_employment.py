@@ -7,7 +7,7 @@ from datetime import date, datetime
 
 import pytest
 
-from app import assign, employment, payroll, repo, schedule, staffing
+from app import assign, employment, payroll, repo, schedule, schedule_undo, staffing
 from app.models import Employee, ScheduledShift, StaffingMinimum, StaffingPlan, StaffingSlot
 
 WEEK = date(2026, 11, 8)        # Sunday
@@ -82,13 +82,17 @@ class TestPlanBreaks:
         gaps = _breaks()[1].days[1].gaps
         assert any("only 1 of 2 working" in g and "on break)" in g for g in gaps)
 
-    def test_keep_existing_and_restore(self, settings_writer, make_employee):
+    def test_keep_existing_and_undo(self, settings_writer, make_employee):
         settings_writer()
         _servers(make_employee, 2)
         schedule.add_shifts([_sh("e1", "16:00", "23:00", at=120), _sh("e2", "16:00", "23:00")], 6)
-        assert schedule.place_breaks(WEEK, replace=False).placed == 1
+        with schedule_undo.recording("Planned breaks"):
+            assert schedule.place_breaks(WEEK, replace=False).placed == 1
         assert schedule.find_shift(WEEK, schedule.load_week(WEEK).shifts[0].id).break_at == 120
-        assert schedule.restore_previous(WEEK)
+        assert schedule.load_week(WEEK).shifts[1].break_at is not None
+        target = schedule_undo.undo_target([WEEK])
+        assert target.ok and target.label == "Planned breaks"
+        schedule_undo.apply_undo(target.id)
         assert [s.break_at for s in schedule.load_week(WEEK).shifts] == [120, None]
 
     def test_templates_and_copy_keep_the_time(self, settings_writer, make_employee):

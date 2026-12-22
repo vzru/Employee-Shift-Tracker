@@ -129,11 +129,11 @@ frozen when the week was last published (null = not published). A shift
 with "employee_id": null is an OPEN shift (no one assigned yet). The role is
 named by department + title. "end" may be the next morning. Shifts made by
 "repeat weekly" share a "series_id". "last_autofill" remembers the last
-auto-fill's assignments so it can be undone; "previous_draft" (with
-"previous_label") is the draft before the last bulk change, for "Restore
-previous draft"; "history" keeps the last 10 published versions; "absences"
-records why a scheduled shift wasn't worked ({shift id: {reason: "sick" or
-"excused", note}}).
+auto-fill's assignments so it can be undone; "history" keeps the last 10
+published versions; "absences" records why a scheduled shift wasn't worked
+({shift id: {reason: "sick" or "excused", note}}). Older files may still have
+"previous_draft" and "previous_label" (the old "Restore previous draft"):
+they are ignored, and dropped the next time the week is saved.
     {
       "published_at": "2026-11-05T14:12:00",
       "shifts": [
@@ -151,6 +151,23 @@ records why a scheduled shift wasn't worked ({shift id: {reason: "sick" or
 Saved week templates: shifts by day of the week (0 = the week's first day)
 and "HH:MM" times (an end at or before the start is the next morning), with
 or without employees.
+
+### schedule_undo.json  (optional)
+The schedule's Undo and Redo lists, newest last, each kept to the last 30
+changes. Each change has a "label" (what the button says), "at" (when),
+"by" ("admin" or "manager"), "pc" (only when made on another PC), "weeks"
+(for each week start it changed: "shifts", the week's draft shifts to put
+back, and "expect", a fingerprint of the draft as the change left it) and
+optionally "pages" (weeks it was done from without changing them, where
+Undo also offers it). Undo only goes ahead while every week's draft still
+matches its fingerprint, so it never throws away a later change made on
+another PC or page. Only draft shifts are put back; what's published is left
+alone. Safe to delete (Undo and Redo then start over).
+    { "undo": [ { "id": "...", "label": "Moved Ana's Fri shift", "at": "2026-11-05T14:12:00",
+                  "by": "admin",
+                  "weeks": { "2026-11-08": { "shifts": [ ...as in schedule.json... ],
+                                             "expect": "3f9a0c2b7d1e4a56" } } } ],
+      "redo": [] }
 
 ### business_hours.json  (optional)
 Open hours beyond the regular week (which is in admin.json): "seasons" replace

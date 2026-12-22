@@ -1,6 +1,6 @@
 """The scheduling review batch: closed-day checks, employee changes vs the
 schedule, published conflicts, auto clock-out following open hours, moving and
-bulk-editing shifts, editable templates and rotations, restoring drafts,
+bulk-editing shifts, editable templates and rotations, undoing them,
 target hours, absences, publish history, kiosk extras, printing, full labour
 cost, the three-hour cost, the overview, and re-filing week folders."""
 
@@ -13,7 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from app import assign, attendance, availability, hours, repo, schedule, schedule_changes, staffing
+from app import (
+    assign, attendance, availability, hours, repo, schedule, schedule_changes, schedule_undo,
+    staffing,
+)
 from app.models import (
     Availability, BusinessHours, OpenHoursDay, ScheduledShift, SpecialDay, StaffingPlan, TimeOff,
 )
@@ -144,12 +147,12 @@ class TestWeekEditing:
 
         done, skipped = schedule_changes.bulk_change(WEEK, ["b", "c"], "open", emps, wsw=WSW)
         assert (done, skipped) == (2, 0)
-        assert schedule.load_week(WEEK).previous_label == "the bulk open"
         schedule_changes.bulk_change(WEEK, ["b"], "shift", emps, days=1, wsw=WSW)
         assert schedule.find_shift(WEEK, "b").start == "2026-11-11T12:00:00"
-        schedule_changes.bulk_change(WEEK, ["c"], "delete", emps, wsw=WSW)
+        with schedule_undo.recording("Deleted 1 shift"):
+            schedule_changes.bulk_change(WEEK, ["c"], "delete", emps, wsw=WSW)
         assert schedule.find_shift(WEEK, "c") is None
-        assert schedule.restore_previous(WEEK)
+        schedule_undo.apply_undo(schedule_undo.undo_target([WEEK]).id)
         assert schedule.find_shift(WEEK, "c") is not None
 
     def test_routes(self, admin_client, setup):
@@ -166,13 +169,18 @@ class TestWeekEditing:
             "action": "later"})
         assert "2+shift%28s%29+moved" in r.headers["location"]
         page = admin_client.get(f"/admin/schedule?week={WEEK.isoformat()}").text
-        assert "Restore previous draft" in page and "History" in page
-        r = admin_client.post("/admin/schedule/restore", data={"week": WEEK.isoformat()})
-        assert "Restored" in r.headers["location"]
+        assert 'id="undo-form"' in page and "Undo: Moved 2 shifts a day later" in page
+        assert "History" in page
+        target = schedule_undo.undo_target([WEEK])
+        r = admin_client.post("/admin/schedule/undo", data={
+            "weeks": WEEK.isoformat(), "entry_id": target.id,
+            "return_to": f"/admin/schedule?week={WEEK.isoformat()}"})
+        assert "Undone" in r.headers["location"]
+        assert sorted(s.start[:10] for s in schedule.load_week(WEEK).shifts) == ["2026-11-10"] * 2
 
 
-class TestTemplatesAndRestore:
-    def test_edit_rotation_and_restore(self, admin_client, setup):
+class TestTemplatesAndUndo:
+    def test_edit_rotation_and_undo(self, admin_client, setup):
         schedule.add_shifts([_s("2026-11-09T12:00:00", "2026-11-09T16:00:00")], WSW)
         a = schedule.save_template_from_week("Week A", WEEK, True)
         b = schedule.save_template_from_week("Week B", WEEK, False)
@@ -194,11 +202,17 @@ class TestTemplatesAndRestore:
         firsts = [schedule.load_week(start + timedelta(weeks=k)).shifts[0] for k in range(4)]
         assert [f.employee_id for f in firsts] == ["e1", "e2", "e1", "e2"]
 
-        schedule.copy_week_forward(WEEK, 1, True, "replace", repo.load_employees())
-        w = schedule.load_week(start)
-        assert w.previous_label == "copying the week of Nov 8"
-        assert schedule.restore_previous(start)
+        r = admin_client.post("/admin/schedule/copy", data={
+            "week": WEEK.isoformat(), "count": "1", "keep_employees": "1", "mode": "replace"})
+        target = schedule_undo.undo_target([start])
+        assert target.ok and target.label == "Copied the week of Nov 8 into next week"
+        schedule_undo.apply_undo(target.id)
         assert schedule.load_week(start).shifts[0].employee_id == "e1"
+        # The rotation before it is next, across its four weeks.
+        target = schedule_undo.undo_target([start])
+        assert target.ok and target.label == "Applied the Week A / Week B rotation"
+        schedule_undo.apply_undo(target.id)
+        assert all(not schedule.load_week(start + timedelta(weeks=k)).shifts for k in range(4))
 
 
 class TestTargetsAbsencesHistory:
@@ -277,8 +291,10 @@ class TestPagesAndTools:
             "absences": {"p1": {"reason": "sick"}}}))
         dry = rebucket_weeks.rebucket(data_dir)
         assert (dry["folders"], dry["shifts"], dry["scheduled"]) == (1, 1, 1) and old.exists()
+        (data_dir / "schedule_undo.json").write_text(json.dumps({"undo": [], "redo": []}))
         rebucket_weeks.rebucket(data_dir, apply=True)
         assert not old.exists()
+        assert not (data_dir / "schedule_undo.json").exists()    # it names the old weeks
         assert [s.id for s in repo.load_week_shifts(date(2026, 11, 8))] == ["w1"]
         assert repo.load_adjustments(date(2026, 11, 8)) == {"w1": {"minutes": 0}}
         nxt = schedule.load_week(date(2026, 11, 15))

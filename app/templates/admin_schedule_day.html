@@ -9,7 +9,9 @@
        breakRule: {{ break_rule | tojson }},
        shifts: {{ shift_forms | tojson }},
        weekStart: {{ week_start_weekday }},
-       window: { start: "{{ dp.window_start.strftime('%Y-%m-%dT%H:%M:%S') }}", minutes: {{ window_minutes }} }
+       window: { start: "{{ dp.window_start.strftime('%Y-%m-%dT%H:%M:%S') }}", minutes: {{ window_minutes }} },
+       undo: {{ undo | tojson }},
+       redo: {{ redo | tojson }}
      })'>
 
 <h1 class="text-2xl font-bold text-slate-900">{{ day.strftime('%A, %B') }} {{ day.day }}, {{ day.year }}</h1>
@@ -31,6 +33,7 @@
   {% if b.staff_like != day.weekday() %}<span class="text-xs text-indigo-700">staffed like a {{ ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][b.staff_like] }}</span>{% endif %}
   <span class="text-slate-500">· <strong class="tabular-nums text-slate-800">{{ '%.1f'|format(dp.hours) }}</strong> paid hours{% if show_pay %} · est. <strong class="tabular-nums text-slate-800">${{ '{:,.0f}'.format(dp.cost) }}</strong>{% endif %}</span>
   <span class="ml-auto flex items-center gap-2">
+    {% include "_schedule_undo.html" %}
     <span class="text-xs text-slate-500">Week:</span> {{ status_pill(wp.status) }}
     {% if shifts|selectattr("shift.break_minutes")|list %}
     <form method="post" action="/admin/schedule/breaks/plan">

@@ -443,17 +443,15 @@ class ScheduledShift(BaseModel):
 class ScheduleWeek(BaseModel):
     """One work week's schedule.json: the draft being edited and, once
     published, the frozen copy the kiosk shows (None = never published or
-    unpublished)."""
+    unpublished). Undo and redo are kept apart (app/schedule_undo.py); the
+    "previous_draft" and "previous_label" of older files are ignored, and
+    dropped at the week's next save."""
     published_at: Optional[str] = None
     shifts: list[ScheduledShift] = Field(default_factory=list)
     published_shifts: Optional[list[ScheduledShift]] = None
     # The last auto-fill's assignments ({shift_id, employee_id}), so it can
     # be undone.
     last_autofill: list[dict] = Field(default_factory=list)
-    # The draft as it was before the last bulk change (copy forward, template,
-    # rotation, series edit/delete, bulk action), so it can be restored.
-    previous_draft: Optional[list[ScheduledShift]] = None
-    previous_label: str = ""
     # Earlier published versions, newest last (at most PUBLISH_HISTORY).
     history: list[dict] = Field(default_factory=list)   # {published_at, shifts}
     # Why a scheduled shift wasn't worked: shift id -> {reason, note}, reason

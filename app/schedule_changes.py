@@ -4,6 +4,7 @@ renamed (their future shifts follow or are released as open shifts),
 published shifts that no longer work (time off approved later, a day marked
 closed, an inactive employee), and editing on the week view (drag to move or
 copy, drop on a shift to swap people, bulk actions on selected shifts).
+The routes record each of these for Undo (app/schedule_undo.py).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from . import availability, hours, repo, storage
 from .models import Employee, ScheduledShift, ScheduleWeek, Settings
 from .schedule import (
     _update_week, add_shifts, find_shift, holds_role, load_week, replace_shift,
-    schedule_weeks_on_disk, short_time, snapshot,
+    schedule_weeks_on_disk, short_time,
 )
 from .timeutil import now_local, parse_iso, to_iso, week_start_for
 
@@ -44,8 +45,6 @@ def release_problem_shifts(employee: Employee, since: datetime, wsw: int) -> int
     count = []
     for ws in sorted(weeks):
         def change(w: ScheduleWeek) -> None:
-            w.previous_draft = [s.model_copy() for s in w.shifts]
-            w.previous_label = f"making {employee.name}'s shifts open"
             for s in w.shifts:
                 if bad(s):
                     s.employee_id = None
@@ -191,11 +190,9 @@ def bulk_change(week: date, shift_ids: list[str], action: str, employees: list[E
     """Apply one action to several shifts of a week: "open" (unassign),
     "assign" (to ``employee_id``, where they hold the role), "delete",
     "shift" (move ``days`` earlier/later) or "copy" (add a copy ``days``
-    earlier/later). Keeps the previous draft of every week it changes.
+    earlier/later). Shifts may land in a neighbouring week.
     Returns (changed, skipped)."""
     ids = set(shift_ids)
-    label = "the bulk copy" if action == "copy" else f"the bulk {action}"
-    snapshot(week, label)
     e = next((x for x in employees if x.id == employee_id), None)
     done, skipped, moving = [], [], []
 
@@ -234,8 +231,5 @@ def bulk_change(week: date, shift_ids: list[str], action: str, employees: list[E
     with storage.locked():
         _update_week(week, change)
         if moving:
-            # Shifts landing in a neighbouring week: keep its draft too.
-            for other in {week_start_for(parse_iso(s.start), wsw) for s in moving} - {week}:
-                snapshot(other, label)
             add_shifts(moving, wsw)
     return len(done), len(skipped)

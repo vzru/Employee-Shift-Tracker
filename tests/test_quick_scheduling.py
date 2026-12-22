@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from app import hours, repo, schedule, schedule_changes
+from app import hours, repo, schedule, schedule_changes, schedule_undo
 from app.models import BusinessHours, OpenHoursDay, ScheduledShift, Season
 
 WEEK = date(2026, 11, 8)       # Sunday
@@ -91,7 +91,8 @@ class TestBulkDuplicate:
 
     def test_copy_a_day_later_keeps_originals(self, setup):
         self._seed()
-        done, skipped = schedule_changes.bulk_change(WEEK, ["a", "b"], "copy", [], days=1, wsw=WSW)
+        with schedule_undo.recording("Duplicated 2 shifts to the next day"):
+            done, skipped = schedule_changes.bulk_change(WEEK, ["a", "b"], "copy", [], days=1, wsw=WSW)
         assert (done, skipped) == (2, 0)
         w = schedule.load_week(WEEK)
         assert sorted(s.start for s in w.shifts) == [
@@ -99,22 +100,25 @@ class TestBulkDuplicate:
         copies = [s for s in w.shifts if s.id not in ("a", "b")]
         assert all(s.series_id is None for s in copies)
         assert {s.employee_id for s in copies} == {"e1", None}
-        assert w.previous_label == "the bulk copy"
-        assert schedule.restore_previous(WEEK)
+        target = schedule_undo.undo_target([WEEK])
+        assert target.ok and target.label == "Duplicated 2 shifts to the next day"
+        schedule_undo.apply_undo(target.id)
         assert {s.id for s in schedule.load_week(WEEK).shifts} == {"a", "b"}
 
-    def test_copy_to_next_week_keeps_that_weeks_draft(self, setup):
+    def test_copy_to_next_week_can_be_undone_there(self, setup):
         self._seed()
         nxt = WEEK + timedelta(weeks=1)
         schedule.add_shifts([ScheduledShift(id="c", employee_id="e2", department="Restaurant",
                                             role_title="Cook", start="2026-11-17T12:00:00",
                                             end="2026-11-17T16:00:00")], WSW)
-        schedule_changes.bulk_change(WEEK, ["a"], "copy", [], days=7, wsw=WSW)
+        with schedule_undo.recording("Duplicated 1 shift into next week"):
+            schedule_changes.bulk_change(WEEK, ["a"], "copy", [], days=7, wsw=WSW)
         assert {s.id for s in schedule.load_week(WEEK).shifts} == {"a", "b"}
         assert sorted(s.start for s in schedule.load_week(nxt).shifts) == [
             "2026-11-16T12:00:00", "2026-11-17T12:00:00"]
-        assert schedule.load_week(nxt).previous_label == "the bulk copy"
-        assert schedule.restore_previous(nxt)
+        target = schedule_undo.undo_target([nxt])
+        assert target.ok and target.label == "Duplicated 1 shift into next week"
+        schedule_undo.apply_undo(target.id)
         assert [s.id for s in schedule.load_week(nxt).shifts] == ["c"]
 
     def test_route(self, admin_client, setup):

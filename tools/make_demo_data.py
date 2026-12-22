@@ -437,10 +437,9 @@ def generate(out: Path) -> list[str]:
     notes.append(f"{by_id[first_after.employee_id].name} skipped {after:%a %b %d}, so is not "
                  f"eligible for {key['last_holiday']:%b %d} holiday pay")
     # Break times planned for every week but the holiday ones (left for
-    # "Plan breaks" to do), without the "restore previous draft" they leave.
+    # "Plan breaks" to do). Not recorded for Undo.
     for ws in past + [cur_ws, w1, w2]:
         schedule.place_breaks(ws, settings)
-        schedule._update_week(ws, lambda w: setattr(w, "previous_draft", None))
     for ws in past + [cur_ws, w1]:
         schedule.publish(ws)
     for ws in past + [cur_ws]:

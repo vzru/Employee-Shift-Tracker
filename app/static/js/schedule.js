@@ -1,7 +1,8 @@
 /*
  * Admin schedule pages (week roster and day timeline): the add/edit shift
  * dialog (with duplicating a shift and adding it on several days at once),
- * and on the day timeline, dragging bars to move or resize shifts.
+ * and on the day timeline, dragging bars to move or resize shifts. Also
+ * holds what the page's Undo and Redo buttons would do (cfg.undo, cfg.redo).
  * Loaded before Alpine (which is deferred), so x-data="scheduleEditor(...)"
  * can find it.
  */
@@ -16,12 +17,25 @@ function scheduleEditor(cfg) {
     const [y, m, d] = (iso || '').split('-').map(Number);
     return y && m && d ? new Date(y, m - 1, d) : null;
   };
+  // Show the page again after a drag is saved, without the message of an
+  // earlier action (e.g. "Undone: ...") still in the address.
+  const reloadPage = () => {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('ok');
+    url.searchParams.delete('err');
+    if (url.href === window.location.href) window.location.reload();
+    else window.location.replace(url.href);
+  };
   return {
     employees: cfg.employees,       // [{id, name, roles: ["Dept||Title", ...]}]
     roles: cfg.roles,               // [{value: "Dept||Title", label}]
     breakRule: cfg.breakRule,       // {enabled, trigger_hours, minutes}
     shifts: cfg.shifts,             // id -> dialog fields
     weekStart: cfg.weekStart ?? 6,  // weekday the schedule week starts (Monday=0)
+    // What the page's Undo / Redo buttons (forms #undo-form, #redo-form) would
+    // do: {id, label, ok, why} (why: the reason when ok is false), or null.
+    undo: cfg.undo || null,
+    redo: cfg.redo || null,
     dlg: false,
     f: { ...blank },
     dupFrom: null,                  // {name, employee_id, date} while duplicating
@@ -82,7 +96,7 @@ function scheduleEditor(cfg) {
         const r = await fetch(url, { method: 'POST', body: new URLSearchParams(data) });
         const out = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(out.error || 'That change could not be saved.');
-        window.location.reload();
+        reloadPage();
       } catch (e) {
         this.actionError = e.message;
       }
@@ -308,7 +322,7 @@ function scheduleEditor(cfg) {
         const r = await fetch('/admin/schedule/shift/move', { method: 'POST', body });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || 'Could not move the shift.');
-        window.location.reload();
+        reloadPage();
       } catch (e) {
         this.dragError = e.message;
         this.drag = null;

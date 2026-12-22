@@ -111,6 +111,11 @@ def schedule_templates_file() -> Path:
     return data_dir() / "schedule_templates.json"
 
 
+def schedule_undo_file() -> Path:
+    """The schedule's undo and redo lists (see app/schedule_undo.py)."""
+    return data_dir() / "schedule_undo.json"
+
+
 def business_hours_file() -> Path:
     """Seasons and holiday/special-date hours (the regular week is in admin.json)."""
     return data_dir() / "business_hours.json"
