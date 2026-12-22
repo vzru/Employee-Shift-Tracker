@@ -14,18 +14,24 @@
        redo: {{ redo | tojson }},
        page: "day",
        day: "{{ day.isoformat() }}",
-       returnTo: {{ return_to | tojson }}
-     })'>
+       returnTo: {{ return_to | tojson }},
+       weekOf: "{{ wp.week_start.isoformat() }}",
+       today: "{{ today.isoformat() }}",
+       prevUrl: "/admin/schedule/day?date={{ prev_day.isoformat() }}",
+       nextUrl: "/admin/schedule/day?date={{ next_day.isoformat() }}",
+       todayUrl: {{ ("/admin/schedule/day" if day != today else "") | tojson }},
+       weekUrl: "/admin/schedule?week={{ wp.week_start.isoformat() }}"
+     })' @keydown.window="onKey($event)">
 
 <h1 class="text-2xl font-bold text-slate-900">{{ day.strftime('%A, %B') }} {{ day.day }}, {{ day.year }}</h1>
 {% set nav = "week" %}{% include "_schedule_nav.html" %}
 
 <div class="mt-3 flex flex-wrap items-center gap-2 text-sm">
-  <a href="/admin/schedule/day?date={{ prev_day.isoformat() }}"
+  <a href="/admin/schedule/day?date={{ prev_day.isoformat() }}" title="Previous day (←)"
      class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 hover:bg-slate-50">&larr; {{ prev_day.strftime('%a') }}</a>
-  <a href="/admin/schedule/day?date={{ next_day.isoformat() }}"
+  <a href="/admin/schedule/day?date={{ next_day.isoformat() }}" title="Next day (→)"
      class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 hover:bg-slate-50">{{ next_day.strftime('%a') }} &rarr;</a>
-  <a href="/admin/schedule?week={{ wp.week_start.isoformat() }}"
+  <a href="/admin/schedule?week={{ wp.week_start.isoformat() }}" title="Back to the week (W)"
      class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 hover:bg-slate-50">Week</a>
   {% set b = dp.business %}
   <span class="text-slate-500">{% if dp.open_label in ("Closed", "Hours not set") %}{{ dp.open_label }}{% else %}Open {{ dp.open_label }}{% endif %}</span>
@@ -49,15 +55,15 @@
     {% endif %}
     <div class="inline-flex divide-x divide-slate-300 overflow-hidden rounded-lg border border-slate-300 bg-white" role="group" aria-label="Copy and paste">
       <button type="button" @click="copyDay()" {% if not shifts %}disabled{% endif %}
-              title="Copy all of this day's shifts, then paste them on another day or week"
+              title="Copy all of this day's shifts (Ctrl+C), then paste them on another day or week"
               class="px-3 py-1.5 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Copy day</button>
       <button type="button" @click='openCopyDay("{{ day.isoformat() }}")' {% if not shifts %}disabled{% endif %}
               title="Copy this day's shifts to other days and weeks"
               class="px-3 py-1.5 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">Copy day to…</button>
-      <button type="button" x-show="clip" x-cloak @click="pasteHere()" :title="clip ? 'Paste ' + clip.summary + ' here (people kept)' : ''"
+      <button type="button" x-show="clip" x-cloak @click="pasteHere()" :title="clip ? 'Paste ' + clip.summary + ' here, people kept (Ctrl+V)' : ''"
               class="px-3 py-1.5 font-medium text-indigo-700 hover:bg-slate-50">Paste here</button>
     </div>
-    <button type="button" @click='openAdd({ date: "{{ day.isoformat() }}" })'
+    <button type="button" @click='openAdd({ date: "{{ day.isoformat() }}" })' title="Add a shift on this day (N)"
             class="rounded-lg bg-indigo-600 px-4 py-1.5 font-medium text-white hover:bg-indigo-500">+ Add shift</button>
   </span>
 </div>
@@ -142,6 +148,7 @@
     Copy day takes all of this day's shifts to paste on another day (here or on the week view); Copy day to… copies
     them to other days and weeks in one go.
     Changes are saved as a draft. Publish the week from the week view to show them on the kiosk.
+    <button type="button" @click="keysOpen = true" class="font-medium text-indigo-600 hover:underline">Keyboard shortcuts (?)</button>
   </p>
 </div>
 
@@ -203,12 +210,13 @@
 <!-- Room to scroll past the bar below, then what's copied -->
 <div x-show="clip" x-cloak class="h-20"></div>
 <div x-show="clip" x-cloak class="fixed inset-x-0 bottom-0 z-30 shadow-lg">
-{% set clip_hint = "Click Paste here to add them to this day, people kept, or open another day or the week view to paste there." %}
+{% set clip_hint = "Click Paste here (or press Ctrl+V) to add them to this day, people kept, or open another day or the week view to paste there." %}
 {% include "_schedule_clipboard.html" %}
 </div>
 
 {% include "_schedule_shift_dialog.html" %}
 {% include "_schedule_copy_day.html" %}
+{% set keys_page = "day" %}{% include "_schedule_keys.html" %}
 </div>
 <script src="/static/js/schedule.js"></script>
 {% endblock %}

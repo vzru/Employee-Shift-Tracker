@@ -409,9 +409,11 @@ def generate(out: Path) -> list[str]:
     write_time_off(emps, cur_ws, key["xmas"])
     settings = repo.load_settings()
 
-    # Past weeks back to the most recent public holiday (4 to 8 weeks).
+    # Past weeks back to the most recent public holiday: at least 4 weeks, and
+    # up to 11 (Thanksgiving to Christmas, or Canada Day to Labour Day, is
+    # about 10), so the week of that holiday is always built.
     hol_ws = week_start_for(key["last_holiday"], WSW)
-    weeks_back = min(8, max(4, (cur_ws - hol_ws).days // 7))
+    weeks_back = min(12, max(4, (cur_ws - hol_ws).days // 7))
     past = [cur_ws - timedelta(weeks=k) for k in range(weeks_back, 0, -1)]
     w1, w2 = cur_ws + timedelta(weeks=1), cur_ws + timedelta(weeks=2)
     xmas_ws = week_start_for(key["xmas"], WSW)

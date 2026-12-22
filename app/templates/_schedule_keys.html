@@ -1,0 +1,111 @@
+{#- Keyboard shortcuts on the schedule pages (scheduleEditor.onKey in
+    static/js/schedule.js): the list of them that ? opens, the "Delete 3
+    shifts?" question the Delete key asks on the week view, and the short
+    note a shortcut leaves (e.g. why Undo can't be done now). Set keys_page
+    to "week" or "day" first. Used inside x-data="scheduleEditor(...)".
+    Each row is ([keys, or other keys that do the same], what it does); a
+    key like "Ctrl+Shift+Z" shows as Ctrl + Shift + Z. -#}
+{% set undo_rows = [
+  (["Ctrl+Z"], "Undo the last change"),
+  (["Ctrl+Y", "Ctrl+Shift+Z"], "Redo it"),
+] %}
+{% set key_groups = {
+  "week": [
+    ("Moving around", [
+      (["←", "→"], "Previous or next week"),
+      (["T"], "This week"),
+      (["?"], "Show this list"),
+    ]),
+    ("Adding and editing", [
+      (["N"], "Add a shift on the day you point at (or today, or the week's first day)"),
+      (["Ctrl+Enter"], "Save the shift you're adding or editing"),
+      (["Ctrl+A"], "Select every shift showing"),
+      (["Delete"], "Delete the selected shifts (asks first)"),
+      (["Esc"], "Close what's open, or clear the selection"),
+    ]),
+    ("Copy and paste", [
+      (["Ctrl+C"], "Copy the selected shifts"),
+      (["Ctrl+X"], "Cut the selected shifts"),
+      (["Ctrl+V"], "Paste on the day you point at"),
+    ]),
+    ("Undo", undo_rows),
+  ],
+  "day": [
+    ("Moving around", [
+      (["←", "→"], "Previous or next day"),
+      (["T"], "Today"),
+      (["W"], "Back to the week"),
+      (["?"], "Show this list"),
+    ]),
+    ("Adding and editing", [
+      (["N"], "Add a shift on this day"),
+      (["Ctrl+Enter"], "Save the shift you're adding or editing"),
+      (["Esc"], "Close what's open"),
+    ]),
+    ("Copy and paste", [
+      (["Ctrl+C"], "Copy this whole day"),
+      (["Ctrl+V"], "Paste here, people kept"),
+    ]),
+    ("Undo", undo_rows),
+  ],
+}[keys_page] %}
+
+<div x-show="keysOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
+     @keydown.escape.window="keysOpen = false">
+  <div class="max-h-full w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" @click.outside="keysOpen = false"
+       role="dialog" aria-modal="true" aria-labelledby="keys-title">
+    <h2 id="keys-title" class="text-lg font-semibold text-slate-900">Keyboard shortcuts</h2>
+    <p class="text-sm text-slate-500">They wait while you're typing in a box, except Ctrl+Enter and Esc.</p>
+    <div class="mt-2 grid gap-x-6 sm:grid-cols-2">
+      {% for title, rows in key_groups %}
+      <section class="mt-3">
+        <h3 class="text-xs font-medium uppercase tracking-wide text-slate-400">{{ title }}</h3>
+        <dl class="mt-1 text-sm">
+          {% for keys, what in rows %}
+          <div class="flex items-baseline justify-between gap-3 border-b border-slate-100 py-1.5">
+            <dt class="text-slate-700">{{ what }}</dt>
+            <dd class="shrink-0 whitespace-nowrap text-xs text-slate-400">
+              {%- for alt in keys %}{% if not loop.first %} or {% endif %}
+              {%- for k in alt.split("+") %}{% if not loop.first %}+{% endif %}<kbd class="rounded border border-slate-300 bg-slate-50 px-1.5 font-mono text-xs text-slate-700">{{ k }}</kbd>{% endfor %}
+              {%- endfor -%}
+            </dd>
+          </div>
+          {% endfor %}
+        </dl>
+      </section>
+      {% endfor %}
+    </div>
+    <div class="mt-4 flex justify-end">
+      <button type="button" @click="keysOpen = false" class="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100">Close</button>
+    </div>
+  </div>
+</div>
+
+{% if keys_page == "week" %}
+{#- The Delete key's question; Delete presses the bulk bar's Delete (#bulk-delete). -#}
+<div x-show="delOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
+     @keydown.escape.window="delOpen = false">
+  <div id="delete-confirm" class="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl" @click.outside="delOpen = false"
+       role="alertdialog" aria-modal="true" aria-labelledby="delete-confirm-title" aria-describedby="delete-confirm-text">
+    <h2 id="delete-confirm-title" class="text-lg font-semibold text-slate-900" x-text="deleteQuestion()"></h2>
+    <p id="delete-confirm-text" class="text-sm text-slate-500"
+       x-text="selected.length === 1 ? 'Undo puts it back.' : 'Undo puts them back.'"></p>
+    <p class="mt-1 text-xs text-slate-400" x-text="summarize(selected)"></p>
+    <div class="mt-4 flex justify-end gap-2 text-sm">
+      <button type="button" @click="delOpen = false" title="Esc"
+              class="rounded-lg px-4 py-2 text-slate-600 hover:bg-slate-100">Cancel</button>
+      <button type="button" id="delete-confirm-yes" @click="deleteSelected()" title="Enter"
+              class="rounded-lg bg-red-600 px-4 py-2 font-medium text-white hover:bg-red-500">Delete</button>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{#- What a shortcut has to say (e.g. why Undo can't be done now), for a few seconds. -#}
+<div x-show="hint" x-cloak role="status" aria-live="polite"
+     class="pointer-events-none fixed inset-x-0 top-4 z-50 flex justify-center px-4">
+  <div class="pointer-events-auto flex items-center gap-3 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm text-slate-800 shadow-lg">
+    <span x-text="hint"></span>
+    <button type="button" @click="hint = ''" aria-label="Dismiss" class="text-slate-400 hover:text-slate-700">&times;</button>
+  </div>
+</div>

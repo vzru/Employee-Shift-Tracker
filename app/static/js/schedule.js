@@ -11,6 +11,15 @@
  * day /admin/schedule/copy-day (app/schedule_copy.py); both come back with
  * a message.
  *
+ * Keyboard shortcuts (onKey, bound with @keydown.window on the page's x-data
+ * root; the list behind ? is templates/_schedule_keys.html): arrows and T
+ * (W on the day page) move around, N adds a shift, Ctrl+C / X / V copy, cut
+ * and paste, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+A and Delete select and
+ * delete on the week view, Ctrl+Enter saves the shift dialog and Esc closes
+ * or clears. They leave text boxes alone. cfg.page ("week", "day") decides
+ * what a few of them do; prevUrl, nextUrl, todayUrl and weekUrl are where
+ * the moving-around keys go.
+ *
  * Loaded before Alpine (which is deferred), so x-data="scheduleEditor(...)"
  * can find it.
  */
@@ -20,6 +29,10 @@ const CLIP_KEY = 'schedule.clipboard';
 // Set while a cut is being pasted (to the clipboard's "at"): when the page
 // comes back without an error, the cut is done and the clipboard is cleared.
 const CUT_KEY = 'schedule.cutPending';
+// After sending a form, repeats (a double click, a key pressed again) are
+// ignored until the page changes. If it never does (the page was stopped
+// while it loaded), forms and keys work again after this long.
+const SUBMIT_WAIT_MS = 10000;
 
 function readClipboard() {
   try {
@@ -59,6 +72,18 @@ function submitForm(action, fields) {
   }
   document.body.appendChild(form);
   form.submit();
+}
+
+// Whether keys pressed now go into a box (a text field, list or editable
+// text): shortcuts then leave them alone.
+function typingIn(el) {
+  return !!el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+}
+
+// Whether some of the page's text is selected (Ctrl+C then copies the text).
+function textSelected() {
+  const sel = window.getSelection ? window.getSelection() : null;
+  return !!sel && !sel.isCollapsed && sel.toString().trim() !== '';
 }
 
 function scheduleEditor(cfg) {
@@ -117,10 +142,20 @@ function scheduleEditor(cfg) {
     rowDepts: cfg.rowDepts || {},   // week view: employee id -> departments of their row
     clip: readClipboard(),          // see CLIP_KEY, or null
     pointed: null,                  // week view: the roster cell under the pointer, {day, row}
-    submitting: false,              // a paste or day copy is on its way (ignore repeats)
+    submitting: false,              // a form is on its way (ignore repeats; see holdSubmits)
+    submitTimer: null,
     // "Copy day to..." dialog: the day, ticked days, how many more weeks,
     // keep the people, and what to do with days that already have shifts.
     cd: { open: false, day: '', targets: [], weeks: 0, keep: true, mode: 'add' },
+    // Keyboard shortcuts: where the arrow keys, T and W go ("" for none),
+    // the week shown and today (ISO dates; N adds on today if it's showing).
+    urls: { prev: cfg.prevUrl || '', next: cfg.nextUrl || '', today: cfg.todayUrl || '', week: cfg.weekUrl || '' },
+    weekOf: cfg.weekOf || '',
+    today: cfg.today || '',
+    keysOpen: false,                // the list of shortcuts (?)
+    delOpen: false,                 // "Delete 3 shifts?" (the Delete key)
+    hint: '',                       // a short note from a shortcut, shown for a few seconds
+    hintTimer: null,
 
     init() {
       // Back from pasting a cut: done unless it came back with an error.
@@ -137,7 +172,7 @@ function scheduleEditor(cfg) {
         if (e.key === CLIP_KEY || e.key === null) this.clip = readClipboard();
       });
       window.addEventListener('pageshow', e => {
-        if (e.persisted) { this.submitting = false; this.clip = readClipboard(); }
+        if (e.persisted) { this.releaseSubmits(); this.clip = readClipboard(); }
       });
     },
 
@@ -203,7 +238,7 @@ function scheduleEditor(cfg) {
     pasteAt(day, row) {
       const c = this.clip;
       if (!c || !day || this.submitting) return;
-      this.submitting = true;
+      this.holdSubmits();
       if (c.mode === 'cut') {
         try { sessionStorage.setItem(CUT_KEY, c.at); } catch (e) { /* the clipboard just stays */ }
       }
@@ -224,10 +259,23 @@ function scheduleEditor(cfg) {
       return true;
     },
     // A form's @submit: send it only once (a double click on "Copy" would
-    // otherwise copy the day twice). Reset when the page comes back (pageshow).
+    // otherwise copy the day twice). Reset when the page comes back
+    // (pageshow), or after SUBMIT_WAIT_MS.
     submitOnce(ev) {
-      if (this.submitting) ev.preventDefault();
+      if (this.submitting) { ev.preventDefault(); return; }
+      this.holdSubmits();
+    },
+    // A form is on its way: ignore repeats until the page changes, or for
+    // SUBMIT_WAIT_MS if it doesn't (stopped while loading), so the page
+    // can't be left with every form and key doing nothing.
+    holdSubmits() {
       this.submitting = true;
+      clearTimeout(this.submitTimer);
+      this.submitTimer = setTimeout(() => { this.submitting = false; }, SUBMIT_WAIT_MS);
+    },
+    releaseSubmits() {
+      clearTimeout(this.submitTimer);
+      this.submitting = false;
     },
     // Day timeline: copy all the day's shifts (people kept), or paste here.
     copyDay() { this.setClipboard('copy', this.shiftIds(s => s.date === this.pageDay)); },
@@ -267,8 +315,213 @@ function scheduleEditor(cfg) {
       return `Copies to ${days} day${days === 1 ? '' : 's'} in all.${later}`;
     },
 
+    // --- Keyboard shortcuts (@keydown.window="onKey($event)") ---
+    // A dialog or overlay is open: other shortcuts wait until it's closed.
+    dialogOpen() {
+      return !!(this.dlg || this.cd.open || this.copyOpen || this.tplOpen || this.autoOpen
+                || this.breaksOpen || this.keysOpen || this.delOpen);
+    },
+    // A short note for a few seconds (why Undo can't be done now, where to
+    // point before pasting...).
+    say(text) {
+      this.hint = text;
+      clearTimeout(this.hintTimer);
+      this.hintTimer = setTimeout(() => { this.hint = ''; }, 5000);
+    },
+    onKey(e) {
+      if (e.isComposing || typeof e.key !== 'string') return;
+      const mod = e.ctrlKey || e.metaKey;           // ⌘ on a Mac works like Ctrl
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (key === 'Escape') {
+        // An open dialog closes itself (its own @keydown.escape.window);
+        // with none open, Esc clears the selection.
+        this.hint = '';
+        if (!this.dialogOpen()) this.selected = [];
+        // A change is on its way (e.g. Esc to close the shift dialog just
+        // after saving): don't let Esc also stop the page loading, as the
+        // browser would. The change may well be saved already; this way the
+        // page comes back showing it.
+        if (this.submitting) e.preventDefault();
+        return;
+      }
+      if (this.dlg) {
+        // The shift dialog: Ctrl+Enter saves it, even from a box.
+        if (mod && key === 'Enter' && !e.altKey) {
+          e.preventDefault();
+          if (!e.repeat) this.saveShift();
+        }
+        return;
+      }
+      if (this.delOpen) {
+        // "Delete 3 shifts?": Enter deletes, unless one of its buttons has
+        // the focus (then Enter presses that button).
+        const onButton = e.target && e.target.closest && e.target.closest('#delete-confirm button');
+        if (key === 'Enter' && !mod && !e.altKey && !onButton) {
+          e.preventDefault();
+          if (!e.repeat) this.deleteSelected();
+        }
+        return;
+      }
+      if (this.dialogOpen()) {
+        if (key === '?' && this.keysOpen && !mod && !e.altKey) this.keysOpen = false;
+        return;
+      }
+      // Typing in a box, Alt (and AltGr) combinations, a timeline drag, or a
+      // change already on its way: leave the key alone.
+      if (typingIn(e.target) || e.altKey || this.drag || this.submitting) return;
+      if (mod ? this.ctrlShortcut(e, key) : this.plainShortcut(e, key)) e.preventDefault();
+    },
+    // Ctrl + a key. True when it was used (the browser's own action is skipped).
+    ctrlShortcut(e, key) {
+      if (key === 'z') {
+        if (!e.repeat) this.undoRedo(e.shiftKey ? 'redo' : 'undo');
+        return true;
+      }
+      if (e.shiftKey) return false;                 // Ctrl+Shift+C etc. stay the browser's
+      if (key === 'y') {
+        if (!e.repeat) this.undoRedo('redo');
+        return true;
+      }
+      if (key === 'c') return this.copyKey();
+      if (key === 'x') return this.cutKey();
+      if (key === 'v') {
+        if (!e.repeat) this.pasteKey();
+        return true;
+      }
+      if (key === 'a') return this.selectAllKey();
+      return false;
+    },
+    // A key on its own. True when it was used.
+    plainShortcut(e, key) {
+      const go = url => {
+        if (!url) return false;
+        if (!e.repeat) window.location.href = url;
+        return true;
+      };
+      if (key === '?') { this.keysOpen = true; return true; }
+      if (key === 'Delete' || key === 'Backspace') {
+        if (!this.selected.length) return false;
+        if (!e.repeat) this.askDelete();
+        return true;
+      }
+      if (key === 'ArrowLeft' && !e.shiftKey) return go(this.urls.prev);
+      if (key === 'ArrowRight' && !e.shiftKey) return go(this.urls.next);
+      if (key === 't') return go(this.urls.today);
+      if (key === 'w') return go(this.urls.week);
+      if (key === 'n') {
+        if (!e.repeat) this.addKey();
+        return true;
+      }
+      return false;
+    },
+    // Ctrl+Z / Ctrl+Y: press the page's Undo or Redo button (#undo-form,
+    // #redo-form), or say why there's nothing to do.
+    undoRedo(kind) {
+      const t = this[kind];
+      if (!t) {
+        this.say(`There's nothing to ${kind} on this page.`);
+        return;
+      }
+      if (!t.ok) {
+        this.say(t.why || `That can't be ${kind === 'undo' ? 'undone' : 'redone'} now.`);
+        return;
+      }
+      const form = document.getElementById(`${kind}-form`);
+      if (!form) return;
+      this.holdSubmits();
+      form.submit();
+    },
+    // Ctrl+C: copy the selected shifts, or on the day page the whole day.
+    // Text selected on the page is copied as usual instead.
+    copyKey() {
+      if (textSelected()) return false;
+      if (this.selected.length) {
+        this.copySelected();
+        return true;
+      }
+      if (this.page !== 'day') return false;
+      if (!this.shiftIds(s => s.date === this.pageDay).length) this.say('There are no shifts on this day to copy.');
+      else this.copyDay();
+      return true;
+    },
+    // Ctrl+X: cut the selected shifts.
+    cutKey() {
+      if (!this.selected.length) return false;
+      this.cutSelected();
+      return true;
+    },
+    // Ctrl+V: paste on the day pointed at (on the day page, on its day).
+    pasteKey() {
+      if (!this.clip) {
+        this.say(this.page === 'day' ? 'Nothing is copied yet. Ctrl+C copies this day.'
+                                     : 'Nothing is copied yet. Select some shifts, then press Ctrl+C.');
+      } else if (!this.pastePointed()) {
+        this.say("Point at a day in someone's row, then press Ctrl+V.");
+      }
+    },
+    // Ctrl+A (week view): select every shift showing (the department filter decides).
+    selectAllKey() {
+      if (this.page !== 'week') return false;
+      const ids = this.shiftIds((s, id) => this.visible(id));
+      if (ids.length) this.selected = ids;
+      else this.say('There are no shifts showing to select.');
+      return true;
+    },
+    // N: add a shift. Day page: on its day. Week view: on the cell pointed
+    // at (that person, or an open shift on the Unassigned row), else today
+    // if it's in the week shown, else the week's first day.
+    addKey() {
+      if (this.page === 'day') {
+        this.openAdd({ date: this.pageDay });
+        return;
+      }
+      const p = this.pointed;
+      if (p) {
+        this.openAdd(p.row && p.row !== 'open' ? { employee_id: p.row, date: p.day } : { date: p.day });
+        return;
+      }
+      const days = this.weekDaysOf(this.weekOf).map(d => d.iso);
+      this.openAdd({ date: days.includes(this.today) || !days.length ? this.today : days[0] });
+    },
+    // Delete (or Backspace): ask "Delete 3 shifts?" first.
+    askDelete() {
+      if (!this.selected.length || !document.getElementById('bulk-delete')) return;
+      this.delOpen = true;
+      // Once it shows (x-show waits a frame), so Enter and Tab start on Delete.
+      this.$nextTick(() => requestAnimationFrame(() => {
+        const yes = document.getElementById('delete-confirm-yes');
+        if (yes && this.delOpen) yes.focus();
+      }));
+    },
+    deleteQuestion() {
+      const n = this.selected.length;
+      return `Delete ${n} shift${n === 1 ? '' : 's'}?`;
+    },
+    // Delete them with the bulk bar's Delete button (#bulk-delete), so it's
+    // the same action, message and Undo as clicking it.
+    deleteSelected() {
+      this.delOpen = false;
+      const btn = document.getElementById('bulk-delete');
+      if (btn && this.selected.length && !this.submitting) btn.click();
+    },
+    // Ctrl+Enter in the shift dialog: save it as its Save / Add button does
+    // (#shift-form). Waits until a time typed in a box is taken in: the time
+    // picker hands it over on the next tick, and the break worked out from
+    // it reaches the page just after.
+    saveShift() {
+      this.$nextTick(() => queueMicrotask(() => {
+        const form = document.getElementById('shift-form');
+        if (!form || !this.dlg || this.submitting) return;
+        if (form.requestSubmit) form.requestSubmit();
+        else { const save = document.getElementById('shift-save'); if (save) save.click(); }
+      }));
+    },
+
     // --- Week view: select, drag to move/copy, drop on a shift to swap ---
     chipClick(ev, id) {
+      // Shift-click also highlights the text between clicks; drop that, so
+      // Ctrl+C then copies the shifts rather than the text.
+      if (ev.shiftKey && window.getSelection) window.getSelection().removeAllRanges();
       if (ev.shiftKey || ev.ctrlKey || ev.metaKey || this.selected.length) this.toggleSelect(id);
       else this.openEdit(id);
     },

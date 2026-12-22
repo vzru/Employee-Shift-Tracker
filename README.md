@@ -184,13 +184,29 @@ payroll export.
   moving, copying, swapping or deleting shifts, bulk actions, pasting,
   copying a day, copy forward, templates and rotations, auto-fill, planned
   breaks, open shifts for staffing needs, and an employee's shifts made open.
-  Pointing at the button shows what it will undo ("Undo: Moved Ana's Fri
-  shift"); a change that reached into other weeks is undone in all of them at
-  once, and Redo puts it back.
+  Pointing at the button shows what it will undo ("Undo (Ctrl+Z): Moved
+  Ana's Fri shift"); a change that reached into other weeks is undone in all
+  of them at once, and Redo puts it back.
   It's safe with several PCs editing: if a week was changed since (on another
   PC or page), Undo says which week and leaves everything as it is rather
   than throw that change away. Undo only changes the draft; publish again to
   show the result on the kiosk.
+- **Keyboard shortcuts** (week and day views; press **?** for the list, or
+  click "Keyboard shortcuts" under the roster or timeline). They wait while
+  you're typing in a box, except Ctrl+Enter and Esc:
+  - **←** / **→** previous or next week (or day), **T** this week (or today),
+    **W** from a day back to its week
+  - **N** add a shift on the day you point at (in that person's row, or open
+    on Unassigned; pointing at nothing, today, or the week's first day when
+    today isn't in it); on a day's timeline, on that day
+  - **Ctrl+C** / **Ctrl+X** copy or cut the selected shifts, **Ctrl+V** paste
+    them on the day you point at; on a day's timeline Ctrl+C copies the whole
+    day and Ctrl+V pastes there
+  - **Ctrl+Z** undo, **Ctrl+Y** (or Ctrl+Shift+Z) redo
+  - **Ctrl+A** select every shift showing, **Delete** delete the selected
+    shifts (it asks first; Undo puts them back)
+  - **Ctrl+Enter** save the shift you're adding or editing, **Esc** close a
+    dialog or clear the selection
 - **Templates** (Schedule > Templates): edit a template's shifts directly, and
   apply a **rotation** of 2–4 templates in turn (Week A / Week B).
 - **History and printing**: each week keeps its last 10 published versions,

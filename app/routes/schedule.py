@@ -205,6 +205,7 @@ def day_page(request: Request, ok: str | None = None, err: str | None = None,
     return templates.TemplateResponse(request, "admin_schedule_day.html", {
         "wp": wp, "dp": dp, "day": day, "shifts": shifts,
         "prev_day": day - timedelta(days=1), "next_day": day + timedelta(days=1),
+        "today": now_local().date(),
         "window_minutes": int((dp.window_end - dp.window_start).total_seconds() // 60),
         "max_cov": max(dp.coverage + dp.needed + [1]),
         "return_to": f"/admin/schedule/day?date={day.isoformat()}",

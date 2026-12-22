@@ -2,17 +2,23 @@
     routes/schedule._undo_context): needs undo and redo (each {id, label, ok,
     why}, or none when there's nothing), undo_weeks and return_to. A button
     that can't be used now is greyed out with the reason as its tooltip. The
-    forms' ids (undo-form, redo-form) are for keyboard shortcuts. -#}
+    forms' ids (undo-form, redo-form) are for the keyboard shortcuts, Ctrl+Z
+    and Ctrl+Y (scheduleEditor.undoRedo in static/js/schedule.js); like them,
+    a double click sends a form only once (submitOnce). Include it inside
+    x-data="scheduleEditor(...)". -#}
 {% if undo or redo %}
 <div class="inline-flex divide-x divide-slate-300 overflow-hidden rounded-lg border border-slate-300 bg-white text-sm"
      role="group" aria-label="Undo and redo">
   {% for kind, t in [("undo", undo), ("redo", redo)] if t %}
-  {% set tip = (kind|capitalize ~ ": " ~ t.label) if t.ok else t.why %}
-  <form id="{{ kind }}-form" method="post" action="/admin/schedule/{{ kind }}" title="{{ tip }}">
+  {% set undo_key = {"undo": "Z", "redo": "Y"}[kind] %}
+  {% set tip = (kind|capitalize ~ " (Ctrl+" ~ undo_key ~ "): " ~ t.label) if t.ok else t.why %}
+  <form id="{{ kind }}-form" method="post" action="/admin/schedule/{{ kind }}" title="{{ tip }}"
+        @submit="submitOnce($event)">
     {% for w in undo_weeks %}<input type="hidden" name="weeks" value="{{ w }}">{% endfor %}
     <input type="hidden" name="entry_id" value="{{ t.id }}">
     <input type="hidden" name="return_to" value="{{ return_to }}">
-    <button {% if not t.ok %}disabled{% endif %} title="{{ tip }}" aria-label="{{ tip }}"
+    <button {% if not t.ok %}disabled{% endif %} title="{{ tip }}"
+            aria-label="{{ (kind|capitalize ~ ': ' ~ t.label) if t.ok else t.why }}" aria-keyshortcuts="Control+{{ undo_key }}"
             class="px-3 py-1.5 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">{{ kind|capitalize }}</button>
   </form>
   {% endfor %}

@@ -1,5 +1,6 @@
 {#- Add / edit / duplicate a scheduled shift. Used inside x-data="scheduleEditor(...)"
-    (static/js/schedule.js) on the week and day pages; expects return_to. -#}
+    (static/js/schedule.js) on the week and day pages; expects return_to.
+    Ctrl+Enter saves it (scheduleEditor.saveShift submits #shift-form). -#}
 {% from "_time_input.html" import time_input %}
 <div x-show="dlg" x-cloak
      class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
@@ -9,7 +10,7 @@
     <p class="text-sm text-slate-500" x-show="f.id" x-text="f.name"></p>
     <p class="text-sm text-slate-500" x-show="dupFrom" x-cloak x-text="dupNote()"></p>
 
-    <form method="post" action="/admin/schedule/shift/save" class="mt-4 space-y-4">
+    <form id="shift-form" method="post" action="/admin/schedule/shift/save" @submit="submitOnce($event)" class="mt-4 space-y-4">
       <input type="hidden" name="return_to" value="{{ return_to }}">
       <input type="hidden" name="shift_id" :value="f.id">
       <input type="hidden" name="week" :value="f.week">
@@ -152,9 +153,9 @@
           <button type="button" x-show="f.id" @click="duplicate()"
                   title="Start a new shift with these details, e.g. for someone else or another day"
                   class="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">Duplicate</button>
-          <button type="button" @click="dlg = false"
+          <button type="button" @click="dlg = false" title="Esc"
                   class="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100">Cancel</button>
-          <button type="submit"
+          <button type="submit" id="shift-save" :title="(f.id ? 'Save' : 'Add') + ' (Ctrl+Enter)'"
                   class="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
                   x-text="f.id ? 'Save' : (f.also.length ? 'Add ' + (f.also.length + 1) + ' shifts' : 'Add shift')"></button>
         </div>
