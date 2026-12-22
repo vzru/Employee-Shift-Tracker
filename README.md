@@ -124,6 +124,17 @@ payroll export.
   best first: those free, with the fewest warnings (outside availability,
   overtime, student 28h, max hours, rest rules), then the fewest hours that
   week, then the lowest rate. One click picks them.
+- **Quick fill** (shift dialog, week and day views): a row of one-click picks
+  that fill in the role, start, end and break, so adding a shift is: click
+  the day, click a pick, save. It offers that day's standard shifts from
+  Staffing needs ("Server 4p–11p", with "2 needed" on those not yet
+  covered, which come first), and for a person only roles they hold. For a
+  person it also offers their own recent shifts: "Same as last Fri" (the same
+  weekday a week before) and their "Last shift" in the 4 weeks before, with
+  its break. A standard shift gets the automatic break from the break rule;
+  one that starts after midnight ("Cook 1a–2a (after midnight)") moves the
+  date to that morning. The picks follow the date and person chosen;
+  clicking one never saves.
 - **Auto-fill** (week view): assigns the week's open shifts, earliest first,
   to the top of each one's "who can work it" list, optionally creating open
   shifts for unfilled staffing needs first. By default it only assigns someone

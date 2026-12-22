@@ -29,7 +29,8 @@ max hours are warnings.
 NEEDS: each day is laid out on that date's open hours (app/hours.py: regular
 week, season, or holiday/special date) and compared with the staffing needs
 (app/staffing.py): which standard shift slots are filled, and where fewer
-people than an hourly minimum are on shift.
+people than an hourly minimum are on shift. slot_needs counts one date's
+slots the same way without the rest (the shift dialog's quick fill).
 
 Who can work a shift, and auto-fill, are in app/assign.py; changes that
 reach across weeks (an employee leaving or renamed, published conflicts,
@@ -951,6 +952,39 @@ def _day_window(dh: "hours.DayHours", shifts: list[PlannedShift],
     return w0, w1
 
 
+def _near_day(shifts: list[PlannedShift], d: date) -> list[PlannedShift]:
+    """The shifts that can fill ``d``'s staffing needs: those running that
+    day or starting the next (a slot after midnight)."""
+    day0 = datetime.combine(d, time(0))
+    return [p for p in shifts if p.start < day0 + timedelta(days=2) and p.end > day0]
+
+
+def slot_needs(day: date, settings: Optional[Settings] = None,
+               employees: Optional[list[Employee]] = None) -> list["staffing.DayNeed"]:
+    """``day``'s staffing slots and how the draft fills them, as the week and
+    day pages count them (analyze_week): the week's earlier days are matched
+    first, since one shift fills only one place. A date set to Closed, or a
+    slot tied to opening or closing on a day with no hours, has none."""
+    settings = settings or repo.load_settings()
+    employees = employees if employees is not None else repo.load_employees()
+    emp_by_id = {e.id: e for e in employees}
+    ws = week_start_for(day, settings.overtime.week_start_weekday)
+    # The week either side too: an overnight shift from the day before, or
+    # one after midnight, can be in another week's file.
+    context = [_plan_shift(s, w, emp_by_id, {}, settings)
+               for w in (ws - timedelta(weeks=1), ws, ws + timedelta(weeks=1))
+               for s in load_week(w).shifts]
+    days = [ws + timedelta(days=i) for i in range((day - ws).days + 1)]
+    day_hours = hours.days_hours(days, settings)
+    plan = staffing.load()
+    used: set[str] = set()
+    needs: list[staffing.DayNeed] = []
+    for d in days:
+        needs = staffing.day_needs(day_hours[d], plan)
+        staffing.match(needs, _near_day(context, d), used)
+    return needs
+
+
 def analyze_week(week_start: date, settings: Optional[Settings] = None,
                  employees: Optional[list[Employee]] = None) -> WeekPlan:
     """Load a week's draft and work out hours, cost and every issue."""
@@ -1136,8 +1170,7 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
     used: set[str] = set()
     for d in days:
         todays = [p for p in this_week if p.start.date() == d]
-        day0 = datetime.combine(d, time(0))
-        nearby = [p for p in context if p.start < day0 + timedelta(days=2) and p.end > day0]
+        nearby = _near_day(context, d)
         dh = day_hours[d]
         needs = staffing.day_needs(dh, plan)
         staffing.match(needs, nearby, used)

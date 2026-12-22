@@ -1,6 +1,8 @@
 {#- Add / edit / duplicate a scheduled shift. Used inside x-data="scheduleEditor(...)"
     (static/js/schedule.js) on the week and day pages; expects return_to.
-    Ctrl+Enter saves it (scheduleEditor.saveShift submits #shift-form). -#}
+    Ctrl+Enter saves it (scheduleEditor.saveShift submits #shift-form).
+    Quick fill (#quick-fill) fills in the role, times and break from the day's
+    standard shifts or the person's recent ones (scheduleEditor.loadQuick). -#}
 {% from "_time_input.html" import time_input %}
 <div x-show="dlg" x-cloak
      class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
@@ -39,10 +41,27 @@
         </label>
       </div>
 
+      <div x-show="quickChips().length" x-cloak>
+        <span id="quick-fill-label" class="text-xs font-medium text-slate-500">Quick fill</span>
+        <div id="quick-fill" class="mt-1 flex flex-wrap gap-1.5" role="group" aria-labelledby="quick-fill-label">
+          <template x-for="c in quickChips()" :key="c.key">
+            <button type="button" @click="applyQuick(c)" :aria-pressed="quickOn(c)" :title="quickTitle(c)"
+                    class="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs"
+                    :class="quickOn(c) ? 'border-indigo-400 bg-indigo-100 font-medium text-indigo-800'
+                           : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'">
+              <span x-text="c.label"></span>
+              <span x-show="c.missing > 0" class="rounded-full bg-red-50 px-1.5 text-[11px] font-medium text-red-700"
+                    x-text="c.missing + ' needed'"></span>
+            </button>
+          </template>
+        </div>
+        <p class="mt-1 text-xs text-slate-500">Click one to fill in the role, times and break.</p>
+      </div>
+
       <div class="grid gap-3 sm:grid-cols-3">
         <label class="block">
           <span class="text-xs font-medium text-slate-500">Date</span>
-          <input type="date" name="day" x-model="f.date" required @change="syncAlso(); loadCandidates()"
+          <input type="date" name="day" x-model="f.date" required @change="syncAlso(); loadCandidates(); loadQuick(true)"
                  class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
         </label>
         <label class="block">
@@ -92,8 +111,8 @@
               <div class="min-w-0">
                 <span class="font-medium" :class="c.ok ? 'text-slate-900' : 'text-slate-400'" x-text="c.name"></span>
                 <span class="text-xs text-slate-500" x-text="'· ' + c.hours + 'h this week' + (c.target ? ' of ' + c.target + 'h wanted' : '')"></span>
-                <template x-for="b in c.blockers" :key="b"><span class="block text-xs text-red-700" x-text="b"></span></template>
-                <template x-for="w in c.warnings" :key="w"><span class="block text-xs text-amber-700" x-text="w"></span></template>
+                <template x-for="(b, i) in c.blockers" :key="i + ':' + b"><span class="block text-xs text-red-700" x-text="b"></span></template>
+                <template x-for="(w, i) in c.warnings" :key="i + ':' + w"><span class="block text-xs text-amber-700" x-text="w"></span></template>
                 <span x-show="c.ok && !c.warnings.length" class="block text-xs text-emerald-700">No issues</span>
               </div>
               <button type="button" x-show="c.ok && c.id !== f.employee_id" @click="pick(c)"

@@ -5,7 +5,9 @@ actions behind them — add/edit/delete shifts (optionally repeating weekly),
 drag on the timeline and the week view, bulk actions, paste copied or cut
 shifts and copy a day to other days (app/schedule_copy.py), copy a week
 forward, templates and rotations, and publishing. Each action that changes
-draft shifts is recorded for Undo and Redo (app/schedule_undo.py).
+draft shifts is recorded for Undo and Redo (app/schedule_undo.py). The shift
+dialog also asks here who can work a shift (app/assign.py) and for its quick
+fill picks (app/quick_fill.py).
 """
 
 from __future__ import annotations
@@ -18,8 +20,8 @@ from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from .. import (assign, attendance, audit, availability, hours, repo, schedule, schedule_changes,
-               schedule_copy, schedule_undo, versions)
+from .. import (assign, attendance, audit, availability, hours, quick_fill, repo, schedule,
+               schedule_changes, schedule_copy, schedule_undo, versions)
 from ..deps import can_see_pay, redirect, require_staff, templates
 from ..models import ScheduledShift, TemplateShift
 from ..timeutil import (
@@ -262,6 +264,21 @@ def candidates_json(request: Request, role: str = "", day: str = "", start: str 
         for c in found:
             c.pop("rate", None)
     return JSONResponse({"candidates": found})
+
+
+@router.get("/quick-shifts")
+def quick_shifts_json(request: Request, day: str = "", employee_id: str = "", shift_id: str = "",
+                      _: str = Depends(require_staff)):
+    """The shift dialog's quick fill (app/quick_fill.py): the date's standard
+    shifts from Staffing needs and the person's recent shifts. No pay in it,
+    for admins and managers alike; anything unreadable gets empty lists."""
+    d = _parse_date(day)
+    if d is None:
+        return JSONResponse({"slots": [], "recent": []})
+    try:
+        return JSONResponse(quick_fill.quick_shifts(d, employee_id, shift_id))
+    except (OverflowError, ValueError):     # a date at either end of the calendar
+        return JSONResponse({"slots": [], "recent": []})
 
 
 # --- Shift actions -----------------------------------------------------------

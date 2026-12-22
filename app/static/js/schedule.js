@@ -1,8 +1,10 @@
 /*
  * Admin schedule pages (week roster and day timeline): the add/edit shift
- * dialog (with duplicating a shift and adding it on several days at once),
- * and on the day timeline, dragging bars to move or resize shifts. Also
- * holds what the page's Undo and Redo buttons would do (cfg.undo, cfg.redo).
+ * dialog (with duplicating a shift, adding it on several days at once, and
+ * quick fill from the day's standard shifts or the person's recent ones,
+ * asked of /admin/schedule/quick-shifts), and on the day timeline, dragging
+ * bars to move or resize shifts. Also holds what the page's Undo and Redo
+ * buttons would do (cfg.undo, cfg.redo).
  *
  * Selecting a whole day, a person's week or the open shifts (week view),
  * the clipboard (copy or cut shifts, then paste them on any day of any week;
@@ -33,6 +35,8 @@ const CUT_KEY = 'schedule.cutPending';
 // ignored until the page changes. If it never does (the page was stopped
 // while it loaded), forms and keys work again after this long.
 const SUBMIT_WAIT_MS = 10000;
+// The shift dialog's quick fill before (or without) an answer from the server.
+const NO_QUICK = Object.freeze({ day: '', employee_id: '', slots: [], recent: [] });
 
 function readClipboard() {
   try {
@@ -132,6 +136,12 @@ function scheduleEditor(cfg) {
     cands: [],
     candLoading: false,
     candTimer: null,
+    // The shift dialog's quick fill (see loadQuick): for the date ``day`` and
+    // person ``employee_id`` it was asked for, the date's standard shifts
+    // from Staffing needs and the person's recent shifts.
+    quick: { ...NO_QUICK },
+    quickTimer: null,
+    quickSeq: 0,                    // the latest request; older answers are ignored
     selected: [],
     dragId: null,
     dropTarget: '',
@@ -581,6 +591,7 @@ function scheduleEditor(cfg) {
       this.autoBreak();
       this.dlg = true;
       this.loadCandidates();
+      this.loadQuick(true);
     },
     openEdit(id) {
       if (!this.shifts[id]) return;
@@ -590,6 +601,7 @@ function scheduleEditor(cfg) {
       this.confirmDelete = false;
       this.dlg = true;
       this.loadCandidates();
+      this.loadQuick(true);
     },
     // Turn the open shift into a new one with the same details, to save for
     // someone else, another day, or (ticking days) several days at once.
@@ -600,6 +612,7 @@ function scheduleEditor(cfg) {
       this.f = { ...src, id: '', week: '', version: '', series: false, scope: 'one', repeat_until: '', also: [] };
       this.confirmDelete = false;
       this.loadCandidates();
+      this.loadQuick(true);
     },
     dupNote() {
       const d = this.dupFrom;
@@ -668,7 +681,7 @@ function scheduleEditor(cfg) {
         this.candLoading = false;
       }, 250);
     },
-    pick(c) { this.f.employee_id = c.id; },
+    pick(c) { this.f.employee_id = c.id; this.loadQuick(); },
     roleChoices() {
       if (!this.f.employee_id) return this.roles;
       const emp = this.employees.find(e => e.id === this.f.employee_id);
@@ -677,7 +690,11 @@ function scheduleEditor(cfg) {
     },
     onEmployeeChange() {
       const choices = this.roleChoices();
-      if (!choices.some(r => r.value === this.f.role)) this.f.role = choices.length ? choices[0].value : '';
+      if (!choices.some(r => r.value === this.f.role)) {
+        this.f.role = choices.length ? choices[0].value : '';
+        this.loadCandidates();      // the list is for the role, which just changed
+      }
+      this.loadQuick();
     },
     toMinutes(hhmm) {
       if (!hhmm || !hhmm.includes(':')) return null;
@@ -704,6 +721,84 @@ function scheduleEditor(cfg) {
       const hours = this.lengthMinutes() / 60;
       const b = this.breakRule;
       this.f.break_minutes = b.enabled && hours > b.trigger_hours ? b.minutes : 0;
+    },
+    // Whether the planned break time (if any) still fits inside the shift.
+    breakFits() {
+      const s = this.toMinutes(this.f.start), b = this.toMinutes(this.f.break_time);
+      if (s === null || b === null) return true;
+      return (b - s + 1440) % 1440 + (Number(this.f.break_minutes) || 0) <= this.lengthMinutes();
+    },
+
+    // --- Quick fill (the shift dialog's row of standard and recent shifts) ---
+    // Ask /admin/schedule/quick-shifts (app/quick_fill.py) for the date and
+    // person, a moment after the last change. ``fresh``: forget the last
+    // answer first (a new dialog, or another date), so it isn't offered
+    // meanwhile. A failed request just leaves the row empty.
+    loadQuick(fresh = false) {
+      clearTimeout(this.quickTimer);
+      const seq = ++this.quickSeq;
+      if (fresh) this.quick = { ...NO_QUICK };
+      this.quickTimer = setTimeout(async () => {
+        const day = this.f.date, employeeId = this.f.employee_id || '';
+        if (!day) { this.quick = { ...NO_QUICK }; return; }
+        let data = {};
+        try {
+          const q = new URLSearchParams({ day, employee_id: employeeId, shift_id: this.f.id || '' });
+          const r = await fetch('/admin/schedule/quick-shifts?' + q);
+          data = r.ok ? await r.json() : {};
+        } catch (e) { /* offline or the server is busy: no quick fill this time */ }
+        if (seq !== this.quickSeq) return;          // a newer request is on its way
+        const list = v => (Array.isArray(v) ? v : []).filter(c => c && typeof c.value === 'string'
+          && typeof c.start === 'string' && typeof c.end === 'string' && c.start !== c.end);
+        this.quick = { day, employee_id: employeeId, slots: list(data && data.slots), recent: list(data && data.recent) };
+      }, 250);
+    },
+    // The picks to show: recent shifts first (only the person's they were
+    // asked for), then the standard shifts, in roles the role list offers.
+    quickChips() {
+      const q = this.quick, f = this.f;
+      const held = this.roleChoices().map(r => r.value);
+      const recent = q.employee_id && q.employee_id === (f.employee_id || '') ? q.recent : [];
+      return recent.map((c, i) => ({ ...c, kind: 'recent', key: 'r' + i }))
+        .concat(q.slots.map((c, i) => ({ ...c, kind: 'slot', key: 's' + i })))
+        .filter(c => held.includes(c.value));
+    },
+    // The date a pick is for: a standard shift's own (the next morning for
+    // one after midnight), else the date the picks were asked for.
+    quickDay(c) { return (c.kind === 'slot' && c.day) || this.quick.day; },
+    quickOn(c) {
+      const f = this.f;
+      return c.value === f.role && c.start === f.start && c.end === f.end && this.quickDay(c) === f.date;
+    },
+    quickTitle(c) {
+      const role = `${c.role_title} (${c.department})`;
+      if (c.kind === 'recent') {
+        const b = Number(c.break_minutes) || 0;
+        return `${role}, ${b ? b + ' min break' : 'no break'}`;
+      }
+      const left = Number(c.missing) || 0, count = Number(c.count) || 0;
+      const state = count > 1 ? (left ? `${left} of ${count} still needed` : `all ${count} planned`)
+        : (left ? 'still needed' : 'already planned');
+      return `From Staffing needs: ${state}`;
+    },
+    // Fill in the role, times and break from a pick (nothing is saved). A
+    // standard shift that starts after midnight moves the date to that
+    // morning; any other pick puts it back on the date the picks are for.
+    applyQuick(c) {
+      const f = this.f, day = this.quickDay(c);
+      if (day && day !== f.date) { f.date = day; this.syncAlso(); }
+      f.role = c.value;
+      f.start = c.start;
+      f.end = c.end;
+      if (c.kind === 'recent') {
+        f.break_minutes = Number(c.break_minutes) || 0;
+        this.breakTouched = true;
+      } else {
+        this.breakTouched = false;
+        this.autoBreak();
+      }
+      if (!this.breakFits()) f.break_time = '';     // Plan breaks picks a new one
+      this.loadCandidates();
     },
 
     // --- Day timeline drag (move, or resize from either end) ---
