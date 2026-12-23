@@ -1,7 +1,8 @@
 """
-Copying shifts the quick way on the week and day views: pasting shifts that
-were copied or cut on the page, and copying one day's shifts to other days
-and to the same days of later weeks ("Copy day to...").
+Copying shifts the quick way on the week, day and month views: pasting
+shifts that were copied or cut on the page, and copying one day's shifts to
+other days and to the same days of later weeks ("Copy day to...", or a day
+dragged onto another on the month view).
 
 THE CLIPBOARD lives in the browser (localStorage "schedule.clipboard", see
 static/js/schedule.js), so it survives moving to another week or day. It

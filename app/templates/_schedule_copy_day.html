@@ -1,7 +1,7 @@
 {#- "Copy day to…": copy one day's draft shifts to other days of its week and
     to the same days of later weeks (POST /admin/schedule/copy-day, see
     app/schedule_copy.py). Used inside x-data="scheduleEditor(...)" on the
-    week and day pages; follows the week view's department filter (dept).
+    week, day and month pages; follows the week view's department filter (dept).
     Expects return_to. -#}
 <div x-show="cd.open" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
      @keydown.escape.window="cd.open = false">

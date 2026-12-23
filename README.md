@@ -184,31 +184,46 @@ payroll export.
   "Unassigned", to select all their shifts that week. A new shift can be added
   on several days of the week at once, and an existing one **duplicated** from
   its dialog (warning if the copy would double-book the same person).
-- **Copy, cut and paste** (week and day views): copy or cut the selected
-  shifts (or a whole day, with **Copy day** on the day timeline), then point
-  at any day, in this week or another, and click **Paste** (or **Paste here**
-  on a day's timeline). The first shift lands on that day and the rest keep
-  their days apart (Mon–Fri pasted on a Wednesday lands Wed–Sun, into next
-  week), with the same times, role, break and note. Pasted on a person's row,
+- **Copy, cut and paste** (week, day and month views): copy or cut the
+  selected shifts (or a whole day, with **Copy day** on the day timeline or
+  **Copy** on a day of the month view), then point at any day, in this week
+  or another, and click **Paste** (or **Paste here** on a day's timeline).
+  The first shift lands on that day and the rest keep their days apart
+  (Mon–Fri pasted on a Wednesday lands Wed–Sun, into next week), with the
+  same times, role, break and note. Pasted on a person's row,
   shifts that were one person's (or open) become theirs; several people's
   keep their own people; on the Unassigned row they're open. Cut moves them.
   What's copied stays until cleared, even on other pages, so a copy can be
   pasted many times. Each paste is one Undo.
-- **Copy a day to other days** (**Copy…** under each day on the week view, or
-  **Copy day to…** on the day timeline): tick days of that week, optionally
-  the same days for up to 12 more weeks, keep the people or copy them as open
-  shifts, and choose whether a day that already has shifts gets these
-  alongside, is replaced, or is left alone. With a department chosen on the
+- **Copy a day to other days** (**Copy…** under each day on the week view,
+  **Copy day to…** on the day timeline, or **Copy to…** on a day of the month
+  view): tick days of that week, optionally the same days for up to 12 more
+  weeks, keep the people or copy them as open shifts, and choose whether a
+  day that already has shifts gets these alongside, is replaced, or is left
+  alone. With a department chosen on the
   week view, only that department's shifts are copied or replaced.
-- **Copies keep only people who can work them**: copy forward, templates,
-  paste and copy a day leave a shift open (and say how many) when its person
-  can't take it: inactive, not employed that day, not in the role, already on
-  shift then, or on approved time off.
-- **Undo and Redo** (week and day views): every change to the draft can be
-  undone, one at a time, back through the last 30 changes: adding, editing,
-  moving, copying, swapping or deleting shifts, bulk actions, pasting,
-  copying a day, copy forward, templates and rotations, auto-fill, planned
-  breaks, open shifts for staffing needs, and an employee's shifts made open.
+- **Building ahead on the month view**: drag a day onto another day to copy
+  its shifts there, or a week (its cell in the Week column) onto another week
+  to copy the whole week, each shift on the same weekday and time. It asks
+  first ("Copy Fri Nov 13 (12 shifts) to Sat Nov 21?"): keep the same
+  people or copy them as open shifts, and whether a day (or week) that
+  already has shifts gets these alongside, is replaced, or is left alone (as
+  in Copy day to… and Copy forward). **Copy to…** beside a week copies it
+  into several weeks at once: tick any of the other weeks shown and the 8
+  weeks after it (those that already have shifts are marked). Pointing at a
+  day (or tabbing to it) shows **Copy**, **Paste** and **Copy to…**; clicking
+  the day still opens its timeline. Each copy is one Undo, and Undo and Redo
+  are on the month view too.
+- **Copies keep only people who can work them**: copy forward, copying a
+  week on the month view, templates, paste and copy a day leave a shift open
+  (and say how many) when its person can't take it: inactive, not employed
+  that day, not in the role, already on shift then, or on approved time off.
+- **Undo and Redo** (week, day and month views): every change to the draft
+  can be undone, one at a time, back through the last 30 changes: adding,
+  editing, moving, copying, swapping or deleting shifts, bulk actions,
+  pasting, copying a day or a week, copy forward, templates and rotations,
+  auto-fill, planned breaks, open shifts for staffing needs, and an
+  employee's shifts made open.
   Pointing at the button shows what it will undo ("Undo (Ctrl+Z): Moved
   Ana's Fri shift"); a change that reached into other weeks is undone in all
   of them at once, and Redo puts it back.
@@ -216,9 +231,9 @@ payroll export.
   PC or page), Undo says which week and leaves everything as it is rather
   than throw that change away. Undo only changes the draft; publish again to
   show the result on the kiosk.
-- **Keyboard shortcuts** (week and day views; press **?** for the list, or
-  click "Keyboard shortcuts" under the roster or timeline). They wait while
-  you're typing in a box, except Ctrl+Enter and Esc:
+- **Keyboard shortcuts** (week, day and month views; press **?** for the
+  list, or click "Keyboard shortcuts" under the roster, timeline or month).
+  They wait while you're typing in a box, except Ctrl+Enter and Esc:
   - **←** / **→** previous or next week (or day), **T** this week (or today),
     **W** from a day back to its week
   - **N** add a shift on the day you point at (in that person's row, or open
@@ -232,6 +247,9 @@ payroll export.
     shifts (it asks first; Undo puts them back)
   - **Ctrl+Enter** save the shift you're adding or editing, **Esc** close a
     dialog or clear the selection
+  - on the month view: **←** / **→** previous or next month, **T** this
+    month, **Ctrl+C** copy the day you point at (or tabbed to), **Ctrl+V**
+    paste on it with the people kept, and Ctrl+Z, Ctrl+Y, Esc and ? as above
 - **Templates** (Schedule > Templates): edit a template's shifts directly, and
   apply a **rotation** of 2–4 templates in turn (Week A / Week B).
 - **History and printing**: each week keeps its last 10 published versions,
@@ -273,8 +291,10 @@ payroll export.
   shift in the day's hours), weekly hours, overtime, and per-day coverage. Click
   a day for its **timeline**: drag a shift to move it, or drag its ends to
   change the times. The **month view** shows each day's hours and open shifts
-  and each week's status. Shifts can be **open** (no one assigned yet), can
-  **repeat weekly**, and a week can be **copied forward** or saved as a
+  and each week's status, and days and weeks can be copied from it (see
+  "Building ahead on the month view"). Shifts can be **open** (no one
+  assigned yet), can **repeat weekly**, and a week can be **copied forward**
+  or saved as a
   **template** and applied to later weeks, every week or every 2nd/3rd/4th week
   for rotations, either keeping the employees or as open shifts. Conflicts (a
   double-booked employee, an inactive one, or a role they don't hold) block

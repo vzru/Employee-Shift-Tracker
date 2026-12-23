@@ -2,7 +2,7 @@
     static/js/schedule.js): the list of them that ? opens, the "Delete 3
     shifts?" question the Delete key asks on the week view, and the short
     note a shortcut leaves (e.g. why Undo can't be done now). Set keys_page
-    to "week" or "day" first. Used inside x-data="scheduleEditor(...)".
+    to "week", "day" or "month" first. Used inside x-data="scheduleEditor(...)".
     Each row is ([keys, or other keys that do the same], what it does); a
     key like "Ctrl+Shift+Z" shows as Ctrl + Shift + Z. -#}
 {% set undo_rows = [
@@ -45,6 +45,19 @@
     ("Copy and paste", [
       (["Ctrl+C"], "Copy this whole day"),
       (["Ctrl+V"], "Paste here, people kept"),
+    ]),
+    ("Undo", undo_rows),
+  ],
+  "month": [
+    ("Moving around", [
+      (["←", "→"], "Previous or next month"),
+      (["T"], "This month"),
+      (["?"], "Show this list"),
+      (["Esc"], "Close what's open"),
+    ]),
+    ("Copy and paste", [
+      (["Ctrl+C"], "Copy the shifts of the day you point at (or tabbed to)"),
+      (["Ctrl+V"], "Paste on the day you point at (or tabbed to), people kept"),
     ]),
     ("Undo", undo_rows),
   ],

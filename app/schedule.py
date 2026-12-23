@@ -39,8 +39,10 @@ Who can work a shift, and auto-fill, are in app/assign.py; changes that
 reach across weeks (an employee leaving or renamed, published conflicts,
 drag/swap/bulk edits) are in app/schedule_changes.py; pasting copied or cut
 shifts and copying a day to other days are in app/schedule_copy.py. Copy
-forward, templates, paste and copy a day share one check of whether a
-copied shift can keep its person (Bookings).
+forward and copying a week into chosen weeks (the month view) are
+copy_week_forward and copy_week_to. Copy forward, copying a week,
+templates, paste and copy a day share one check of whether a copied shift
+can keep its person (Bookings).
 
 COST: an estimate of wages before vacation pay. Paid hours (minus the planned
 break) at the employee's current role rate; weekly overtime allocated
@@ -310,11 +312,11 @@ def published_on(day: date, wsw: int) -> list[ScheduledShift]:
                   key=lambda s: s.start)
 
 
-# --- Copy forward and templates ----------------------------------------------
+# --- Copy forward, copy a week, templates -------------------------------------
 
 @dataclass
 class FillReport:
-    """What a copy-forward or template application did."""
+    """What a copy-forward, a week copy or a template application did."""
     created: int = 0
     weeks: list[date] = field(default_factory=list)
     skipped_weeks: list[date] = field(default_factory=list)
@@ -336,10 +338,11 @@ class FillReport:
 
 class Bookings:
     """Who is on shift when, to decide whether a copied shift can keep its
-    person (copy forward, templates, paste, copy a day). They keep it only if
-    they're active, employed that day, hold its role, aren't already on shift
-    then and aren't on approved time off; otherwise it becomes an open shift.
-    Each shift a person keeps counts as busy for the next one checked."""
+    person (copy forward, copying a week, templates, paste, copy a day). They
+    keep it only if they're active, employed that day, hold its role, aren't
+    already on shift then and aren't on approved time off; otherwise it
+    becomes an open shift. Each shift a person keeps counts as busy for the
+    next one checked."""
 
     def __init__(self, employees: dict[str, Employee], shifts: Iterable[ScheduledShift] = ()):
         self.employees = employees
@@ -404,21 +407,35 @@ def _fill_week(target: date, planned: list[ScheduledShift], mode: str,
     report.weeks.append(target)
 
 
-def copy_week_forward(source: date, count: int, keep_employees: bool, mode: str,
-                      employees: list[Employee]) -> FillReport:
-    """Copy the source week's draft into each of the next ``count`` weeks."""
+def copy_week_to(source: date, targets: Iterable[date], keep_employees: bool, mode: str,
+                 employees: list[Employee]) -> FillReport:
+    """Copy the source week's draft into each of ``targets`` (week starts, in
+    that order; repeats and the source itself are skipped). Each shift moves
+    by the days between the two week starts, so it lands on the same weekday
+    and time. See _fill_week for ``mode`` and who keeps their shift."""
     report = FillReport()
     by_id = {e.id: e for e in employees}
     src = load_week(source).shifts
-    for k in range(1, count + 1):
-        offset = timedelta(weeks=k)
+    done: set[date] = {source}
+    for target in targets:
+        if target in done:
+            continue
+        done.add(target)
+        offset = target - source
         planned = [s.model_copy(update={
             "id": repo.new_id(), "series_id": None,
             "start": to_iso(parse_iso(s.start) + offset),
             "end": to_iso(parse_iso(s.end) + offset),
         }) for s in src]
-        _fill_week(source + offset, planned, mode, keep_employees, by_id, report)
+        _fill_week(target, planned, mode, keep_employees, by_id, report)
     return report
+
+
+def copy_week_forward(source: date, count: int, keep_employees: bool, mode: str,
+                      employees: list[Employee]) -> FillReport:
+    """Copy the source week's draft into each of the next ``count`` weeks."""
+    return copy_week_to(source, [source + timedelta(weeks=k) for k in range(1, count + 1)],
+                        keep_employees, mode, employees)
 
 
 def load_templates() -> list[ScheduleTemplate]:

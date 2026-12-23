@@ -1,6 +1,6 @@
 """
 Undo and redo for the schedule's draft (the Undo and Redo buttons on the
-week and day views).
+week, day and month views).
 
 RECORDING: every action that changes draft shifts runs inside
 ``recording(label)``. While it runs, schedule._update_week (the one place a
@@ -11,11 +11,13 @@ really changed, the shifts to put back and a fingerprint of the shifts as
 the action left them. An action that changed nothing leaves no entry.
 Recordings inside a recording join it, so one click is one entry.
 
-WHICH PAGE: a page (the week or day view) offers the newest entry that
-touches the weeks it shows: one the change was made in, or one it was made
-from ("pages": copying a week forward, or duplicating shifts into next week,
-changes only other weeks, but Undo on the page it was done from should take
-it back).
+WHICH PAGE: a page (the week or day view, or the month view's weeks) offers
+the newest entry that touches the weeks it shows: one the change was made
+in, or one it was made from ("pages": copying a week forward, or
+duplicating shifts into next week, changes only other weeks, but Undo on
+the page it was done from should take it back). A change made on the month
+view has as its page only the week it was done on (routes/schedule.py
+_recording), not every week the month shows.
 
 SAFE ACROSS PCs: an entry is undone only if each of its weeks still has
 exactly the draft the change left (the fingerprint). If anything changed one

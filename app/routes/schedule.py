@@ -4,10 +4,11 @@ timeline, month view, templates, version history and printable week, and the
 actions behind them — add/edit/delete shifts (optionally repeating weekly),
 drag on the timeline and the week view, bulk actions, paste copied or cut
 shifts and copy a day to other days (app/schedule_copy.py), copy a week
-forward, templates and rotations, and publishing. Each action that changes
-draft shifts is recorded for Undo and Redo (app/schedule_undo.py). The shift
-dialog also asks here who can work a shift (app/assign.py) and for its quick
-fill picks (app/quick_fill.py).
+forward or into chosen weeks (dragging weeks on the month view, which can
+also copy and paste days), templates and rotations, and publishing. Each
+action that changes draft shifts is recorded for Undo and Redo
+(app/schedule_undo.py). The shift dialog also asks here who can work a
+shift (app/assign.py) and for its quick fill picks (app/quick_fill.py).
 """
 
 from __future__ import annotations
@@ -93,28 +94,26 @@ def _month_weeks(first: date, wsw: int) -> list[date]:
 
 
 def _page_weeks(return_to: str) -> list[date]:
-    """The weeks the schedule page at ``return_to`` shows (the week, day or
-    month view), or [] for any other page."""
+    """The week the week or day view at ``return_to`` shows, or [] for any
+    other page. The month view gives [] too: it shows five or six weeks, and
+    taking them all would offer a change made there on the week and day
+    pages of every one of them, in front of each week's own last change.
+    What's done on the month view names the week it was done on instead
+    (the week copied, the day copied or pasted on: see _recording), and the
+    month view offers every change to any week it shows (_undo_context)."""
     parts = urlsplit(return_to)
-    query = parse_qs(parts.query)
-    arg = (query.get({"/admin/schedule": "week", "/admin/schedule/day": "date",
-                      "/admin/schedule/month": "month"}.get(parts.path, "")) or [""])[0]
+    if parts.path not in ("/admin/schedule", "/admin/schedule/day"):
+        return []
+    arg = (parse_qs(parts.query).get("week" if parts.path == "/admin/schedule" else "date") or [""])[0]
     wsw = repo.load_settings().overtime.week_start_weekday
-    if parts.path == "/admin/schedule/month":
-        try:
-            y, m = (int(x) for x in arg.split("-"))
-            return _month_weeks(date(y, m, 1), wsw)
-        except ValueError:
-            return _month_weeks(now_local().date().replace(day=1), wsw)
-    if parts.path in ("/admin/schedule", "/admin/schedule/day"):
-        return [week_start_for(_parse_date(arg) or now_local().date(), wsw)]
-    return []
+    return [week_start_for(_parse_date(arg) or now_local().date(), wsw)]
 
 
 def _recording(label: str, return_to: str = "", weeks: list[date] = ()):
     """Record an action for Undo (see app/schedule_undo.py), to be offered
-    on the page it came from (``return_to``) and on ``weeks`` as well as on
-    the weeks it changes."""
+    on the page it came from (``return_to``, the week or day view) and on
+    ``weeks`` (the week it was done on, e.g. the one copied from) as well as
+    on the weeks it changes."""
     return schedule_undo.recording(label, shown=[*weeks, *_page_weeks(return_to)])
 
 
@@ -217,8 +216,20 @@ def day_page(request: Request, ok: str | None = None, err: str | None = None,
     })
 
 
+# "Copy to..." on a week of the month view offers the other weeks shown and
+# this many weeks after it.
+MONTH_COPY_AHEAD = 8
+
+
+def _week_span(ws: date) -> str:
+    """"Nov 29 – Dec 5"."""
+    we = ws + timedelta(days=6)
+    return f"{ws:%b} {ws.day} – {we:%b} {we.day}"
+
+
 @router.get("/month")
-def month_page(request: Request, month: str | None = None, staff: str = Depends(require_staff)):
+def month_page(request: Request, month: str | None = None, ok: str | None = None,
+               err: str | None = None, staff: str = Depends(require_staff)):
     settings = repo.load_settings()
     employees = repo.load_employees()
     wsw = settings.overtime.week_start_weekday
@@ -229,18 +240,48 @@ def month_page(request: Request, month: str | None = None, staff: str = Depends(
     except ValueError:
         first = today.replace(day=1)
     nxt = (first + timedelta(days=32)).replace(day=1)
-    weeks = [schedule.analyze_week(ws, settings, employees) for ws in _month_weeks(first, wsw)]
+    prev = (first - timedelta(days=1)).replace(day=1)
+    shown = _month_weeks(first, wsw)
+    weeks = [schedule.analyze_week(ws, settings, employees) for ws in shown]
     if not can_see_pay(staff):
         for wp in weeks:
             wp.hide_pay()
     in_month = [d for wp in weeks for d in wp.days if d.day.month == first.month]
+    # For copying from the grid: the draft shifts starting on each day shown
+    # (what a day's Copy puts on the clipboard), and each week a week can be
+    # copied into with how many draft shifts it has (the weeks shown, then
+    # MONTH_COPY_AHEAD more after the last).
+    day_shifts: dict[str, list[dict]] = {}
+    for wp in weeks:
+        for p in wp.shifts:
+            day_shifts.setdefault(p.start.date().isoformat(), []).append(
+                {"id": p.id, "week": wp.week_start.isoformat()})
+    counts = {wp.week_start: len(wp.shifts) for wp in weeks}
+    copy_weeks = []
+    for k in range(len(shown) + MONTH_COPY_AHEAD):
+        ws = shown[0] + timedelta(weeks=k)
+        if ws not in counts:
+            counts[ws] = len(schedule.load_week(ws).shifts)
+        copy_weeks.append({"iso": ws.isoformat(), "label": _week_span(ws),
+                           "short": f"{ws:%b} {ws.day}", "count": counts[ws], "page": ws in shown})
+    this_month = today.replace(day=1)
     return templates.TemplateResponse(request, "admin_schedule_month.html", {
         "weeks": weeks, "first": first, "today": today,
-        "prev_month": (first - timedelta(days=1)).replace(day=1), "next_month": nxt,
+        "prev_month": prev, "next_month": nxt,
         "weekday_names": [(weeks[0].week_start + timedelta(days=i)).strftime("%a") for i in range(7)],
         "month_hours": sum(d.hours for d in in_month),
         "month_cost": sum(d.cost for d in in_month),
         "month_open": sum(d.open_count for d in in_month),
+        "day_shifts": day_shifts, "copy_weeks": copy_weeks, "copy_ahead": MONTH_COPY_AHEAD,
+        "week_start_weekday": wsw,
+        "month_urls": {
+            "prev": f"/admin/schedule/month?month={prev:%Y-%m}",
+            "next": f"/admin/schedule/month?month={nxt:%Y-%m}",
+            "today": "/admin/schedule/month" if first != this_month else "",
+        },
+        "return_to": f"/admin/schedule/month?month={first:%Y-%m}",
+        "ok": ok, "err": err,
+        **_undo_context(shown),
     })
 
 
@@ -611,6 +652,60 @@ def copy_forward(
     return _back(return_to, ok=report.message())
 
 
+@router.post("/copy-week")
+def copy_week(
+    request: Request,
+    source: str = Form(""),
+    targets: list[str] = Form([]),
+    keep_employees: str = Form(""),
+    mode: str = Form("skip"),
+    return_to: str = Form("/admin/schedule"),
+    _: str = Depends(require_staff),
+):
+    """Copy a week's draft into the chosen weeks (the month view: drag a week
+    onto another, or its "Copy to..."). ``source`` and ``targets`` may be any
+    day of their weeks; ``mode`` is copy forward's."""
+    wsw = repo.load_settings().overtime.week_start_weekday
+    ws = _week_from_form(source, wsw)
+    if ws is None:
+        return _back(return_to, err="Choose the week to copy.")
+    chosen = [_week_from_form(t, wsw) for t in targets]
+    if None in chosen:
+        return _back(return_to, err="One of the weeks isn't a date.")
+    weeks = sorted(set(chosen))
+    if not weeks:
+        return _back(return_to, err="Choose at least one week to copy it to.")
+    if ws in weeks:
+        return _back(return_to, err="Choose weeks other than the one you're copying.")
+    if len(weeks) > schedule.MAX_FILL_WEEKS:
+        return _back(return_to, err=f"Copy into at most {schedule.MAX_FILL_WEEKS} weeks at a time.")
+    if mode not in schedule.FILL_MODES:
+        return _back(return_to, err="Choose what to do with weeks that already have shifts.")
+    if not schedule.load_week(ws).shifts:
+        return _back(return_to, err=f"There are no shifts in {schedule_undo.week_label(ws)} to copy.")
+    keep = bool(keep_employees)
+    with _recording(f"Copied {schedule_undo.week_label(ws)}", return_to, [ws]) as rec:
+        report = schedule.copy_week_to(ws, weeks, keep, mode, repo.load_employees())
+        rec.label = _week_copy_label(ws, report.weeks)
+    audit.log("schedule_week_copied", "admin", week=ws.isoformat(),
+              targets=[w.isoformat() for w in weeks], keep_employees=keep, mode=mode,
+              created=report.created, opened=report.opened,
+              skipped=[w.isoformat() for w in report.skipped_weeks])
+    if not report.created:
+        spans = ", ".join(_week_span(w) for w in report.skipped_weeks)
+        return _back(return_to, err=f"Nothing was copied: every week already had shifts ({spans}).")
+    undo = "Undo puts back what was there." if mode == "replace" else "Undo takes them out again."
+    return _back(return_to, ok=f"{report.message()} {undo}")
+
+
+def _week_copy_label(ws: date, into: list[date]) -> str:
+    """"Copied the week of Nov 8 to the week of Nov 29", "... into 3 weeks"."""
+    what = f"Copied {schedule_undo.week_label(ws)}"
+    if len(into) == 1:
+        return f"{what} to {schedule_undo.week_label(into[0])}"
+    return f"{what} into {len(into)} weeks"
+
+
 @router.post("/template/save")
 def template_save(
     request: Request,
@@ -807,7 +902,7 @@ def paste(request: Request, items: list[str] = Form([]), mode: str = Form("copy"
         if emp is None or not emp.active:
             return _back(return_to, err="That employee isn't active.")
     names, cut = schedule_undo.Names(employees), mode == "cut"
-    with _recording("Pasted shifts", return_to) as rec:
+    with _recording("Pasted shifts", return_to, [week_start_for(d, wsw)]) as rec:
         report = schedule_copy.paste(parsed, cut, d, row, employees, wsw)
         rec.label = schedule_copy.paste_label(report, cut, d, names)
     if not report.created:
@@ -854,7 +949,7 @@ def copy_day(request: Request, day: str = Form(""), targets: list[str] = Form([]
         return _back(return_to, err=f"There are no {what} on {schedule_undo.day_label(source)} to copy.")
     employees = repo.load_employees()
     keep = bool(keep_employees)
-    with _recording("Copied a day", return_to) as rec:
+    with _recording("Copied a day", return_to, [week_start_for(source, wsw)]) as rec:
         report = schedule_copy.copy_day(source, dates, keep, mode, department, employees, wsw)
         if report.days:
             rec.label = schedule_copy.copy_day_label(report, source, department)

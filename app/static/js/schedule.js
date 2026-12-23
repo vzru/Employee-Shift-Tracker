@@ -1,10 +1,10 @@
 /*
- * Admin schedule pages (week roster and day timeline): the add/edit shift
- * dialog (with duplicating a shift, adding it on several days at once, and
- * quick fill from the day's standard shifts or the person's recent ones,
- * asked of /admin/schedule/quick-shifts), and on the day timeline, dragging
- * bars to move or resize shifts. Also holds what the page's Undo and Redo
- * buttons would do (cfg.undo, cfg.redo).
+ * Admin schedule pages (week roster, day timeline and month view): the
+ * add/edit shift dialog (with duplicating a shift, adding it on several days
+ * at once, and quick fill from the day's standard shifts or the person's
+ * recent ones, asked of /admin/schedule/quick-shifts), and on the day
+ * timeline, dragging bars to move or resize shifts. Also holds what the
+ * page's Undo and Redo buttons would do (cfg.undo, cfg.redo).
  *
  * Selecting a whole day, a person's week or the open shifts (week view),
  * the clipboard (copy or cut shifts, then paste them on any day of any week;
@@ -18,9 +18,16 @@
  * (W on the day page) move around, N adds a shift, Ctrl+C / X / V copy, cut
  * and paste, Ctrl+Z / Ctrl+Y undo and redo, Ctrl+A and Delete select and
  * delete on the week view, Ctrl+Enter saves the shift dialog and Esc closes
- * or clears. They leave text boxes alone. cfg.page ("week", "day") decides
- * what a few of them do; prevUrl, nextUrl, todayUrl and weekUrl are where
- * the moving-around keys go.
+ * or clears. They leave text boxes alone. cfg.page ("week", "day", "month")
+ * decides what a few of them do; prevUrl, nextUrl, todayUrl and weekUrl are
+ * where the moving-around keys go.
+ *
+ * The month view (cfg.page "month") has no shift dialog or roster: its day
+ * cells copy a day to the clipboard (cfg.dayShifts: the draft shifts starting
+ * on each day shown), paste on a day, open "Copy day to...", and can be
+ * dragged onto another day (a question first, then /admin/schedule/copy-day).
+ * Its weeks can be dragged onto another week, or copied into several with
+ * "Copy to..." (cfg.weeks; /admin/schedule/copy-week).
  *
  * Loaded before Alpine (which is deferred), so x-data="scheduleEditor(...)"
  * can find it.
@@ -90,6 +97,18 @@ function textSelected() {
   return !!sel && !sel.isCollapsed && sel.toString().trim() !== '';
 }
 
+// "Fri Nov 13" for "2026-11-13", as the server writes dates (whatever the
+// browser's language).
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function shortDay(iso) {
+  const [y, m, d] = (iso || '').split('-').map(Number);
+  if (!y || !m || !d) return '';
+  return `${DAY_NAMES[new Date(y, m - 1, d).getDay()]} ${MONTH_NAMES[m - 1]} ${d}`;
+}
+
+function plural(n, word) { return `${n} ${word}${n === 1 ? '' : 's'}`; }
+
 function scheduleEditor(cfg) {
   const blank = {
     id: '', week: '', employee_id: '', role: '', date: '', start: '16:00', end: '22:00',
@@ -111,10 +130,11 @@ function scheduleEditor(cfg) {
     else window.location.replace(url.href);
   };
   return {
-    employees: cfg.employees,       // [{id, name, roles: ["Dept||Title", ...]}]
-    roles: cfg.roles,               // [{value: "Dept||Title", label}]
-    breakRule: cfg.breakRule,       // {enabled, trigger_hours, minutes}
-    shifts: cfg.shifts,             // id -> dialog fields
+    // The shift dialog's lists (none on the month view).
+    employees: cfg.employees || [], // [{id, name, roles: ["Dept||Title", ...]}]
+    roles: cfg.roles || [],         // [{value: "Dept||Title", label}]
+    breakRule: cfg.breakRule || { enabled: false, trigger_hours: 0, minutes: 0 },
+    shifts: cfg.shifts || {},       // id -> dialog fields (week and day pages)
     weekStart: cfg.weekStart ?? 6,  // weekday the schedule week starts (Monday=0)
     // What the page's Undo / Redo buttons (forms #undo-form, #redo-form) would
     // do: {id, label, ok, why} (why: the reason when ok is false), or null.
@@ -146,12 +166,12 @@ function scheduleEditor(cfg) {
     dragId: null,
     dropTarget: '',
     actionError: '',
-    page: cfg.page || '',           // "week" or "day"
+    page: cfg.page || '',           // "week", "day" or "month"
     pageDay: cfg.day || '',         // the day page's date
     returnTo: cfg.returnTo || (window.location.pathname + window.location.search),
     rowDepts: cfg.rowDepts || {},   // week view: employee id -> departments of their row
     clip: readClipboard(),          // see CLIP_KEY, or null
-    pointed: null,                  // week view: the roster cell under the pointer, {day, row}
+    pointed: null,                  // the roster cell (or month day) under the pointer, {day, row}
     submitting: false,              // a form is on its way (ignore repeats; see holdSubmits)
     submitTimer: null,
     // "Copy day to..." dialog: the day, ticked days, how many more weeks,
@@ -162,6 +182,19 @@ function scheduleEditor(cfg) {
     urls: { prev: cfg.prevUrl || '', next: cfg.nextUrl || '', today: cfg.todayUrl || '', week: cfg.weekUrl || '' },
     weekOf: cfg.weekOf || '',
     today: cfg.today || '',
+    // Month view: the draft shifts starting on each day shown ({iso: [{id,
+    // week}]}), and the weeks a week can be copied into ([{iso, label "Nov 29
+    // – Dec 5", short "Nov 29", count of draft shifts, page: shown here}]).
+    dayShifts: cfg.dayShifts || {},
+    monthWeeks: cfg.weeks || [],
+    copyAhead: cfg.copyAhead || 0,  // how many weeks after a week "Copy to..." offers
+    mDrag: null,                    // a day or week being dragged: {kind: "day"|"week", from: iso}
+    mOver: '',                      // the cell it would drop on: "day:ISO" or "week:ISO"
+    // Dropping a day on another: "Copy Fri Nov 13 (12 shifts) to Sat Nov 21?"
+    dc: { open: false, from: '', to: '', keep: true, mode: 'add' },
+    // Copying a week: dropped on another week (pick false: that one), or
+    // "Copy to..." (pick true: tick the weeks).
+    cw: { open: false, source: '', targets: [], keep: true, mode: 'skip', pick: false },
     keysOpen: false,                // the list of shortcuts (?)
     delOpen: false,                 // "Delete 3 shifts?" (the Delete key)
     hint: '',                       // a short note from a shortcut, shown for a few seconds
@@ -259,13 +292,15 @@ function scheduleEditor(cfg) {
     },
     // The roster cell under the pointer, for pasting from the keyboard.
     pointAt(day, row) { this.pointed = day ? { day, row } : null; },
-    // Paste where the pointer is (the week view's cell, or the day page's
-    // day). False when there's nowhere to paste.
+    // Paste where the pointer is (the week view's cell, the day page's day,
+    // or the month view's day, people kept). False when there's nowhere to
+    // paste.
     pastePointed() {
       if (!this.clip) return false;
       if (this.page === 'day') { this.pasteHere(); return true; }
-      if (!this.pointed) return false;
-      this.pasteAt(this.pointed.day, this.pointed.row);
+      const p = this.page === 'month' ? this.monthPointed() : this.pointed;
+      if (!p) return false;
+      this.pasteAt(p.day, p.row);
       return true;
     },
     // A form's @submit: send it only once (a double click on "Copy" would
@@ -297,6 +332,7 @@ function scheduleEditor(cfg) {
     },
     // The day's shifts the copy takes (only the filtered department's).
     copyDayIds() {
+      if (this.page === 'month') return this.dayItems(this.cd.day).map(i => i.id);
       return this.shiftIds(s => s.date === this.cd.day && (!this.dept || s.role.split('||')[0] === this.dept));
     },
     toggleTarget(iso) {
@@ -325,11 +361,151 @@ function scheduleEditor(cfg) {
       return `Copies to ${days} day${days === 1 ? '' : 's'} in all.${later}`;
     },
 
+    // --- Month view: copy, paste and drag whole days and weeks ---
+    // The draft shifts starting on a day shown: [{id, week}].
+    dayItems(iso) { return Array.isArray(this.dayShifts[iso]) ? this.dayShifts[iso] : []; },
+    dayCount(iso) { return this.dayItems(iso).length; },
+    // Copy a day's shifts (people kept), as the day page's Copy day does.
+    copyDayAt(iso) {
+      const items = this.dayItems(iso).filter(i => i && i.id && i.week);
+      if (!items.length) return;
+      this.clip = {
+        mode: 'copy', items: items.map(i => ({ id: i.id, week: i.week })),
+        summary: `${plural(items.length, 'shift')} · ${this.dayLabel(iso)}`, at: new Date().toISOString(),
+      };
+      writeClipboard(this.clip);
+    },
+    // The day the keys copy or paste on: the one pointed at, else the one
+    // tabbed to (keyboard focus only: after clicking a day's Copy and
+    // moving away, Ctrl+V doesn't paste back on that day).
+    monthPointed() {
+      if (this.pointed && this.pointed.day) return { day: this.pointed.day, row: '' };
+      const el = document.activeElement;
+      const cell = el && el.closest ? el.closest('[data-month-day]') : null;
+      let keyboard = false;
+      try { keyboard = !!cell && el.matches(':focus-visible'); } catch (e) { /* an older browser */ }
+      return keyboard ? { day: cell.dataset.monthDay, row: '' } : null;
+    },
+    // Dragging a day (or week) cell: only one with shifts, and only the cell
+    // itself (a drag of selected text stays the browser's). The link inside
+    // it isn't draggable, so it isn't dragged as a web address instead.
+    monthDragStart(ev, kind, iso) {
+      const count = kind === 'day' ? this.dayCount(iso) : (this.weekInfo(iso) || {}).count;
+      const dt = ev.dataTransfer;
+      if (ev.target !== ev.currentTarget || !count || !dt) return;
+      try { dt.clearData(); } catch (e) { /* nothing set yet */ }
+      dt.setData('text/plain', kind === 'day' ? shortDay(iso) : `The week of ${this.weekInfo(iso).short}`);
+      dt.effectAllowed = 'copy';
+      this.mDrag = { kind, from: iso };
+    },
+    // Over a cell of the same kind (not the one dragged): it takes the drop.
+    monthDragOver(ev, kind, iso) {
+      const d = this.mDrag;
+      if (!d || d.kind !== kind || d.from === iso) {
+        if (d && this.mOver === `${kind}:${iso}`) this.mOver = '';
+        return;
+      }
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+      this.mOver = `${kind}:${iso}`;
+    },
+    monthDragLeave(ev, kind, iso) {
+      if (ev.relatedTarget && ev.currentTarget.contains(ev.relatedTarget)) return;
+      if (this.mOver === `${kind}:${iso}`) this.mOver = '';
+    },
+    monthDrop(ev, kind, iso) {
+      const d = this.mDrag;
+      this.monthDragEnd();
+      if (!d || d.kind !== kind) return;
+      ev.preventDefault();
+      if (d.from === iso) return;
+      if (kind === 'day') this.openDayDrop(d.from, iso);
+      else this.openCopyWeek(d.from, [iso]);
+    },
+    monthDragEnd() { this.mDrag = null; this.mOver = ''; },
+    // The cell's look while dragging: the drop target, or the one dragged.
+    // "!" so the highlight also shows on a day of another month (bg-slate-50).
+    monthCellClass(kind, iso) {
+      if (this.mOver === `${kind}:${iso}`) return '!bg-indigo-100 ring-2 ring-inset ring-indigo-500';
+      const d = this.mDrag;
+      return d && d.kind === kind && d.from === iso ? 'opacity-50' : '';
+    },
+    // A day dropped on another day: ask first (Enter copies).
+    openDayDrop(from, to) {
+      if (!this.dayCount(from)) return;
+      this.dc = { open: true, from, to, keep: true, mode: 'add' };
+      this.focusOnceShown('day-drop-yes', () => this.dc.open);
+    },
+    // Focus a dialog's button once it shows (x-show waits a frame).
+    focusOnceShown(id, stillOpen) {
+      this.$nextTick(() => requestAnimationFrame(() => {
+        const el = document.getElementById(id);
+        if (el && stillOpen()) el.focus();
+      }));
+    },
+    dayDropQuestion() {
+      const d = this.dc;
+      return `Copy ${shortDay(d.from)} (${plural(this.dayCount(d.from), 'shift')}) to ${shortDay(d.to)}?`;
+    },
+    dayDropNote() {
+      const n = this.dayCount(this.dc.to);
+      return n ? `${shortDay(this.dc.to)} already has ${plural(n, 'shift')}.`
+               : `${shortDay(this.dc.to)} has no shifts yet.`;
+    },
+    // A week of the month view, or of the ones after it: {iso, label, short, count, page}.
+    weekInfo(iso) { return this.monthWeeks.find(w => w.iso === iso) || null; },
+    // Copy a week: into ``targets`` (dropped on a week), or with none, tick
+    // the weeks to copy it into.
+    openCopyWeek(source, targets) {
+      if (!(this.weekInfo(source) || {}).count) return;
+      this.cw = { open: true, source, targets: targets ? [...targets] : [], keep: true, mode: 'skip', pick: !targets };
+      if (targets) this.focusOnceShown('copy-week-yes', () => this.cw.open);
+    },
+    // The weeks "Copy to..." offers: the others shown here, and the
+    // cfg.copyAhead weeks after the one copied (cfg.weeks has them, in order).
+    copyWeekChoices() {
+      const list = this.monthWeeks, at = list.findIndex(w => w.iso === this.cw.source);
+      if (at < 0) return [];
+      return list.filter((w, i) => i !== at && (w.page || (i > at && i <= at + this.copyAhead)));
+    },
+    toggleWeek(iso) {
+      const i = this.cw.targets.indexOf(iso);
+      if (i >= 0) this.cw.targets.splice(i, 1); else this.cw.targets.push(iso);
+    },
+    copyWeekTitle() {
+      const src = this.weekInfo(this.cw.source);
+      if (!src) return '';
+      const what = `Copy the week of ${src.short} (${plural(src.count, 'shift')})`;
+      if (this.cw.pick) return what;
+      const to = this.weekInfo(this.cw.targets[0]);
+      return to ? `${what} to the week of ${to.short}?` : what;
+    },
+    // What the copy will do, under the choices.
+    copyWeekSummary() {
+      const weeks = this.cw.targets.map(iso => this.weekInfo(iso)).filter(Boolean);
+      if (!weeks.length) return 'Tick at least one week to copy it to.';
+      const busy = weeks.filter(w => w.count);
+      const into = weeks.length === 1 ? `the week of ${weeks[0].short}` : `${weeks.length} weeks`;
+      let text = `Copies each shift into ${into}, on the same weekday and time.`;
+      if (busy.length) {
+        const one = busy.length === 1;
+        const who = weeks.length === 1 ? `It already has ${plural(busy[0].count, 'shift')}`
+          : `${busy.length} of them already ${one ? 'has' : 'have'} shifts`;
+        const then = {
+          skip: one ? "it's left alone" : "they're left alone",
+          add: 'these are added alongside',
+          replace: one ? 'its draft shifts are replaced' : 'their draft shifts are replaced',
+        }[this.cw.mode] || '';
+        text += ` ${who}: ${then}.`;
+      }
+      return text;
+    },
+
     // --- Keyboard shortcuts (@keydown.window="onKey($event)") ---
     // A dialog or overlay is open: other shortcuts wait until it's closed.
     dialogOpen() {
       return !!(this.dlg || this.cd.open || this.copyOpen || this.tplOpen || this.autoOpen
-                || this.breaksOpen || this.keysOpen || this.delOpen);
+                || this.breaksOpen || this.keysOpen || this.delOpen || this.dc.open || this.cw.open);
     },
     // A short note for a few seconds (why Undo can't be done now, where to
     // point before pasting...).
@@ -418,7 +594,7 @@ function scheduleEditor(cfg) {
       if (key === 'ArrowRight' && !e.shiftKey) return go(this.urls.next);
       if (key === 't') return go(this.urls.today);
       if (key === 'w') return go(this.urls.week);
-      if (key === 'n') {
+      if (key === 'n' && this.page !== 'month') {    // the month view has no shift dialog
         if (!e.repeat) this.addKey();
         return true;
       }
@@ -441,12 +617,20 @@ function scheduleEditor(cfg) {
       this.holdSubmits();
       form.submit();
     },
-    // Ctrl+C: copy the selected shifts, or on the day page the whole day.
-    // Text selected on the page is copied as usual instead.
+    // Ctrl+C: copy the selected shifts, or on the day page the whole day,
+    // or on the month view the day pointed at. Text selected on the page is
+    // copied as usual instead.
     copyKey() {
       if (textSelected()) return false;
       if (this.selected.length) {
         this.copySelected();
+        return true;
+      }
+      if (this.page === 'month') {
+        const p = this.monthPointed();
+        if (!p) this.say('Point at a day, then press Ctrl+C.');
+        else if (!this.dayCount(p.day)) this.say(`There are no shifts on ${shortDay(p.day)} to copy.`);
+        else this.copyDayAt(p.day);
         return true;
       }
       if (this.page !== 'day') return false;
@@ -463,10 +647,12 @@ function scheduleEditor(cfg) {
     // Ctrl+V: paste on the day pointed at (on the day page, on its day).
     pasteKey() {
       if (!this.clip) {
-        this.say(this.page === 'day' ? 'Nothing is copied yet. Ctrl+C copies this day.'
-                                     : 'Nothing is copied yet. Select some shifts, then press Ctrl+C.');
+        this.say({ day: 'Nothing is copied yet. Ctrl+C copies this day.',
+                   month: 'Nothing is copied yet. Point at a day and press Ctrl+C.' }[this.page]
+                 || 'Nothing is copied yet. Select some shifts, then press Ctrl+C.');
       } else if (!this.pastePointed()) {
-        this.say("Point at a day in someone's row, then press Ctrl+V.");
+        this.say(this.page === 'month' ? 'Point at a day, then press Ctrl+V.'
+                                       : "Point at a day in someone's row, then press Ctrl+V.");
       }
     },
     // Ctrl+A (week view): select every shift showing (the department filter decides).
