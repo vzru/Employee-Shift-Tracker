@@ -57,7 +57,9 @@ def _fits_dialog(start: datetime, end: datetime) -> bool:
 def slots(day: date, employee: Optional[Employee], settings: Settings,
           employees: list[Employee]) -> list[dict]:
     """The date's staffing slots as quick picks: {value, department,
-    role_title, day, start, end, label ("Server 4p–11p"), count, missing}."""
+    role_title, day, start, end, label ("Server 4p–11p"), count, missing,
+    open}. ``missing`` already leaves out ``open``, the open shifts planned
+    for the slot (better assigned on the roster than added again)."""
     values = _role_values(settings, employees)
     needs = []
     for n in schedule.slot_needs(day, settings, employees):
@@ -74,7 +76,8 @@ def slots(day: date, employee: Optional[Employee], settings: Settings,
         item = _pick(value, n.start, n.end, "")
         if n.start.date() != day:
             item["label"] += " (after midnight)"
-        item.update(day=n.start.date().isoformat(), count=n.count, missing=n.missing)
+        item.update(day=n.start.date().isoformat(), count=n.count, missing=n.missing,
+                    open=len(n.open))
         out.append(item)
     return out
 

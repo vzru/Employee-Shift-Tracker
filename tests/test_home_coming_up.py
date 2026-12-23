@@ -1,7 +1,8 @@
 """The "Coming up: next 7 days" card on the admin home page (app/coming_up.py):
 open shifts, conflicts, unfilled staffing needs and hourly minimums not met in
-the draft for today and the 6 days after, what ended earlier today left out, and
-whether staff can see this week and next week. The clock is fixed at
+the draft for today and the 6 days after (break-only dips in one line, a gap
+already told as a need or open shift not again), what ended earlier today left
+out, and whether staff can see this week and next week. The clock is fixed at
 Tue Nov 10 2026, 5 PM, so the 7 days (Nov 10-16) run into the next week."""
 
 from __future__ import annotations
@@ -288,6 +289,110 @@ class TestNeeds:
         assert today.gaps == ["Cook: only 0 of 1 on shift 4:30p–6p"]
 
 
+class TestMinimumsOnTheCard:
+    """What the card leaves out of the minimums the week and day pages list,
+    so the real gaps stand out."""
+
+    def test_dips_only_breaks_cause_get_one_quiet_line(self, admin):
+        # One Server on all evening, the minimum is one: every break dips it.
+        _plan([_slot("open", "close")], [_minimum("open", "close")])
+        for d in range(10, 17):
+            end = f"2026-11-{d + 1}T01:00:00" if d in (13, 14) else f"2026-11-{d}T23:00:00"
+            # Today's break (4:30p-5p) is over by 5 PM; the others are to come.
+            _add(_s(f"2026-11-{d}T16:00:00", end, "e1", brk=30, at=30 if d == 10 else 180))
+        cu = _cu()
+        thu = schedule.analyze_week(WEEK).days[4]
+        assert [(g.text, g.breaks_only) for g in thu.min_gaps] == [
+            ("Server: only 0 of 1 working 7p–7:30p (Ana Ruiz on break)", True)]   # the week page's
+        assert cu.days == [] and [d.label for d in cu.break_days] == [
+            "Tomorrow", "Thu Nov 12", "Fri Nov 13", "Sat Nov 14", "Sun Nov 15", "Mon Nov 16"]
+        page = _home(admin)
+        card = _card(page)
+        assert "Every shift for the next 7 days is covered." in card
+        assert ("Breaks take a role below its minimum for a short time on 6 days "
+                "(see each day's timeline).") in card
+        assert "Minimums not met" not in card and "on break" not in card
+        assert ('title="Tomorrow, Thu Nov 12, Fri Nov 13, Sat Nov 14, Sun Nov 15 and Mon Nov 16"'
+                in html.unescape(page))
+        # One day: said so.
+        schedule.remove_shifts(WEEK, {s.id for s in schedule.load_week(WEEK).shifts})
+        schedule.remove_shifts(NEXT, {s.id for s in schedule.load_week(NEXT).shifts})
+        _add(_s("2026-11-12T16:00:00", "2026-11-12T23:00:00", "e1", brk=30, at=180))
+        assert ("on 1 day (see that day's timeline)." in _card(_home(admin)))
+
+    def test_no_line_without_break_dips(self, admin):
+        _add(_s("2026-11-11T16:00:00", "2026-11-11T23:00:00", "e1", brk=30, at=180))
+        page = _home(admin)
+        assert "Breaks take" not in page and 'id="coming-up-breaks"' not in page
+
+    def test_a_shortage_with_a_break_in_it_is_still_listed(self, admin):
+        # Two Servers needed 6p-10p, only Ana on: a shortage, though her
+        # break takes it lower still. Listed, and not counted as a break dip.
+        _plan(minimums=[_minimum("18:00", "22:00", count=2)])
+        _add(_s("2026-11-12T16:00:00", "2026-11-12T23:00:00", "e1", brk=30, at=300))
+        cu = _cu()
+        assert _days(_home(admin))["Thu Nov 12"] == (
+            "Minimums not met: Server: only 1 of 2 on shift 6p–10p (0 while Ana Ruiz is on break 9p–9:30p)")
+        assert cu.break_days == []
+
+    def test_a_hole_already_told_as_a_need_or_open_shift_is_told_once(self, admin):
+        # Thursday: no Cook for the two Cook needs, and the Cook minimum
+        # 11a-10p is that same hole. Friday: Ana and an open Server shift
+        # 4p-11p, with 2 Servers needed 6p-9p: the open shift is the gap.
+        _plan([_slot("10:00", "17:00", title="Cook", dept="Kitchen"),
+               _slot("17:00", "22:00", title="Cook", dept="Kitchen")],
+              [_minimum("11:00", "22:00", title="Cook", dept="Kitchen"),
+               _minimum("18:00", "21:00", count=2)])
+        _add(_s("2026-11-12T16:00:00", "2026-11-12T23:00:00", "e1"),
+             _s("2026-11-13T16:00:00", "2026-11-14T01:00:00", "e1"),
+             _open("2026-11-13T16:00:00", "2026-11-13T23:00:00"))
+        wp = schedule.analyze_week(WEEK)
+        assert wp.days[4].gaps[0].startswith("Cook: only 0 of 1 on shift 11a–10p")   # the week page's
+        days = _days(_home(admin))
+        assert days["Thu Nov 12"] == ("Unfilled needs: Cook 10a–5p, 1 more needed · "
+                                      "Cook 5p–10p, 1 more needed Minimums not met: Server: only 1 of 2 "
+                                      "on shift 6p–9p")
+        assert days["Fri Nov 13"] == ("Open shifts: Server 4p–11p Unfilled needs: Cook 10a–5p, 1 more needed · "
+                                      "Cook 5p–10p, 1 more needed")
+        assert "Server: only" not in days["Fri Nov 13"]
+        # A need covering only part of a minimum's gap doesn't hide it.
+        _plan([_slot("10:00", "17:00", title="Cook", dept="Kitchen")],
+              [_minimum("11:00", "22:00", title="Cook", dept="Kitchen")])
+        thu = next(d for d in _cu().days if d.day == date(2026, 11, 12))
+        assert thu.needs == ["Cook 10a–5p, 1 more needed"]
+        assert thu.gaps == ["Cook: only 0 of 1 on shift 11a–10p"]
+
+    def test_a_hole_deeper_than_what_is_told_stays_listed(self, admin):
+        # Two Servers needed 6p-10p and nobody on: one open Server shift fills
+        # one of the two places, so the minimum is still listed beside it.
+        _plan(minimums=[_minimum("18:00", "22:00", count=2)])
+        _add(_open("2026-11-12T16:00:00", "2026-11-12T23:00:00"))
+        assert _days(_home(admin))["Thu Nov 12"] == (
+            "Open shifts: Server 4p–11p Minimums not met: Server: only 0 of 2 on shift 6p–10p")
+        # A second open shift fills both places: told once, as the open shifts.
+        _add(_open("2026-11-12T17:00:00", "2026-11-12T22:00:00"))
+        assert _days(_home(admin))["Thu Nov 12"] == "Open shifts: Server 4p–11p · Server 5p–10p"
+        # Three needed: a need for 3 that the two open shifts half fill (1
+        # more needed) and the open shifts make 3 places, for 3 short.
+        _plan([_slot("18:00", "22:00", count=3)], [_minimum("18:00", "22:00", count=3)])
+        thu = next(d for d in _cu().days if d.day == date(2026, 11, 12))
+        assert thu.needs == ["Server 6p–10p, 1 more needed"] and thu.gaps == []
+        # The need ends at 9p: from then on only 2 places for 3 short, so listed.
+        _plan([_slot("18:00", "21:00", count=3)], [_minimum("18:00", "22:00", count=3)])
+        thu = next(d for d in _cu().days if d.day == date(2026, 11, 12))
+        assert thu.needs == ["Server 6p–9p, 1 more needed"]
+        assert thu.gaps == ["Server: only 0 of 3 on shift 6p–10p"]
+
+    def test_today_only_what_is_left_needs_covering(self, admin):
+        # 5 PM: the Cook minimum ran from 4p, the need from 5p covers the rest.
+        _plan([_slot("17:00", "22:00", title="Cook", dept="Kitchen")],
+              [_minimum("16:00", "22:00", title="Cook", dept="Kitchen")])
+        _add(_s("2026-11-10T16:00:00", "2026-11-10T23:00:00", "e1"))
+        today = _cu().days[0]
+        assert today.label == "Today" and today.needs == ["Cook 5p–10p, 1 more needed"]
+        assert today.gaps == []
+
+
 # --- Weeks: crossing into the next one, publishing ------------------------------------
 
 class TestWeeks:
@@ -419,7 +524,8 @@ class TestPage:
         assert "Manager panel" in page
         card = _card(page)
         assert "Open shifts: Server 6p–11p" in card and "more needed" in card
-        assert "only 1 of 2 on shift" in card
+        # The minimum's gaps are the same holes as the open shift and the need.
+        assert "only 1 of 2 on shift" not in card and "Minimums not met" not in card
         assert not MONEY.search(page) and "37.13" not in page
 
     def test_other_alerts_still_show(self, admin, make_employee):

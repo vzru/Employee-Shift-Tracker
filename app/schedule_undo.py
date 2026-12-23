@@ -30,8 +30,13 @@ an older one behind it.
 Undo only puts back draft shifts: whether the week is published, the
 published copy, its history, absences and the auto-fill record are left
 alone. Redo is the same in reverse, and moves the entry back to the undo
-list. Each list keeps its newest UNDO_LIMIT entries; a new change drops the
-redo entries for the weeks it touches.
+list. Each list keeps, for every week, the newest UNDO_LIMIT entries that
+touch it (so changes to other weeks don't push a week's own changes out),
+and at most MAX_ENTRIES in all; a new change drops the redo entries for the
+weeks it touches. Each entry holds whole weeks of shifts, so the file is
+written compact (on one line): at the cap, with weeks of about 90 shifts,
+it is under 2 MB. The button names who made the change when it wasn't the
+person signed in now on this PC (``whose``).
 
 data/schedule_undo.json::
 
@@ -48,15 +53,18 @@ from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Iterable, Iterator, Optional
 
 from . import audit, paths, repo, storage, versions
 from .models import Employee, ScheduledShift
 from .timeutil import now_local, parse_iso, to_iso
 
-# Changes kept on each of the undo and redo lists.
+# Changes kept for each week on each of the undo and redo lists, and how
+# many each list keeps in all (the oldest go first), so the file stays small
+# and quick to read and write (see the module's docstring).
 UNDO_LIMIT = 30
+MAX_ENTRIES = 80
 
 
 def fingerprint(shifts: Iterable[Any]) -> str:
@@ -132,21 +140,47 @@ def _empty() -> dict:
 
 
 def _clean(data: Any) -> dict:
-    """The file's lists, tolerating a missing or hand-damaged file."""
+    """The file's lists, tolerating a missing or hand-damaged file (anything
+    that isn't a list of entries with their weeks is left out)."""
     if not isinstance(data, dict):
         return _empty()
-    return {k: [e for e in data.get(k) or [] if isinstance(e, dict) and isinstance(e.get("weeks"), dict)]
-            for k in ("undo", "redo")}
+    lists = {k: data.get(k) for k in ("undo", "redo")}
+    return {k: [e for e in v if isinstance(e, dict) and isinstance(e.get("weeks"), dict)]
+            if isinstance(v, list) else [] for k, v in lists.items()}
 
 
 def _touches(entry: dict) -> set[str]:
     """The weeks an entry is offered on: those it changed and those shown
     on the page it was done from."""
-    return set(entry["weeks"]) | {w for w in entry.get("pages") or [] if isinstance(w, str)}
+    pages = entry.get("pages")
+    return set(entry["weeks"]) | ({w for w in pages if isinstance(w, str)}
+                                  if isinstance(pages, list) else set())
+
+
+def _trim(entries: list[dict]) -> list[dict]:
+    """What a list keeps: each entry while it is among the newest UNDO_LIMIT
+    that touch one of its weeks, and the newest MAX_ENTRIES in all. So 30
+    changes to one week don't push out an older change to another week (a
+    week copied forward stays undoable however much is done elsewhere)."""
+    seen: Counter = Counter()
+    kept = []
+    for e in reversed(entries):
+        weeks = _touches(e)
+        if any(seen[w] < UNDO_LIMIT for w in weeks):
+            kept.append(e)
+        seen.update(weeks)
+    return kept[:MAX_ENTRIES][::-1]
 
 
 def _load() -> dict:
-    return _clean(storage.read_json(paths.schedule_undo_file(), default=None))
+    """The lists. A file that isn't JSON at all (a hand edit) counts as
+    empty, like a missing one: Undo and Redo start over rather than stop
+    every schedule page opening (the next change writes a good file)."""
+    try:
+        data = storage.read_json(paths.schedule_undo_file(), default=None)
+    except ValueError:
+        data = None
+    return _clean(data)
 
 
 def _push(rec: Recording) -> None:
@@ -165,12 +199,11 @@ def _push(rec: Recording) -> None:
         entry["pc"] = audit.from_pc.get()
     touched = _touches(entry)
 
-    def mutate(data: Any) -> dict:
-        data = _clean(data)
-        data["undo"] = (data["undo"] + [entry])[-UNDO_LIMIT:]
+    with storage.locked():
+        data = _load()
+        data["undo"] = _trim(data["undo"] + [entry])
         data["redo"] = [e for e in data["redo"] if not touched & _touches(e)]
-        return data
-    storage.update_json(paths.schedule_undo_file(), default=None, mutator=mutate)
+        storage.write_json(paths.schedule_undo_file(), data, compact=True)
 
 
 # --- Undo and redo -----------------------------------------------------------
@@ -178,14 +211,50 @@ def _push(rec: Recording) -> None:
 @dataclass
 class Target:
     """What a page's Undo (or Redo) button would do: the newest entry that
-    touches the page's weeks, and whether it can be done (``why`` not)."""
+    touches the page's weeks, and whether it can be done (``why`` not).
+    ``whose``: "(made by the manager on the Front desk PC)" when someone
+    else made it (see whose), else ""."""
     id: str
     label: str
     ok: bool
     why: str = ""
+    whose: str = ""
 
     def to_json(self) -> dict:
-        return {"id": self.id, "label": self.label, "ok": self.ok, "why": self.why}
+        return {"id": self.id, "label": self.label, "ok": self.ok, "why": self.why,
+                "whose": self.whose}
+
+
+# A PC's name that already says what it is ("Bar PC", "Office laptop").
+_DEVICE_WORDS = {"pc", "computer", "laptop", "desktop", "tablet"}
+
+
+def on_pc(name: str) -> str:
+    """"on the main PC" (no name), "on the Bar PC" (named "Bar PC" or "Bar"),
+    "on Mike's laptop"."""
+    words = name.split()
+    if not words:
+        return "on the main PC"
+    if not any(w.casefold() in _DEVICE_WORDS for w in words):
+        return f"on the {name} PC"
+    return f"on {name}" if words[0].endswith(("'s", "’s")) else f"on the {name}"
+
+
+def whose(entry: dict) -> str:
+    """Who made a change, when it wasn't whoever is signed in now on this PC
+    (Undo takes back a week's newest change, whoever made it, so the button
+    and its message say so): "(made by the manager)" (both on this PC),
+    "(made by the manager on the Front desk PC)", "(made on the main PC)"
+    (the admin there, and the admin here on another PC); "" when it was
+    them. The person is "the admin" or "the manager": the app can't tell
+    two managers apart."""
+    by, pc = str(entry.get("by") or ""), str(entry.get("pc") or "")
+    parts = []
+    if by in ("admin", "manager") and by != audit.signed_in_as.get():
+        parts.append(f"by the {by}")
+    if pc != audit.from_pc.get():
+        parts.append(on_pc(pc))
+    return f"(made {' '.join(parts)})" if parts else ""
 
 
 class UndoError(Exception):
@@ -227,7 +296,7 @@ def _target(kind: str, weeks: Iterable[date], data: Optional[dict] = None) -> Op
         return None
     changed = _changed_week(entry)
     return Target(id=str(entry.get("id")), label=str(entry.get("label", "")), ok=changed is None,
-                  why=_why(kind, entry, changed) if changed else "")
+                  why=_why(kind, entry, changed) if changed else "", whose=whose(entry))
 
 
 def undo_target(weeks: Iterable[date]) -> Optional[Target]:
@@ -279,8 +348,8 @@ def _apply(kind: str, entry_id: str, weeks: Optional[Iterable[date]]) -> dict:
                 back[key] = {"shifts": was, "expect": fingerprint(restore)}
         moved = {**entry, "weeks": back}
         data[kind] = [e for e in data[kind] if e is not entry]
-        data[other] = (data[other] + [moved])[-UNDO_LIMIT:]
-        storage.write_json(paths.schedule_undo_file(), data)
+        data[other] = _trim(data[other] + [moved])
+        storage.write_json(paths.schedule_undo_file(), data, compact=True)
     return moved
 
 
@@ -310,6 +379,28 @@ def day_label(d: date) -> str:
 def week_label(ws: date) -> str:
     """"the week of Nov 8"."""
     return f"the week of {ws:%b} {ws.day}"
+
+
+def week_span(ws: date) -> str:
+    """"Nov 29 – Dec 5": the seven days from ``ws``."""
+    we = ws + timedelta(days=6)
+    return f"{ws:%b} {ws.day} – {we:%b} {we.day}"
+
+
+def left_open(opened: int, unable: list[str], names: Optional["Names"] = None) -> str:
+    """"2 left open (Ana and Ben can't work them)": copies kept as open
+    shifts because their people couldn't take them (``unable``: whose each
+    was). Without ``names``: "2 left open (their people can't work them)"."""
+    it = "it" if opened == 1 else "them"
+    if names is None:
+        return f"{opened} left open ({'its person' if opened == 1 else 'their people'} can't work {it})"
+    who: list[str] = []
+    for emp_id in unable:
+        name = names.person(emp_id)
+        if name not in who:
+            who.append(name)
+    people = who[0] if len(who) == 1 else ", ".join(who[:-1]) + " and " + who[-1]
+    return f"{opened} left open ({people} can't work {it})"
 
 
 def _given(e: Employee) -> str:

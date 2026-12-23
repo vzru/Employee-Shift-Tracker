@@ -16,6 +16,7 @@ import pytest
 
 from app import availability, paths, repo, schedule, schedule_undo, security
 from app.models import OpenHoursDay, ScheduledShift, TimeOff
+from tests import jsutil
 from tests.conftest import ADMIN_PASSWORD, _settings_dict
 
 WEEK = date(2026, 11, 8)        # Sunday
@@ -168,8 +169,9 @@ class TestPaste:
         assert "ok=Moved 2 shifts to Wed Nov 11 as open shifts. Undo puts them back." in _flash(r)
         assert _on("2026-11-11") + _on("2026-11-12") == [("12:00", "16:00", None, "Cook")] * 2
         _seed(_s("c", "2026-11-13T12:00:00", "2026-11-13T16:00:00"))
-        _paste(setup, ["c"], "2026-11-14", row="open", mode="cut")
+        r = _paste(setup, ["c"], "2026-11-14", row="open", mode="cut")
         assert _labels()[-1] == "Moved 1 shift to Sat Nov 14 as an open shift"
+        assert _flash(r).endswith("as an open shift. Undo puts it back.")       # one shift: "it"
 
     def test_cut_onto_its_own_time_is_not_double_booking(self, setup):
         _seed(_s("a", "2026-11-09T12:00:00", "2026-11-09T16:00:00"))
@@ -185,7 +187,9 @@ class TestPaste:
         _seed(*[_s(f"s{i}", f"{d}T12:00:00", f"{d}T16:00:00") for i, d in enumerate(days)])
         before = _draft()
         r = _paste(setup, [f"s{i}" for i in range(5)], "2026-11-11", row="e2")
-        assert "Pasted 5 shifts for Ben on Wed Nov 11" in _flash(r)
+        # Says where the one not on this page went.
+        assert ("ok=Pasted 5 shifts for Ben on Wed Nov 11; 1 of them is in the week of Nov 15. "
+                "Undo takes them out again.") in _flash(r)
         for d in ("2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14"):
             assert ("12:00", "16:00", "e2", "Cook") in _on(d), d
         assert _on("2026-11-15", NEXT) == [("12:00", "16:00", "e2", "Cook")]
@@ -483,6 +487,12 @@ class TestManagerAndPages:
         # Paste stops the click, so the cell's add dialog doesn't open too:
         # one in each cell of the three people's rows and the open shifts row.
         assert page.count("@click.stop='pasteAt(") == 4 * 7
+        # Nothing that looks clickable does nothing: a name with no shifts
+        # this week isn't a button, and a day's Copy… and Unassigned grey out
+        # with nothing to take.
+        assert "Select Ben Ode's shifts this week" not in page and 'title="No shifts for Ben Ode this week"' in page
+        assert ':disabled=\'!copyDayIdsOf("2026-11-11").length\'' in page
+        assert ':disabled="!openIds().length"' in page and "No open shifts showing this week" in page
 
     def test_day_page_controls(self, setup):
         _friday()
@@ -500,4 +510,4 @@ class TestManagerAndPages:
         for bit in ("'schedule.clipboard'", "copySelected()", "cutSelected()", "pasteAt(day, row)",
                     "clearClipboard()", "copyDay()", "pasteHere()", "pastePointed()", "submitOnce(ev)",
                     "'/admin/schedule/paste'"):
-            assert bit in js, bit
+            assert jsutil.has(js, bit), bit

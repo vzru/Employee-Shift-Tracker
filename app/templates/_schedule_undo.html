@@ -1,6 +1,8 @@
 {#- Undo and Redo for the weeks this page shows (see app/schedule_undo.py and
     routes/schedule._undo_context): needs undo and redo (each {id, label, ok,
-    why}, or none when there's nothing), undo_weeks and return_to. A button
+    why, whose}, or none when there's nothing), undo_weeks and return_to. The
+    tooltip names the change, and who made it when that was someone else
+    ("(made by the manager on the Front desk PC)"). A button
     that can't be used now is greyed out with the reason as its tooltip. The
     forms' ids (undo-form, redo-form) are for the keyboard shortcuts, Ctrl+Z
     and Ctrl+Y (scheduleEditor.undoRedo in static/js/schedule.js); like them,
@@ -11,14 +13,15 @@
      role="group" aria-label="Undo and redo">
   {% for kind, t in [("undo", undo), ("redo", redo)] if t %}
   {% set undo_key = {"undo": "Z", "redo": "Y"}[kind] %}
-  {% set tip = (kind|capitalize ~ " (Ctrl+" ~ undo_key ~ "): " ~ t.label) if t.ok else t.why %}
+  {% set what = (t.label ~ (" " ~ t.whose if t.whose else "")) %}
+  {% set tip = (kind|capitalize ~ " (Ctrl+" ~ undo_key ~ "): " ~ what) if t.ok else t.why %}
   <form id="{{ kind }}-form" method="post" action="/admin/schedule/{{ kind }}" title="{{ tip }}"
         @submit="submitOnce($event)">
     {% for w in undo_weeks %}<input type="hidden" name="weeks" value="{{ w }}">{% endfor %}
     <input type="hidden" name="entry_id" value="{{ t.id }}">
     <input type="hidden" name="return_to" value="{{ return_to }}">
     <button {% if not t.ok %}disabled{% endif %} title="{{ tip }}"
-            aria-label="{{ (kind|capitalize ~ ': ' ~ t.label) if t.ok else t.why }}" aria-keyshortcuts="Control+{{ undo_key }}"
+            aria-label="{{ (kind|capitalize ~ ': ' ~ what) if t.ok else t.why }}" aria-keyshortcuts="Control+{{ undo_key }}"
             class="px-3 py-1.5 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">{{ kind|capitalize }}</button>
   </form>
   {% endfor %}

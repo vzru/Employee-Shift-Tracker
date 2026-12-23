@@ -234,7 +234,7 @@
 {% endif %}
 
 <!-- Roster: people down, days across -->
-<div class="table-scroll mt-3 rounded-xl border border-slate-200 bg-white">
+<div class="table-scroll mt-3 rounded-xl border border-slate-200 bg-white" data-keep-scroll>
   <table class="w-full min-w-[1000px] table-fixed border-collapse text-sm">
     <colgroup><col class="w-40">{% for _ in wp.days %}<col>{% endfor %}<col class="w-20"></colgroup>
     <thead class="bg-white">
@@ -256,9 +256,9 @@
           </div>
           <div class="flex flex-wrap items-baseline justify-between gap-x-1 text-xs">
             <span class="text-slate-400">{{ d.open_label }}</span>
-            <button type="button" @click='openCopyDay("{{ iso }}")'
+            <button type="button" @click='openCopyDay("{{ iso }}")' :disabled='!copyDayIdsOf("{{ iso }}").length'
                     title="Copy this day's shifts to other days and weeks" aria-label="Copy {{ day_name }} to other days"
-                    class="rounded px-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-700">Copy…</button>
+                    class="rounded px-1 text-slate-400 hover:bg-slate-100 hover:text-indigo-700 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400">Copy…</button>
           </div>
           {% set b = d.business %}
           {% if b.kind != "regular" %}
@@ -314,9 +314,14 @@
       {% set multi = r.employee.roles|length > 1 %}
       <tr x-show='showRow({{ r.departments | tojson }})' class="border-b border-slate-100 align-top">
         <td class="px-3 py-2">
+          {% if r.shifts_by_day.values()|select|list %}
           <button type="button" @click='toggleMany(personIds({{ r.employee.id | tojson }}))'
                   title="Select {{ r.employee.name }}'s shifts this week"
                   class="block max-w-full truncate text-left font-medium text-slate-900 hover:text-indigo-700 hover:underline {% if not r.employee.active %}line-through{% endif %}">{{ r.employee.name }}</button>
+          {% else %}
+          <span title="No shifts for {{ r.employee.name }} this week"
+                class="block max-w-full truncate font-medium text-slate-900 {% if not r.employee.active %}line-through{% endif %}">{{ r.employee.name }}</span>
+          {% endif %}
           <div class="truncate text-xs text-slate-500" title="{{ r.employee.roles|map(attribute='title')|join(', ') }}">
             {{ r.employee.roles|map(attribute='title')|join(', ') or '(no role)' }}{% if r.employee.student %} · student{% endif %}
           </div>
@@ -349,7 +354,9 @@
       <tr class="align-top">
         <td class="px-3 py-2">
           <button type="button" @click="toggleMany(openIds())" title="Select the open shifts this week"
-                  class="block text-left font-medium text-red-700 hover:underline">Unassigned</button>
+                  :disabled="!openIds().length" :class="openIds().length ? 'hover:underline' : ''"
+                  :title="openIds().length ? 'Select the open shifts this week' : 'No open shifts showing this week'"
+                  class="block text-left font-medium text-red-700 disabled:cursor-default disabled:opacity-40">Unassigned</button>
           <div class="text-xs text-slate-500">Shown on the kiosk as open</div>
         </td>
         {% for d in wp.days %}

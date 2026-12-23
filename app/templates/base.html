@@ -65,15 +65,17 @@
 
     <main class="mx-auto max-w-6xl px-4 py-6">
       {# Flash messages via ?ok= / ?err= query params. A page that shows the
-         error itself, next to its form, empties flash_err. #}
+         error itself, next to its form, empties flash_err. data-flash: the
+         schedule pages repeat the message as a note only when this one is
+         scrolled out of view (restoreScroll in static/js/schedule.js). #}
       {% if ok %}
-        <div class="mb-4 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-emerald-800">
+        <div data-flash class="mb-4 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-emerald-800">
           {{ ok }}
         </div>
       {% endif %}
       {% block flash_err %}
       {% if err %}
-        <div class="mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-red-800">
+        <div data-flash class="mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-red-800">
           {{ err }}
         </div>
       {% endif %}

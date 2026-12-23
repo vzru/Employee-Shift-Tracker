@@ -221,10 +221,7 @@ def day_page(request: Request, ok: str | None = None, err: str | None = None,
 MONTH_COPY_AHEAD = 8
 
 
-def _week_span(ws: date) -> str:
-    """"Nov 29 – Dec 5"."""
-    we = ws + timedelta(days=6)
-    return f"{ws:%b} {ws.day} – {we:%b} {we.day}"
+_week_span = schedule_undo.week_span            # "Nov 29 – Dec 5"
 
 
 @router.get("/month")
@@ -643,13 +640,15 @@ def copy_forward(
     args = _fill_args(count, mode, schedule.MAX_FILL_WEEKS)
     if ws is None or args is None:
         return _back(return_to, err="Check the number of weeks.")
-    into = "into next week" if args[0] == 1 else f"into {args[0]} weeks"
-    with _recording(f"Copied {schedule_undo.week_label(ws)} {into}", return_to, [ws]):
+    with _recording(f"Copied {schedule_undo.week_label(ws)}", return_to, [ws]) as rec:
         report = schedule.copy_week_forward(ws, args[0], bool(keep_employees), args[1],
                                             repo.load_employees())
+        # Named by the weeks it filled, not the number asked for (some may
+        # have been left alone).
+        rec.label = _week_copy_label(ws, report.weeks)
     audit.log("schedule_copied", "admin", week=ws.isoformat(), weeks=args[0],
               keep_employees=bool(keep_employees), mode=args[1], created=report.created)
-    return _back(return_to, ok=report.message())
+    return _back(return_to, ok=report.message(_names()))
 
 
 @router.post("/copy-week")
@@ -694,13 +693,17 @@ def copy_week(
     if not report.created:
         spans = ", ".join(_week_span(w) for w in report.skipped_weeks)
         return _back(return_to, err=f"Nothing was copied: every week already had shifts ({spans}).")
-    undo = "Undo puts back what was there." if mode == "replace" else "Undo takes them out again."
-    return _back(return_to, ok=f"{report.message()} {undo}")
+    undo = ("Undo puts back what was there." if report.replaced
+            else f"Undo takes {schedule_copy.them(report.created)} out again.")
+    return _back(return_to, ok=f"{report.message(_names())} {undo}")
 
 
 def _week_copy_label(ws: date, into: list[date]) -> str:
-    """"Copied the week of Nov 8 to the week of Nov 29", "... into 3 weeks"."""
+    """"Copied the week of Nov 8 into next week", "... to the week of Nov
+    29", "... into 3 weeks": the weeks the copy filled."""
     what = f"Copied {schedule_undo.week_label(ws)}"
+    if into == [ws + timedelta(weeks=1)]:
+        return f"{what} into next week"
     if len(into) == 1:
         return f"{what} to {schedule_undo.week_label(into[0])}"
     return f"{what} into {len(into)} weeks"
@@ -753,7 +756,7 @@ def template_apply(
     audit.log("schedule_template_applied", "admin", template_id=t.id, name=t.name,
               week=ws.isoformat(), weeks=args[0], every=step,
               keep_employees=bool(keep_employees), mode=args[1], created=report.created)
-    return _back(return_to, ok=report.message())
+    return _back(return_to, ok=report.message(_names()))
 
 
 @router.post("/template/delete")
@@ -847,12 +850,12 @@ def bulk(request: Request, week: str = Form(...), shift_ids: list[str] = Form([]
               shift_ids=shift_ids, employee_id=employee_id or None, days=days, done=done)
     if action == "copy":
         return _back(return_to, ok=f"{done} shift(s) duplicated {_COPY_TO[days]}. "
-                                   "Undo takes the copies out again.")
+                                   f"Undo takes the {'copy' if done == 1 else 'copies'} out again.")
     verbs = {"open": "made open", "assign": "assigned", "delete": "deleted", "shift": "moved"}
     msg = f"{done} shift(s) {verbs[action]}"
     if skipped:
         msg += f"; {skipped} skipped (they don't hold that role)"
-    return _back(return_to, ok=msg + ". Undo puts them back.")
+    return _back(return_to, ok=f"{msg}. Undo puts {schedule_copy.them(done)} back.")
 
 
 _COPY_TO = {1: "to the next day", -1: "to the day before", 7: "into next week", -7: "into last week"}
@@ -881,10 +884,11 @@ def _bulk_label(action: str, done: int, days: int, employee_id: str,
 def paste(request: Request, items: list[str] = Form([]), mode: str = Form("copy"),
           day: str = Form(""), row: str = Form(""), return_to: str = Form("/admin/schedule"),
           _: str = Depends(require_staff)):
-    """Paste shifts copied or cut on the week or day view (the clipboard is
-    kept in the browser): ``items`` are "WEEK|SHIFT_ID". The earliest lands
-    on ``day``; ``row`` "" keeps each one's person, "open" makes them open,
-    an employee id gives them to that person. See app/schedule_copy.py."""
+    """Paste shifts copied or cut on the week, day or month view (the
+    clipboard is kept in the browser): ``items`` are "WEEK|SHIFT_ID". The
+    earliest lands on ``day``; ``row`` "" keeps each one's person, "open"
+    makes them open, an employee id gives them to that person. See
+    app/schedule_copy.py."""
     wsw = repo.load_settings().overtime.week_start_weekday
     if not items:
         return _back(return_to, err="Copy or cut some shifts first.")
@@ -981,7 +985,9 @@ def _undo_or_redo(kind: str, weeks: list[str], entry_id: str, return_to: str):
     label = entry.get("label", "")
     audit.log("schedule_undone" if kind == "undo" else "schedule_redone", "admin",
               label=label, weeks=sorted(entry["weeks"]))
-    return _back(return_to, ok=f"{'Undone' if kind == 'undo' else 'Redone'}: {label}")
+    # Someone else's change (another person, or another PC): say whose.
+    done = f"{'Undone' if kind == 'undo' else 'Redone'}: {label} {schedule_undo.whose(entry)}"
+    return _back(return_to, ok=done.strip())
 
 
 @router.post("/undo")
@@ -997,6 +1003,15 @@ def redo(request: Request, weeks: list[str] = Form([]), entry_id: str = Form("")
          return_to: str = Form("/admin/schedule"), _: str = Depends(require_staff)):
     """Redo the newest undone change to the weeks the page shows."""
     return _undo_or_redo("redo", weeks, entry_id, return_to)
+
+
+@router.post("/restore")
+def restore_retired(request: Request, return_to: str = Form("/admin/schedule"),
+                    _: str = Depends(require_staff)):
+    """"Restore previous draft" became Undo. A page opened before the update
+    may still show the old button: say what to use instead (nothing changes)."""
+    return _back(return_to, err="Restore previous draft is now Undo: use the Undo button "
+                                "(Ctrl+Z) on the week.")
 
 
 @router.post("/employee/release")
@@ -1211,4 +1226,4 @@ def template_rotation(request: Request, template_ids: list[str] = Form([]), week
                                          repo.load_employees())
     audit.log("schedule_rotation_applied", "admin", templates=[t.name for t in chosen],
               week=ws.isoformat(), weeks=args[0], mode=args[1], created=report.created)
-    return _back(return_to, ok=report.message())
+    return _back(return_to, ok=report.message(_names()))

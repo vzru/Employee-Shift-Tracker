@@ -82,6 +82,53 @@ class TestPlanBreaks:
         gaps = _breaks()[1].days[1].gaps
         assert any("only 1 of 2 working" in g and "on break)" in g for g in gaps)
 
+    def test_a_shortage_is_not_worded_as_a_break(self, settings_writer, make_employee):
+        # Two Servers needed 4p-11p. S1 works 4p-11p with a break at 9p; S2
+        # only 4p-8p. From 8p only 1 of 2 is on shift: a 3-hour shortage, not
+        # a break, even though S1's break takes it to 0 for half an hour.
+        settings_writer()
+        _servers(make_employee, 2)
+        staffing.save(StaffingPlan(minimums=[_minimum(2)]))
+        schedule.add_shifts([_sh("e1", "16:00", "23:00", at=300), _sh("e2", "16:00", "20:00", brk=0)], 6)
+        gaps = _breaks()[1].days[1].min_gaps
+        assert [(g.text, g.breaks_only) for g in gaps] == [
+            ("Server: only 1 of 2 on shift 8p–11p (0 while S1 X is on break 9p–9:30p)", False)]
+        assert (gaps[0].department, gaps[0].role_title) == ("Restaurant", "Server")
+        # Now S2 stays till 11p too, and S1's break is the only dip: breaks only.
+        schedule.add_shifts([_sh("e2", "20:00", "23:00", brk=0)], 6)
+        gaps = _breaks()[1].days[1].min_gaps
+        assert [(g.text, g.breaks_only) for g in gaps] == [
+            ("Server: only 1 of 2 working 9p–9:30p (S1 X on break)", True)]
+
+    def test_a_break_next_to_a_shortage_is_its_own_stretch(self, settings_writer, make_employee):
+        # S2 leaves at 8p and S1's break is 7:30p-8p, just before: the break
+        # dip (2 on shift) and the shortage after it (1 on shift) are told apart.
+        settings_writer()
+        _servers(make_employee, 2)
+        staffing.save(StaffingPlan(minimums=[_minimum(2)]))
+        schedule.add_shifts([_sh("e1", "16:00", "23:00", at=210), _sh("e2", "16:00", "20:00", brk=0)], 6)
+        gaps = _breaks()[1].days[1].min_gaps
+        assert [(g.text, g.breaks_only) for g in gaps] == [
+            ("Server: only 1 of 2 working 7:30p–8p (S1 X on break)", True),
+            ("Server: only 1 of 2 on shift 8p–11p", False)]
+
+    def test_a_shift_whose_person_is_gone_is_someone(self, settings_writer, make_employee):
+        # A shift for an id that is no longer an employee (a hand edit, a
+        # restored file), on break inside a shortage: the warning says
+        # "someone", rather than failing every schedule page.
+        settings_writer()
+        _servers(make_employee, 1)
+        staffing.save(StaffingPlan(minimums=[_minimum(3)]))
+        schedule.add_shifts([_sh("e1", "16:00", "23:00", brk=0), _sh("gone", "16:00", "23:00", at=120)], 6)
+        gaps = _breaks()[1].days[1].min_gaps
+        assert [g.text for g in gaps] == [
+            "Server: only 2 of 3 on shift 4p–11p (1 while someone is on break 6p–6:30p)"]
+        # The same with the minimum met but for the break: a break-only dip.
+        staffing.save(StaffingPlan(minimums=[_minimum(2)]))
+        gaps = _breaks()[1].days[1].min_gaps
+        assert [(g.text, g.breaks_only) for g in gaps] == [
+            ("Server: only 1 of 2 working 6p–6:30p (someone on break)", True)]
+
     def test_keep_existing_and_undo(self, settings_writer, make_employee):
         settings_writer()
         _servers(make_employee, 2)

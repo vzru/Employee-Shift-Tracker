@@ -9,14 +9,17 @@ from __future__ import annotations
 import html
 import json
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from urllib.parse import unquote_plus
 
 import pytest
 
-from app import attendance, paths, repo, schedule, schedule_undo, security, staffing
+from app import (
+    attendance, audit, datainfo, network, paths, repo, schedule, schedule_undo, security, staffing,
+)
 from app.models import OpenHoursDay, ScheduledShift, StaffingPlan, StaffingSlot
 from app.timeutil import week_start_for
-from tests.conftest import ADMIN_PASSWORD, _settings_dict
+from tests.conftest import ADMIN_PASSWORD, _settings_dict, new_client
 
 WEEK = date(2026, 11, 8)        # Sunday
 NEXT = WEEK + timedelta(weeks=1)
@@ -454,6 +457,130 @@ class TestSafety:
         assert schedule.find_shift(WEEK, "a").note == "4"
         assert schedule_undo.undo_target([WEEK]) is None and len(_labels("redo")) == 30
 
+    def test_a_week_keeps_its_own_30_whatever_is_done_elsewhere(self, setup):
+        # A week copied forward, then 30 or more changes to another week (by
+        # hand, or a manager on another PC): the copy can still be taken back
+        # on its own week, as "Restore previous draft" once could.
+        c = setup
+        _seed(_s("a", "2026-11-09T12:00:00", "2026-11-09T16:00:00"))
+        c.post("/admin/schedule/copy", data={"week": WEEK.isoformat(), "count": "1",
+                                              "keep_employees": "1", "mode": "skip", "return_to": RET})
+        later = WEEK + timedelta(weeks=3)
+        for k in range(35):
+            _add(c, day=(later + timedelta(days=k % 7)).isoformat(), start=f"{8 + k % 12:02d}:00",
+                 end=f"{9 + k % 12:02d}:00", return_to=f"/admin/schedule?week={later.isoformat()}")
+        assert len(_draft(later)) == 35
+        t = schedule_undo.undo_target([NEXT])
+        assert t is not None and t.ok and t.label == "Copied the week of Nov 8 into next week"
+        page = html.unescape(c.get(f"/admin/schedule?week={NEXT.isoformat()}").text)
+        assert 'id="undo-form"' in page and "Undo (Ctrl+Z): Copied the week of Nov 8 into next week" in page
+        _press(c, week=NEXT, return_to=f"/admin/schedule?week={NEXT.isoformat()}")
+        assert not _draft(NEXT) and len(_draft(later)) == 35
+        # The busy week still keeps only its newest 30.
+        assert sum(1 for e in _file()["undo"] if later.isoformat() in e["weeks"]) == 30
+
+    def test_at_most_so_many_in_all(self, setup, monkeypatch):
+        monkeypatch.setattr(schedule_undo, "UNDO_LIMIT", 2)
+        monkeypatch.setattr(schedule_undo, "MAX_ENTRIES", 5)
+        for k in range(8):                      # one change in each of 8 weeks
+            ws = WEEK + timedelta(weeks=k)
+            with schedule_undo.recording(f"Week {k}"):
+                _seed(_s(f"s{k}", f"{ws + timedelta(days=1)}T12:00:00", f"{ws + timedelta(days=1)}T16:00:00"))
+        assert _labels() == [f"Week {k}" for k in range(3, 8)]     # the oldest go first
+        for k in range(3):                      # 3 more to the newest week: it keeps 2
+            with schedule_undo.recording(f"Again {k}"):
+                schedule.replace_shift(WEEK + timedelta(weeks=7), schedule.find_shift(
+                    WEEK + timedelta(weeks=7), "s7").model_copy(update={"note": str(k)}), WSW)
+        # Week 7's own oldest goes (it keeps 2), and the oldest overall (5 in all).
+        assert _labels() == ["Week 4", "Week 5", "Week 6", "Again 1", "Again 2"]
+        # Each entry holds whole weeks: the file is written on one line.
+        assert len(paths.schedule_undo_file().read_text(encoding="utf-8").splitlines()) == 1
+
+    def test_the_docs_say_what_is_kept(self):
+        readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+        readme = " ".join(readme.split())
+        kept = (f"the last {schedule_undo.UNDO_LIMIT} changes to each week, and the last "
+                f"{schedule_undo.MAX_ENTRIES} changes in all")
+        assert kept in readme
+        assert kept in " ".join(datainfo.DATA_README.split())
+
+    def test_says_whose_change_it_would_undo(self, data_dir, make_employee):
+        # The admin edits on the main PC; a manager adds a shift on the Front
+        # desk PC. Undo on the admin's page takes back the manager's change,
+        # so it says whose it is, before (the button) and after (the message).
+        make_employee(emp_id="e1", first="Ana", last="Ruiz")
+        make_employee(emp_id="e2", first="Ben", last="Ode")
+        (data_dir / "admin.json").write_text(json.dumps({
+            "password_hash": security.hash_password(ADMIN_PASSWORD),
+            "manager_password_hash": security.hash_password("manager-pass-456"),
+            "settings": _settings_dict()}))
+        admin = new_client()
+        admin.post("/admin/login", data={"password": ADMIN_PASSWORD})
+        network.set_access(True, network.DEFAULT_PORT)
+        pc = new_client("192.168.50.30")
+        pc.get("/device")
+        assert network.approve(network.request_for(network.load(), pc.cookies.get(network.COOKIE)).code,
+                               "Front desk") is not None
+        pc.post("/admin/login", data={"role": "manager", "password": "manager-pass-456"})
+        _add(admin)
+        _add(pc, employee_id="e2", day="2026-11-10")
+        assert [(e["by"], e.get("pc")) for e in _file()["undo"]] == [("admin", None), ("manager", "Front desk")]
+        mine = html.unescape(admin.get(RET).text)
+        label = "Added a shift for Ben on Tue Nov 10"
+        whose = "(made by the manager on the Front desk PC)"
+        assert f'title="Undo (Ctrl+Z): {label} {whose}"' in mine
+        assert f'aria-label="Undo: {label} {whose}"' in mine
+        assert f'"whose": "{whose}"' in mine                     # the page's undo target too
+        # On the manager's own page, on the PC it was made on: theirs, nothing added.
+        theirs = html.unescape(pc.get(RET).text)
+        assert f'title="Undo (Ctrl+Z): {label}"' in theirs and "(made " not in theirs
+        r = _press(admin)
+        assert _flash(r).endswith(f"ok=Undone: {label} {whose}")
+        # Redo offers it back to the admin, said to be the manager's still.
+        assert f'title="Redo (Ctrl+Y): {label} {whose}"' in html.unescape(admin.get(RET).text)
+        # The manager now sees the admin's change, made on the main PC.
+        assert "Undo (Ctrl+Z): Added a shift for Ana on Mon Nov 9 (made by the admin on the main PC)" \
+            in html.unescape(pc.get(RET).text)
+        # The admin's own change, undone by the admin on the main PC: nothing added.
+        r = _press(admin)
+        assert _flash(r).endswith("ok=Undone: Added a shift for Ana on Mon Nov 9")
+
+    @pytest.mark.parametrize("by, pc, here_by, here_pc, said", [
+        ("admin", None, "admin", "", ""),                                   # the same person, same PC
+        ("manager", "Bar PC", "manager", "Bar PC", ""),
+        ("manager", None, "admin", "", "(made by the manager)"),            # both on the main PC
+        ("admin", None, "manager", "", "(made by the admin)"),
+        ("admin", "Bar PC", "admin", "", "(made on the Bar PC)"),           # the admin, on another PC
+        ("manager", "Front desk", "admin", "", "(made by the manager on the Front desk PC)"),
+        ("manager", None, "manager", "Office", "(made on the main PC)"),
+        ("admin", None, "manager", "Office", "(made by the admin on the main PC)"),
+        ("manager", "Office", "manager", "Bar PC", "(made on the Office PC)"),   # two other PCs
+        ("manager", "Mike's laptop", "admin", "", "(made by the manager on Mike's laptop)"),
+        ("manager", "PC 2", "manager", "", "(made on the PC 2)"),
+        (None, None, "admin", "", ""),                                      # no "by" (a hand edit)
+    ])
+    def test_whose_wording(self, by, pc, here_by, here_pc, said):
+        entry = {k: v for k, v in (("by", by), ("pc", pc)) if v is not None}
+        tok, tok_pc = audit.signed_in_as.set(here_by), audit.from_pc.set(here_pc)
+        try:
+            assert schedule_undo.whose(entry) == said
+        finally:
+            audit.from_pc.reset(tok_pc)
+            audit.signed_in_as.reset(tok)
+
+    def test_an_old_restore_button_says_to_use_undo(self, setup):
+        # "Restore previous draft" became Undo: a page opened before the
+        # update still has the old button. It changes nothing and says so.
+        _add(setup)
+        before = _draft()
+        r = setup.post("/admin/schedule/restore", data={"week": WEEK.isoformat(), "return_to": RET})
+        assert r.status_code == 303
+        assert _flash(r) == (f"{RET}&err=Restore previous draft is now Undo: use the Undo button "
+                             "(Ctrl+Z) on the week.")
+        assert _draft() == before and _labels() == ["Added a shift for Ana on Mon Nov 9"]
+        assert new_client().post("/admin/schedule/restore", data={"week": WEEK.isoformat()},
+                                 follow_redirects=False).status_code in (303, 401, 403)
+
     def test_a_new_change_clears_redo_for_its_weeks(self, setup):
         c = setup
         _add(c)
@@ -494,7 +621,7 @@ class TestPagesAndRecording:
             page = c.get(url).text
             assert 'id="undo-form"' in page and 'id="redo-form"' not in page
             assert f'undo: {{"id": "{t.id}", "label": "Added a shift for Ana on Mon Nov 9", ' \
-                   f'"ok": true, "why": ""}}' in page
+                   f'"ok": true, "why": "", "whose": ""}}' in page
             assert f'name="entry_id" value="{t.id}"' in page
             assert f'name="weeks" value="{WEEK.isoformat()}"' in page
         _press(c, return_to="/admin/schedule/day?date=2026-11-12")
@@ -552,6 +679,24 @@ class TestPagesAndRecording:
         assert schedule_undo.undo_target([WEEK]) is None
         _add(setup)
         assert _labels() == ["Added a shift for Ana on Mon Nov 9"]
+
+    @pytest.mark.parametrize("content", [
+        '{"undo": 5}', '{"undo": [{"weeks": {}, "pages": 3}]}', '{"redo": [{"weeks": {}, "pages": 3}]}',
+        '{"undo": "abc", "redo": {"x": 1}}', '{"undo": [{"weeks": {"2026-11-08": 7}, "pages": ["x", 4]}]}',
+        '{"undo": [', ''])
+    def test_wrong_kinds_of_value_are_ignored_too(self, setup, content):
+        # JSON with the wrong kinds of value, or not JSON at all (a hand
+        # edit): the pages still open, and an action is saved and recorded
+        # rather than saved and then failing.
+        paths.schedule_undo_file().write_text(content)
+        assert setup.get(RET).status_code == 200
+        r = _add(setup)
+        assert r.status_code == 303 and "ok=" in _flash(r) and len(_draft()) == 1
+        # (A damaged entry that has weeks is kept, label or not: only the new
+        # one is offered, and it undoes.)
+        assert _file()["undo"][-1]["label"] == "Added a shift for Ana on Mon Nov 9"
+        assert "ok=Undone: Added a shift for Ana on Mon Nov 9" in _flash(_press(setup))
+        assert _draft() == []
 
     def test_labels_tell_people_apart(self, setup, make_employee):
         make_employee(emp_id="e3", first="Ana", last="Park")

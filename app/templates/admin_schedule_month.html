@@ -6,8 +6,10 @@
 {#- The small buttons a day cell shows when pointed at or tabbed to (keyboard
     focus only: a button clicked with the mouse doesn't keep them showing).
     They sit beside the day's link, not in it, so they never open the
-    timeline. -#}
-{% set day_btn = "whitespace-nowrap rounded bg-white/90 px-[3px] text-[11px] font-medium text-indigo-700 shadow-sm ring-1 ring-slate-200 hover:bg-indigo-50" %}
+    timeline; the rest of their row lets clicks through to the link. Paste
+    keeps its place while nothing is copied (invisible), so a second click
+    on Copy (a double click) can't land on a Paste that just appeared. -#}
+{% set day_btn = "pointer-events-auto whitespace-nowrap rounded bg-white/90 px-[3px] text-[11px] font-medium text-indigo-700 shadow-sm ring-1 ring-slate-200 hover:bg-indigo-50" %}
 <div x-data='scheduleEditor({
        undo: {{ undo | tojson }},
        redo: {{ redo | tojson }},
@@ -87,14 +89,12 @@
             <div class="text-xs text-slate-300">—</div>
             {% endif %}
           </a>
-          <div class="absolute inset-x-0.5 bottom-1 flex flex-wrap justify-end gap-px opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100">
+          <div class="pointer-events-none absolute inset-x-0.5 bottom-1 flex flex-wrap justify-end gap-px opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100">
+            <button type="button" @click.stop='pasteAt("{{ iso }}", "")' class="invisible {{ day_btn }}" :class="{ invisible: !clip }"
+                    :title="clip ? 'Paste ' + clip.summary + ' here, people kept (Ctrl+V)' : ''" aria-label="Paste on {{ day_name }}">Paste</button>
             {% if n %}
             <button type="button" @click.stop='copyDayAt("{{ iso }}")' class="{{ day_btn }}"
                     title="Copy this day's shifts (Ctrl+C), then paste them on another day" aria-label="Copy {{ day_name }}'s shifts">Copy</button>
-            {% endif %}
-            <button type="button" x-show="clip" x-cloak @click.stop='pasteAt("{{ iso }}", "")' class="{{ day_btn }}"
-                    :title="clip ? 'Paste ' + clip.summary + ' here, people kept (Ctrl+V)' : ''" aria-label="Paste on {{ day_name }}">Paste</button>
-            {% if n %}
             <button type="button" @click.stop='openCopyDay("{{ iso }}")' class="{{ day_btn }}"
                     title="Copy this day's shifts to other days and weeks" aria-label="Copy {{ day_name }} to other days">Copy to…</button>
             {% endif %}

@@ -138,15 +138,75 @@ def match(needs: list[DayNeed], shifts: list, used: Optional[set[str]] = None) -
 
 @dataclass
 class Gap:
-    """A stretch of a date where a minimum isn't met, and its warning."""
+    """A stretch of a date where a minimum isn't met, and its warning.
+    ``breaks_only``: enough people are on shift all through it, and only
+    their planned breaks take the role below the minimum (a short dip while
+    someone is on break, not a shortage)."""
     start: datetime
     end: datetime
     text: str           # "Server: only 1 of 2 on shift 6p–9p"
+    department: str = ""
+    role_title: str = ""
+    breaks_only: bool = False
+    # How many more people it takes at its lowest: more on shift (or, when
+    # breaks_only, working).
+    short_by: int = 0
+
+
+def _names(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+@dataclass
+class _Run:
+    """A stretch of 15-minute steps below a minimum, all short of people on
+    shift (``short``) or all short only through breaks."""
+    start: datetime
+    short: bool
+    low: int                    # fewest working
+    on: int                     # fewest on shift, breaks or not
+    on_break: list[str] = field(default_factory=list)       # who, in order
+    breaks: list[list[datetime]] = field(default_factory=list)  # [start, end] of each break dip
+
+    def add(self, t: datetime, t1: datetime, there: list, working: list) -> None:
+        self.low = min(self.low, len(working))
+        self.on = min(self.on, len(there))
+        for p in there:
+            # "someone": a shift whose id isn't an employee any more.
+            name = p.employee.name if p.employee else "someone"
+            if p not in working and name not in self.on_break:
+                self.on_break.append(name)
+        if len(working) < len(there):
+            if self.breaks and self.breaks[-1][1] == t:
+                self.breaks[-1][1] = t1
+            else:
+                self.breaks.append([t, t1])
+
+    def gap(self, m: StaffingMinimum, need: int, end: datetime) -> Gap:
+        span = f"{_short(self.start)}–{_short(end)}"
+        title = m.role_title
+        if not self.short:
+            text = f"{title}: only {self.low} of {need} working {span} ({', '.join(self.on_break)} on break)"
+        else:
+            text = f"{title}: only {self.on} of {need} on shift {span}"
+            if self.low < self.on:
+                who = _names(self.on_break)
+                when = (f" {_short(self.breaks[0][0])}–{_short(self.breaks[0][1])}"
+                        if len(self.breaks) == 1 else "")
+                text += f" ({self.low} while {who} {'is' if len(self.on_break) == 1 else 'are'} on break{when})"
+        return Gap(self.start, end, text, m.department, m.role_title, breaks_only=not self.short,
+                   short_by=need - (self.on if self.short else self.low))
 
 
 def minimum_gaps(dh: DayHours, plan: StaffingPlan, shifts: list) -> list[Gap]:
     """Where fewer people than a minimum are on shift (assigned shifts only,
-    and not on their planned break), in 15-minute steps merged into ranges."""
+    and not on their planned break), in 15-minute steps merged into ranges.
+    A range short only because of breaks says so ("Server: only 1 of 2
+    working 6p–6:30p (Ana Ruiz on break)") and is ``breaks_only``. Where too
+    few are on shift at all, the range is a shortage of its own, said as one
+    even when a break takes it lower still ("Server: only 1 of 2 on shift
+    6p–10p (0 while Ana Ruiz is on break 8:45p–9:15p)"), so it doesn't read as
+    a break."""
     gaps = []
     step = timedelta(minutes=15)
     for m in plan.minimums:
@@ -156,33 +216,22 @@ def minimum_gaps(dh: DayHours, plan: StaffingPlan, shifts: list) -> list[Gap]:
             continue
         role = [p for p in shifts if not p.is_open and _same_role(m.department, m.role_title, p)]
         start, end = times
-        run_start, run_low, t = None, need, start
-        on_break: list[str] = []        # who is on break during the run, in order
-        while True:
-            done = t >= end
-            on = need
-            if not done:
-                t1 = min(t + step, end)
-                there = [p for p in role if p.start <= t and p.end >= t1]
-                working = [p for p in there if p.working(t, t1)]
-                on = len(working)
-            if on < need:
-                run_start = run_start or t
-                run_low = min(run_low, on)
-                for p in there:
-                    if p not in working and p.employee and p.employee.name not in on_break:
-                        on_break.append(p.employee.name)
-            elif run_start is not None:
-                run_end = min(t, end)
-                span = f"{_short(run_start)}–{_short(run_end)}"
-                gaps.append(Gap(run_start, run_end,
-                                f"{m.role_title}: only {run_low} of {need} working {span} "
-                                f"({', '.join(on_break)} on break)" if on_break else
-                                f"{m.role_title}: only {run_low} of {need} on shift {span}"))
-                run_start, run_low, on_break = None, need, []
-            if done:
-                break
-            t += step
+        run: Optional[_Run] = None
+        t = start
+        while t < end:
+            t1 = min(t + step, end)
+            there = [p for p in role if p.start <= t and p.end >= t1]
+            working = [p for p in there if p.working(t, t1)]
+            below, short = len(working) < need, len(there) < need
+            if run is not None and (not below or run.short != short):
+                gaps.append(run.gap(m, need, t))
+                run = None
+            if below:
+                run = run or _Run(t, short, need, need)
+                run.add(t, t1, there, working)
+            t = t1
+        if run is not None:
+            gaps.append(run.gap(m, need, end))
     return gaps
 
 

@@ -11,7 +11,6 @@ import html
 import json
 import re
 from datetime import date, timedelta
-from pathlib import Path
 
 import pytest
 
@@ -19,6 +18,7 @@ from app import hours, repo, schedule, staffing
 from app.models import (
     BusinessHours, OpenHoursDay, ScheduledShift, SpecialDay, StaffingPlan, StaffingSlot,
 )
+from tests import jsutil
 from tests.conftest import ADMIN_PASSWORD, new_client
 from tests.test_manager import MANAGER_PASSWORD, _login, _write_admin
 
@@ -27,7 +27,6 @@ FRI = date(2026, 11, 13)
 URL = "/admin/schedule/quick-shifts"
 EMPTY = {"slots": [], "recent": []}
 MONEY = re.compile(r"\$\s?\d")
-JS = Path(__file__).resolve().parents[1] / "app" / "static" / "js" / "schedule.js"
 
 
 @pytest.fixture
@@ -110,7 +109,7 @@ class TestSlots:
         assert first == {
             "value": "Restaurant||Server", "department": "Restaurant", "role_title": "Server",
             "day": "2026-11-13", "start": "16:00", "end": "01:00",
-            "label": "Server 4p–1a", "count": 2, "missing": 1,
+            "label": "Server 4p–1a", "count": 2, "missing": 1, "open": 0,
         }
         assert got["recent"] == []      # an open shift has no recent ones
 
@@ -119,6 +118,10 @@ class TestSlots:
         _add(ScheduledShift(id="o1", department="Restaurant", role_title="Server",
                             start="2026-11-13T16:00:00", end="2026-11-14T01:00:00"))
         assert _short(_get(admin, FRI)["slots"]) == [("Server 4p–1a", 1)]
+        # ...and says so, so the pick doesn't read as "already planned" for
+        # someone: the open shift is better assigned than added again.
+        assert _get(admin, FRI)["slots"][0]["open"] == 1
+        assert _get(admin, FRI, employee_id="e1")["slots"][0]["open"] == 1
 
     def test_counts_match_the_week_and_day_pages(self, admin):
         _needs(_slot("open", "close", count=2), _slot("close-60", "close+30", title="Cook", dept="Kitchen"))
@@ -325,8 +328,17 @@ class TestDialog:
         assert 'id="quick-fill"' in page and ">Quick fill</span>" in page
         assert 'x-for="c in quickChips()"' in page and '@click="applyQuick(c)"' in page
         assert ':aria-pressed="quickOn(c)"' in page and "c.missing + ' needed'" in page
+        assert 'x-show="c.open > 0"' in page and "c.open + ' open'" in page
         assert 'type="button" @click="applyQuick(c)"' in page       # never submits the form
         assert "loadQuick(true)" in page                            # the date reloads it
+
+    def test_a_pick_covered_by_an_open_shift_says_so(self):
+        # Not just "already planned": adding it for someone would leave the
+        # open shift on the kiosk, so the tooltip says to assign that instead.
+        title = jsutil.method(jsutil.read(), "quickTitle")
+        for bit in ("Number(c.open)", "'an open shift covers it'",
+                    "assign ${them} on the roster rather than add another", "besides ${plural(open, 'open shift')}"):
+            assert jsutil.has(title, bit), bit
 
     def test_manager_page_has_it_too(self, manager):
         assert 'id="quick-fill"' in manager.get("/admin/schedule/day?date=2026-11-13").text
@@ -348,18 +360,19 @@ class TestDialog:
         assert len(ana["blockers"]) == 2 and ana["blockers"][0] == ana["blockers"][1]
 
     def test_the_script(self):
-        js = JS.read_text(encoding="utf-8")
-        body = lambda name: js[js.index(f"    {name}("):js.index("\n    },", js.index(f"    {name}("))]
+        js = jsutil.read()
+        body = lambda name: jsutil.method(js, name)
         for opener in ("openAdd", "openEdit", "duplicate"):
-            assert "this.loadQuick(true)" in body(opener), opener
-        assert "this.loadQuick()" in body("onEmployeeChange")       # the person changes...
-        assert "pick(c) { this.f.employee_id = c.id; this.loadQuick(); }" in js   # ...or is picked
-        assert "'/admin/schedule/quick-shifts?'" in body("loadQuick")
-        assert "seq !== this.quickSeq" in body("loadQuick")         # out-of-order answers ignored
-        assert "setTimeout" in body("loadQuick")                    # debounced
+            assert jsutil.has(body(opener), "this.loadQuick(true)"), opener
+        assert jsutil.has(body("onEmployeeChange"), "this.loadQuick()")   # the person changes...
+        pick = body("pick")                                               # ...or is picked
+        assert jsutil.has(pick, "this.f.employee_id = c.id") and jsutil.has(pick, "this.loadQuick()")
+        assert jsutil.has(body("loadQuick"), "'/admin/schedule/quick-shifts?'")
+        assert jsutil.has(body("loadQuick"), "seq !== this.quickSeq")    # out-of-order answers ignored
+        assert "setTimeout" in body("loadQuick")                         # debounced
         apply = body("applyQuick")
-        assert "this.autoBreak()" in apply and "this.loadCandidates()" in apply
-        assert "submit" not in apply and "post(" not in apply       # it never saves
+        assert jsutil.has(apply, "this.autoBreak()") and jsutil.has(apply, "this.loadCandidates()")
+        assert "submit" not in apply and "post(" not in apply            # it never saves
 
     def test_picks_go_by_their_date(self):
         # A standard shift after midnight is for the next morning; the other
@@ -368,19 +381,16 @@ class TestDialog:
         # 1a) as selected, and after that pick moved the date, a recent pick
         # ("Same as last Fri") goes back to Friday rather than landing on
         # Saturday.
-        js = JS.read_text(encoding="utf-8")
-        method = lambda name: js[js.index(f"    {name}("):js.index("\n    },", js.index(f"    {name}("))]
-        assert "quickDay(c) { return (c.kind === 'slot' && c.day) || this.quick.day; }" in js
-        assert "this.quickDay(c) === f.date" in method("quickOn")
-        apply = method("applyQuick")
-        assert "day = this.quickDay(c)" in apply
-        assert "if (day && day !== f.date) { f.date = day; this.syncAlso(); }" in apply
+        js = jsutil.read()
+        assert jsutil.has(jsutil.method(js, "quickDay"), "return (c.kind === 'slot' && c.day) || this.quick.day;")
+        assert jsutil.has(jsutil.method(js, "quickOn"), "this.quickDay(c) === f.date")
+        apply = jsutil.method(js, "applyQuick")
+        assert jsutil.has(apply, "day = this.quickDay(c)")
+        assert jsutil.has(apply, "if (day && day !== f.date) { f.date = day; this.syncAlso(); }")
 
     def test_a_person_change_that_changes_the_role_reloads_who_can_work_it(self):
         # Otherwise the list stays empty and says "No active employee holds
         # this role" for a role the person just chosen holds.
-        js = JS.read_text(encoding="utf-8")
-        start = js.index("    onEmployeeChange(")
-        body = js[start:js.index("\n    },", start)]
-        role_set = body.index("this.f.role = choices.length")
-        assert body.index("this.loadCandidates()") > role_set
+        body = jsutil.squash(jsutil.method(jsutil.read(), "onEmployeeChange"))
+        role_set = body.index(jsutil.squash("this.f.role = choices.length"))
+        assert body.index(jsutil.squash("this.loadCandidates()")) > role_set

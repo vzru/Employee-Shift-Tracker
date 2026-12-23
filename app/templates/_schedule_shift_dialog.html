@@ -52,6 +52,8 @@
               <span x-text="c.label"></span>
               <span x-show="c.missing > 0" class="rounded-full bg-red-50 px-1.5 text-[11px] font-medium text-red-700"
                     x-text="c.missing + ' needed'"></span>
+              <span x-show="c.open > 0" class="rounded-full bg-amber-50 px-1.5 text-[11px] font-medium text-amber-700"
+                    x-text="c.open + ' open'"></span>
             </button>
           </template>
         </div>

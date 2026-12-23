@@ -13,7 +13,9 @@ Design goals (this is payroll data — corruption is unacceptable):
   each other. Reads also take the lock so they never observe a torn state.
 
 Everything is stored as plain, human-readable JSON (indent=2) so the files are
-usable without the app.
+usable without the app. A large file only the app reads (the schedule's
+Undo and Redo lists) can be written ``compact``: on one line, which is much
+smaller and quicker to write.
 """
 
 from __future__ import annotations
@@ -49,9 +51,10 @@ def read_json(path: Path, default: Any) -> Any:
             return json.load(fh)
 
 
-def write_json(path: Path, data: Any) -> None:
+def write_json(path: Path, data: Any, compact: bool = False) -> None:
     """
-    Atomically write ``data`` as pretty JSON to ``path``.
+    Atomically write ``data`` as pretty JSON to ``path`` (``compact``: on one
+    line, with no spaces).
 
     Writes to a temp file in the SAME directory (so os.replace stays on one
     filesystem and is atomic), fsyncs it, then replaces the target.
@@ -65,7 +68,10 @@ def write_json(path: Path, data: Any) -> None:
         )
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(data, fh, indent=2, ensure_ascii=False)
+                if compact:
+                    fh.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+                else:
+                    json.dump(data, fh, indent=2, ensure_ascii=False)
                 fh.flush()
                 os.fsync(fh.fileno())  # force bytes to disk before the swap
             os.replace(tmp_name, path)  # atomic on Windows + POSIX
@@ -103,7 +109,7 @@ def locked():
     return _LOCK
 
 
-def update_json(path: Path, default: Any, mutator) -> Any:
+def update_json(path: Path, default: Any, mutator, compact: bool = False) -> Any:
     """
     Atomic read-modify-write under a single lock hold.
 
@@ -116,5 +122,5 @@ def update_json(path: Path, default: Any, mutator) -> Any:
         current = read_json(path, default)
         result = mutator(current)
         new_value = result if result is not None else current
-        write_json(path, new_value)
+        write_json(path, new_value, compact=compact)
         return new_value

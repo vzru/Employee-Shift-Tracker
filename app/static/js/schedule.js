@@ -42,6 +42,15 @@ const CUT_KEY = 'schedule.cutPending';
 // ignored until the page changes. If it never does (the page was stopped
 // while it loaded), forms and keys work again after this long.
 const SUBMIT_WAIT_MS = 10000;
+// A paste on the month view's day just copied, this soon after, is the copy
+// clicked twice (a double click), not a paste.
+const COPY_REPEAT_MS = 1500;
+// Where the page was scrolled when a form was sent ({page, y, box, top, at}),
+// so it comes back there with the message rather than at the top.
+const SCROLL_KEY = 'schedule.scroll';
+const SCROLL_KEEP_MS = 60000;
+// Ctrl+C or Ctrl+X on the week view with nothing selected (KEY: C or X).
+const SELECT_FIRST = "Select shifts first: Shift-click them, tick a day's box or click a name, then press Ctrl+KEY.";
 // The shift dialog's quick fill before (or without) an answer from the server.
 const NO_QUICK = Object.freeze({ day: '', employee_id: '', slots: [], recent: [] });
 
@@ -188,6 +197,7 @@ function scheduleEditor(cfg) {
     dayShifts: cfg.dayShifts || {},
     monthWeeks: cfg.weeks || [],
     copyAhead: cfg.copyAhead || 0,  // how many weeks after a week "Copy to..." offers
+    copiedDay: null,                // the day the month view's Copy just took: {day, at (ms)}
     mDrag: null,                    // a day or week being dragged: {kind: "day"|"week", from: iso}
     mOver: '',                      // the cell it would drop on: "day:ISO" or "week:ISO"
     // Dropping a day on another: "Copy Fri Nov 13 (12 shifts) to Sat Nov 21?"
@@ -201,6 +211,7 @@ function scheduleEditor(cfg) {
     hintTimer: null,
 
     init() {
+      this.restoreScroll();
       // Back from pasting a cut: done unless it came back with an error.
       try {
         const pending = sessionStorage.getItem(CUT_KEY);
@@ -217,7 +228,11 @@ function scheduleEditor(cfg) {
       window.addEventListener('pageshow', e => {
         if (e.persisted) { this.releaseSubmits(); this.clip = readClipboard(); }
       });
+      // Another department chosen: what it hides isn't selected any more, so
+      // Copy, Delete and the bulk actions only take shifts you can see.
+      if (this.$watch) this.$watch('dept', () => this.dropHidden());
     },
+    dropHidden() { this.selected = this.selected.filter(id => this.visible(id)); },
 
     // --- Week view: select a whole day, a person's week, the open shifts ---
     // Whether a shift's chip shows under the department filter: a person's
@@ -246,8 +261,8 @@ function scheduleEditor(cfg) {
     },
 
     // --- Clipboard: copy or cut shifts, paste them on any day or week ---
-    // "3 shifts · Ana Ruiz · Mon, Nov 9 – Wed, Nov 11", "4 shifts · Ana Ruiz,
-    // Ben Ode and 1 open · Mon, Nov 9", "2 shifts · open shifts · Tue, Nov 10"
+    // "3 shifts · Ana Ruiz · Mon Nov 9 – Wed Nov 11", "4 shifts · Ana Ruiz,
+    // Ben Ode and 1 open · Mon Nov 9", "2 shifts · open shifts · Tue Nov 10"
     summarize(ids) {
       const list = ids.map(id => this.shifts[id]).filter(Boolean)
         .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
@@ -281,6 +296,13 @@ function scheduleEditor(cfg) {
     pasteAt(day, row) {
       const c = this.clip;
       if (!c || !day || this.submitting) return;
+      // A month day's Copy clicked twice (or Ctrl+C, Ctrl+V straight after)
+      // would paste the day onto itself: take it as one copy.
+      const just = this.copiedDay;
+      if (this.page === 'month' && just && just.day === day && Date.now() - just.at < COPY_REPEAT_MS) {
+        this.say('Copied. Point at another day and click Paste, or press Ctrl+V.');
+        return;
+      }
       this.holdSubmits();
       if (c.mode === 'cut') {
         try { sessionStorage.setItem(CUT_KEY, c.at); } catch (e) { /* the clipboard just stays */ }
@@ -317,6 +339,43 @@ function scheduleEditor(cfg) {
       this.submitting = true;
       clearTimeout(this.submitTimer);
       this.submitTimer = setTimeout(() => { this.submitting = false; }, SUBMIT_WAIT_MS);
+      this.rememberScroll();
+    },
+    // Sending a form (it comes back to this page with a message): note
+    // where the page and the roster's own list were scrolled. The roster's
+    // place on the screen is kept, as the message at the top may change
+    // the height above it.
+    rememberScroll() {
+      try {
+        const box = document.querySelector('[data-keep-scroll]');
+        sessionStorage.setItem(SCROLL_KEY, JSON.stringify({
+          page: this.returnTo, y: window.scrollY, box: box ? box.scrollTop : 0,
+          top: box ? box.getBoundingClientRect().top : null, at: Date.now(),
+        }));
+      } catch (e) { /* storage turned off: it comes back at the top */ }
+    },
+    // Back with a message from a form sent here: scroll back to where it was.
+    // If that leaves the message at the top (data-flash) even partly out of
+    // view, show it as a note too; while it's in full view, once is enough.
+    restoreScroll() {
+      let s = null;
+      try {
+        s = JSON.parse(sessionStorage.getItem(SCROLL_KEY) || 'null');
+        sessionStorage.removeItem(SCROLL_KEY);
+      } catch (e) { return; }
+      const q = new URLSearchParams(window.location.search), msg = q.get('err') || q.get('ok');
+      q.delete('ok');
+      q.delete('err');
+      const rest = q.toString(), here = window.location.pathname + (rest ? `?${rest}` : '');
+      if (!s || !msg || s.page !== here || !(Date.now() - s.at < SCROLL_KEEP_MS)) return;
+      this.$nextTick(() => requestAnimationFrame(() => {
+        const box = document.querySelector('[data-keep-scroll]');
+        if (box) box.scrollTop = Number(s.box) || 0;
+        if (box && typeof s.top === 'number') window.scrollBy(0, box.getBoundingClientRect().top - s.top);
+        else window.scrollTo(0, Number(s.y) || 0);
+        const top = document.querySelector('[data-flash]');
+        if (top ? top.getBoundingClientRect().top < 0 : window.scrollY > 0) this.say(msg);
+      }));
     },
     releaseSubmits() {
       clearTimeout(this.submitTimer);
@@ -331,9 +390,11 @@ function scheduleEditor(cfg) {
       this.cd = { open: true, day, targets: [], weeks: 0, keep: true, mode: 'add' };
     },
     // The day's shifts the copy takes (only the filtered department's).
-    copyDayIds() {
-      if (this.page === 'month') return this.dayItems(this.cd.day).map(i => i.id);
-      return this.shiftIds(s => s.date === this.cd.day && (!this.dept || s.role.split('||')[0] === this.dept));
+    copyDayIds() { return this.copyDayIdsOf(this.cd.day); },
+    // The same for any day (the week view greys out a day's Copy… without them).
+    copyDayIdsOf(day) {
+      if (this.page === 'month') return this.dayItems(day).map(i => i.id);
+      return this.shiftIds(s => s.date === day && (!this.dept || s.role.split('||')[0] === this.dept));
     },
     toggleTarget(iso) {
       const i = this.cd.targets.indexOf(iso);
@@ -374,6 +435,7 @@ function scheduleEditor(cfg) {
         summary: `${plural(items.length, 'shift')} · ${this.dayLabel(iso)}`, at: new Date().toISOString(),
       };
       writeClipboard(this.clip);
+      this.copiedDay = { day: iso, at: Date.now() };
     },
     // The day the keys copy or paste on: the one pointed at, else the one
     // tabbed to (keyboard focus only: after clicking a day's Copy and
@@ -447,10 +509,16 @@ function scheduleEditor(cfg) {
       const d = this.dc;
       return `Copy ${shortDay(d.from)} (${plural(this.dayCount(d.from), 'shift')}) to ${shortDay(d.to)}?`;
     },
+    // What the drop will do with the choice made (as copyWeekSummary does).
     dayDropNote() {
-      const n = this.dayCount(this.dc.to);
-      return n ? `${shortDay(this.dc.to)} already has ${plural(n, 'shift')}.`
-               : `${shortDay(this.dc.to)} has no shifts yet.`;
+      const n = this.dayCount(this.dc.to), to = shortDay(this.dc.to);
+      if (!n) return `${to} has no shifts yet.`;
+      const then = {
+        add: 'these are added alongside',
+        replace: 'its draft shifts are replaced',
+        skip: "it's left alone, so nothing is copied",
+      }[this.dc.mode] || '';
+      return `${to} already has ${plural(n, 'shift')}: ${then}.`;
     },
     // A week of the month view, or of the ones after it: {iso, label, short, count, page}.
     weekInfo(iso) { return this.monthWeeks.find(w => w.iso === iso) || null; },
@@ -633,15 +701,23 @@ function scheduleEditor(cfg) {
         else this.copyDayAt(p.day);
         return true;
       }
+      if (this.page === 'week') {
+        this.say(SELECT_FIRST.replace('KEY', 'C'));
+        return true;
+      }
       if (this.page !== 'day') return false;
       if (!this.shiftIds(s => s.date === this.pageDay).length) this.say('There are no shifts on this day to copy.');
       else this.copyDay();
       return true;
     },
-    // Ctrl+X: cut the selected shifts.
+    // Ctrl+X: cut the selected shifts (week view).
     cutKey() {
-      if (!this.selected.length) return false;
-      this.cutSelected();
+      if (this.selected.length) {
+        this.cutSelected();
+        return true;
+      }
+      if (this.page !== 'week' || textSelected()) return false;
+      this.say(SELECT_FIRST.replace('KEY', 'X'));
       return true;
     },
     // Ctrl+V: paste on the day pointed at (on the day page, on its day).
@@ -655,8 +731,19 @@ function scheduleEditor(cfg) {
                                        : "Point at a day in someone's row, then press Ctrl+V.");
       }
     },
-    // Ctrl+A (week view): select every shift showing (the department filter decides).
+    // Ctrl+A (week view): select every shift showing (the department filter
+    // decides). The day and month pages have nothing to select: rather than
+    // highlight the page's text (Ctrl+C would then copy that text), say how
+    // to copy there.
     selectAllKey() {
+      if (this.page === 'day') {
+        this.say('Ctrl+C copies this whole day; there\'s nothing to select first.');
+        return true;
+      }
+      if (this.page === 'month') {
+        this.say('Point at a day and press Ctrl+C to copy it; there\'s nothing to select first.');
+        return true;
+      }
       if (this.page !== 'week') return false;
       const ids = this.shiftIds((s, id) => this.visible(id));
       if (ids.length) this.selected = ids;
@@ -839,10 +926,8 @@ function scheduleEditor(cfg) {
       const week = this.weekDays().map(d => d.iso);
       this.f.also = this.f.also.filter(d => d !== this.f.date && week.includes(d));
     },
-    dayLabel(iso) {
-      const d = parseDate(iso);
-      return d ? d.toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
-    },
+    // "Fri Nov 13", as everywhere else on these pages (see shortDay).
+    dayLabel(iso) { return shortDay(iso); },
     // Minutes into the shift a break can start and still end inside it.
     breakRoom() {
       return Math.max(0, this.lengthMinutes() - (Number(this.f.break_minutes) || 0) + 1);
@@ -962,9 +1047,18 @@ function scheduleEditor(cfg) {
         const b = Number(c.break_minutes) || 0;
         return `${role}, ${b ? b + ' min break' : 'no break'}`;
       }
-      const left = Number(c.missing) || 0, count = Number(c.count) || 0;
-      const state = count > 1 ? (left ? `${left} of ${count} still needed` : `all ${count} planned`)
+      const left = Number(c.missing) || 0, count = Number(c.count) || 0, open = Number(c.open) || 0;
+      let state = count > 1 ? (left ? `${left} of ${count} still needed` : `all ${count} planned`)
         : (left ? 'still needed' : 'already planned');
+      // Open shifts planned for it count as planned. Say so: adding one more
+      // for someone would leave the open one on the kiosk.
+      if (open && left) state += `, besides ${plural(open, 'open shift')}`;
+      else if (open) {
+        const them = open === 1 ? 'the open shift' : 'the open shifts';
+        state = (count > open ? `${state}, ${open} as ${open === 1 ? 'an open shift' : 'open shifts'}`
+          : (open === 1 ? 'an open shift covers it' : 'open shifts cover it'))
+          + `; assign ${them} on the roster rather than add another`;
+      }
       return `From Staffing needs: ${state}`;
     },
     // Fill in the role, times and break from a pick (nothing is saved). A

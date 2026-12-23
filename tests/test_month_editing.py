@@ -14,7 +14,6 @@ import html
 import json
 import re
 from datetime import date, timedelta
-from pathlib import Path
 from urllib.parse import unquote_plus
 
 import pytest
@@ -22,6 +21,7 @@ import pytest
 from app import availability, paths, repo, schedule, schedule_undo
 from app.models import OpenHoursDay, ScheduledShift, TimeOff
 from app.timeutil import now_local, parse_iso, to_iso
+from tests import jsutil
 from tests.conftest import ADMIN_PASSWORD, new_client
 from tests.test_manager import MANAGER_PASSWORD, _login, _write_admin
 
@@ -31,7 +31,6 @@ MONTH_URL = "/admin/schedule/month?month=2026-11"
 # The weeks the November 2026 month view shows (Sunday starts).
 NOV_WEEKS = [date(2026, 11, 1) + timedelta(weeks=k) for k in range(5)]
 MONEY = re.compile(r"\$\s?\d")
-JS = Path(__file__).resolve().parents[1] / "app" / "static" / "js" / "schedule.js"
 
 
 def _w(k: int) -> date:
@@ -228,6 +227,12 @@ class TestCopyWeek:
         # Only the draft: the kiosk keeps the published week until it's published again.
         assert [s.id for s in schedule.load_week(_w(1)).published_shifts] == ["x"]
 
+    def test_replace_into_an_empty_week_says_what_undo_does(self, admin):
+        # Nothing was there to put back: Undo takes the copies out.
+        _week_of_nov_8()
+        r = _copy(admin, targets=[_w(2)], mode="replace")
+        assert "ok=Added 3 shifts to 1 week. Undo takes them out again." in _flash(r)
+
     def test_someone_busy_or_on_time_off_is_left_open(self, admin):
         _week_of_nov_8()
         # Ben already works Tue Nov 17 evening; Ana is off Mon Nov 16.
@@ -235,7 +240,7 @@ class TestCopyWeek:
         availability.save_time_off([TimeOff(id="t1", employee_id="e1", start="2026-11-16",
                                             end="2026-11-16")])
         r = _copy(admin, targets=[_w(1), _w(2)], mode="add")
-        assert ("ok=Added 6 shifts to 2 weeks; 2 left as open shifts (employee unavailable). "
+        assert ("ok=Added 6 shifts to 2 weeks; 2 left open (Ana and Ben can't work them). "
                 "Undo takes them out again.") in _flash(r)
         assert [x[2] for x in _on(_w(1))] == [None, "e2", None, None]       # Ana, Ben's own, Ben, open
         assert [x[2] for x in _on(_w(2))] == ["e1", "e2", None]
@@ -243,7 +248,7 @@ class TestCopyWeek:
     def test_someone_no_longer_in_the_role_is_left_open(self, admin):
         _seed(_s("d", "2026-11-09T12:00:00", "2026-11-09T16:00:00", emp="e3", role="Cook"))
         r = _copy(admin, targets=[_w(1)])
-        assert "1 left as open shifts (employee unavailable)" in _flash(r)
+        assert "; 1 left open (Cleo can't work it). Undo takes it out again." in _flash(r)
         assert [x[2] for x in _on(_w(1))] == [None]
 
     def test_a_monday_week_start(self, admin, data_dir):
@@ -345,7 +350,7 @@ class TestCopyWeekUndo:
         _seed(_s("x", "2026-11-17T08:00:00", "2026-11-17T11:00:00", emp="e2"))
         before = _on(_w(1))
         _copy(admin, targets=[_w(1)], mode="replace")
-        assert _labels() == ["Copied the week of Nov 8 to the week of Nov 15"]
+        assert _labels() == ["Copied the week of Nov 8 into next week"]
         t = schedule_undo.undo_target(NOV_WEEKS)
         admin.post("/admin/schedule/undo", data={
             "weeks": [w.isoformat() for w in NOV_WEEKS], "entry_id": t.id, "return_to": MONTH_URL})
@@ -418,7 +423,8 @@ class TestCopyForwardUnchanged:
         assert _flash(r) == ("/admin/schedule?week=2026-11-08&ok=Added 6 shifts to 2 weeks; "
                              "skipped weeks that already had shifts: Nov 22.")
         assert _on(_w(1)) == _moved(_on(WEEK), 7) and _on(_w(3)) == _moved(_on(WEEK), 21)
-        assert _labels() == ["Copied the week of Nov 8 into 3 weeks"]
+        # Named by the 2 weeks it filled, not the 3 asked for.
+        assert _labels() == ["Copied the week of Nov 8 into 2 weeks"]
         assert [a["action"] for a in _audit(data_dir) if "copied" in a["action"]] == ["schedule_copied"]
 
     def test_the_same_shifts_as_copy_week_to(self, setup):
@@ -508,13 +514,22 @@ class TestMonthPage:
                     "@click.stop='copyDayAt(\"2026-11-09\")'",
                     "title=\"Copy this day's shifts (Ctrl+C), then paste them on another day\"",
                     "aria-label=\"Copy Mon Nov 9's shifts\">Copy</button>",
-                    "x-show=\"clip\" x-cloak @click.stop='pasteAt(\"2026-11-09\", \"\")'",
+                    "@click.stop='pasteAt(\"2026-11-09\", \"\")' class=\"invisible pointer-events-auto ",
+                    ':class="{ invisible: !clip }"',
                     ":title=\"clip ? 'Paste ' + clip.summary + ' here, people kept (Ctrl+V)' : ''\"",
                     'aria-label="Paste on Mon Nov 9">Paste</button>',
                     "@click.stop='openCopyDay(\"2026-11-09\")'",
                     'aria-label="Copy Mon Nov 9 to other days">Copy to…</button>',
                     "group-hover:opacity-100 group-has-[:focus-visible]:opacity-100"):
             assert bit in mon, bit
+        # Paste comes first and keeps its place while nothing is copied, so a
+        # second click on Copy (a double click) lands on Copy again, never on a
+        # Paste that just appeared there; the rest of the row lets clicks
+        # through to the day's link.
+        assert mon.index("pasteAt(") < mon.index("copyDayAt(") < mon.index("openCopyDay(")
+        assert 'x-show="clip"' not in mon
+        assert re.search(r'<div class="pointer-events-none absolute inset-x-0\.5 bottom-1 ', mon)
+        assert mon.count('class="pointer-events-auto ') + mon.count('class="invisible pointer-events-auto ') == 3
         # A day with no shifts: nothing to drag or copy, but it can be pasted on.
         wed = _cell(page, "day", "2026-11-11")
         assert 'draggable="true"' not in wed and 'draggable="false"' in wed
@@ -557,6 +572,13 @@ class TestMonthPage:
                     'value="skip" x-model="dc.mode"> Leave that day alone',
                     'id="day-drop-yes"'):
             assert bit in box, bit
+        # What the chosen mode will do is said under the choices, as for a week
+        # ("Thu Nov 12 already has 3 shifts: these are added alongside.").
+        assert box.index('value="skip" x-model="dc.mode"') < box.index('x-text="dayDropNote()"')
+        note = jsutil.method(jsutil.read(), "dayDropNote")
+        for bit in ("this.dc.mode", "add: 'these are added alongside'",
+                    "replace: 'its draft shifts are replaced'", "skip: \"it's left alone, so nothing is copied\""):
+            assert jsutil.has(note, bit), bit
 
     def test_the_copy_week_question(self, admin):
         page = _page(admin)
@@ -568,13 +590,17 @@ class TestMonthPage:
                     f'<input type="hidden" name="return_to" value="{MONTH_URL}">',
                     'x-for="w in copyWeekChoices()" :key="w.iso"', '@change="toggleWeek(w.iso)"',
                     "the others shown here, and the 8 weeks after it.",
-                    'name="keep_employees" value="1" x-model="cw.keep"', "Keep the same employees",
+                    'name="keep_employees" value="1" x-model="cw.keep"', "Keep the same people",
                     "If a week already has shifts",
                     'value="skip" x-model="cw.mode"> Leave that week alone',
                     'value="add" x-model="cw.mode"> Add these alongside',
                     'value="replace" x-model="cw.mode"> Replace its draft shifts',
                     'x-text="copyWeekSummary()"', 'id="copy-week-yes" :disabled="!cw.targets.length"'):
             assert bit in box, bit
+        # The same words, in the same order, as the day's two copy questions.
+        modes = lambda html_: re.findall(r'name="mode" value="(\w+)"', html_)
+        assert modes(box) == modes(_section(page, 'x-show="dc.open"', "</form>")) == ["add", "replace", "skip"]
+        assert "Keep the same employees" not in page
         # The copy-day dialog and the clipboard bar are here too; every form sends once.
         assert 'x-show="cd.open"' in page and 'x-text="copyDayNote()"' in page
         assert "Point at a day and click Paste, or press Ctrl+V: they land on that day with the same people." in page
@@ -603,6 +629,25 @@ class TestMonthPage:
             assert bit in help_line, bit
         for bit in ('title="Previous month (←)"', 'title="Next month (→)"'):
             assert bit in page, bit
+        # No shift dialog here, so no Ctrl+Enter to mention; the week view has it.
+        assert "They wait while you're typing in a box, except Esc." in page and "Ctrl+Enter" not in page
+        week = admin.get("/admin/schedule?week=2026-11-08").text
+        assert "They wait while you're typing in a box, except Ctrl+Enter and Esc." in week
+
+    def test_copy_clicked_twice_is_not_a_paste(self):
+        # A double click on a day's Copy: Paste keeps its place (see
+        # test_day_cells), and as well a paste on the day just copied, within
+        # COPY_REPEAT_MS, is taken as the same copy, with a short note.
+        js = jsutil.read()
+        assert re.search(r"const\s+COPY_REPEAT_MS\s*=\s*1500\s*;", js)
+        assert jsutil.has(jsutil.method(js, "copyDayAt"), "this.copiedDay = { day: iso, at: Date.now() };")
+        paste = jsutil.method(js, "pasteAt")
+        for bit in ("const just = this.copiedDay;",
+                    "if (this.page === 'month' && just && just.day === day && Date.now() - just.at < COPY_REPEAT_MS)",
+                    "this.say('Copied. Point at another day and click Paste, or press Ctrl+V.');"):
+            assert jsutil.has(paste, bit), bit
+        assert jsutil.squash(paste).index(jsutil.squash("COPY_REPEAT_MS")) \
+            < jsutil.squash(paste).index(jsutil.squash("this.holdSubmits()"))
 
     def test_flash(self, admin):
         assert "Copied 3 shifts" in _page(admin, MONTH_URL + "&ok=Copied 3 shifts")
@@ -613,7 +658,7 @@ class TestMonthPage:
         r = admin.post("/admin/schedule/copy-day", data={
             "day": "2026-11-09", "targets": ["2026-11-21"], "weeks": "0", "keep_employees": "1",
             "mode": "add", "return_to": MONTH_URL})
-        assert _flash(r) == f"{MONTH_URL}&ok=Copied 1 shift to 1 day. Undo takes them out again."
+        assert _flash(r) == f"{MONTH_URL}&ok=Copied 1 shift to 1 day. Undo takes it out again."
         assert _labels() == ["Copied Mon Nov 9 to Sat Nov 21"]
         assert _cfg(_page(admin), "undo")["label"] == "Copied Mon Nov 9 to Sat Nov 21"
         # A paste too (the day's Paste button: people kept).
@@ -639,13 +684,13 @@ class TestMonthPage:
         page = _page(manager)
         assert 'page: "month"' in page and "monthDragStart(" in page
         assert 'x-show="dc.open"' in page and 'x-show="cw.open"' in page and 'x-show="keysOpen"' in page
-        assert _cfg(page, "undo")["label"] == "Copied the week of Nov 8 to the week of Nov 15"
+        assert _cfg(page, "undo")["label"] == "Copied the week of Nov 8 into next week"
         assert "copyDayAt(\"2026-11-09\")" in page and "openCopyWeek(\"2026-11-08\")" in page
         assert "37.13" not in page and not MONEY.search(page)
         assert "Wages exclude vacation pay" not in page
 
     def test_the_script_handles_the_month_page(self, admin):
-        js = JS.read_text(encoding="utf-8")
+        js = jsutil.read()
         for bit in ("dayShifts: cfg.dayShifts || {}", "monthWeeks: cfg.weeks || []",
                     "shifts: cfg.shifts || {}", "employees: cfg.employees || []", "roles: cfg.roles || []",
                     "monthDragStart(ev, kind, iso) {", "dt.clearData()", "monthDrop(ev, kind, iso) {",
@@ -654,18 +699,18 @@ class TestMonthPage:
                     "this.dc.open || this.cw.open",                      # dialogOpen()
                     "'Point at a day, then press Ctrl+C.'", "'Point at a day, then press Ctrl+V.'",
                     "if (key === 'n' && this.page !== 'month')"):
-            assert bit in js, bit
+            assert jsutil.has(js, bit), bit
         # The day page's Copy day and the month's Copy write the same clipboard.
-        copy = js[js.index("copyDayAt(iso) {"):]
-        copy = copy[:copy.index("\n    },")]
-        assert "mode: 'copy'" in copy and "writeClipboard(this.clip)" in copy and "({ id: i.id, week: i.week })" in copy
+        copy = jsutil.method(js, "copyDayAt")
+        for bit in ("mode: 'copy'", "writeClipboard(this.clip)", "({ id: i.id, week: i.week })"):
+            assert jsutil.has(copy, bit), bit
 
     def test_the_drop_highlight_shows_on_days_of_other_months_too(self, admin):
         # A day of another month is grey (bg-slate-50, later in the stylesheet
         # than bg-indigo-100), so the highlight's background has to win.
         page = _page(admin)
         assert re.search(r'<td data-month-day="2026-12-01"[^>]*class="[^"]*bg-slate-50', page)
-        js = JS.read_text(encoding="utf-8")
-        assert "return '!bg-indigo-100 ring-2 ring-inset ring-indigo-500';" in js
-        css = (JS.parents[1] / "css" / "tailwind.css").read_text(encoding="utf-8")
+        assert jsutil.has(jsutil.method(jsutil.read(), "monthCellClass"),
+                          "return '!bg-indigo-100 ring-2 ring-inset ring-indigo-500';")
+        css = (jsutil.JS.parents[1] / "css" / "tailwind.css").read_text(encoding="utf-8")
         assert re.search(r"\.\\!bg-indigo-100\{[^}]*!important", css)

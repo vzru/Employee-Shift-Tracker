@@ -153,16 +153,18 @@ and "HH:MM" times (an end at or before the start is the next morning), with
 or without employees.
 
 ### schedule_undo.json  (optional)
-The schedule's Undo and Redo lists, newest last, each kept to the last 30
-changes. Each change has a "label" (what the button says), "at" (when),
-"by" ("admin" or "manager"), "pc" (only when made on another PC), "weeks"
-(for each week start it changed: "shifts", the week's draft shifts to put
-back, and "expect", a fingerprint of the draft as the change left it) and
-optionally "pages" (weeks it was done from without changing them, where
-Undo also offers it). Undo only goes ahead while every week's draft still
-matches its fingerprint, so it never throws away a later change made on
-another PC or page. Only draft shifts are put back; what's published is left
-alone. Safe to delete (Undo and Redo then start over).
+The schedule's Undo and Redo lists, newest last. Each list keeps the last
+30 changes to each week, and the last 80 changes in all; the file is
+written on one line to keep it small. Each change has a "label" (what the
+button's tooltip names), "at" (when), "by" ("admin" or "manager", named on
+the button when it isn't who is signed in), "pc" (only when made on another
+PC), "weeks" (for each week start it changed: "shifts", the week's draft
+shifts to put back, and "expect", a fingerprint of the draft as the change
+left it) and optionally "pages" (weeks it was done from without changing
+them, where Undo also offers it). Undo only goes ahead while every week's
+draft still matches its fingerprint, so it never throws away a later change
+made on another PC or page. Only draft shifts are put back; what's
+published is left alone. Safe to delete (Undo and Redo then start over).
     { "undo": [ { "id": "...", "label": "Moved Ana's Fri shift", "at": "2026-11-05T14:12:00",
                   "by": "admin",
                   "weeks": { "2026-11-08": { "shifts": [ ...as in schedule.json... ],

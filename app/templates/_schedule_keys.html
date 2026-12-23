@@ -68,7 +68,7 @@
   <div class="max-h-full w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" @click.outside="keysOpen = false"
        role="dialog" aria-modal="true" aria-labelledby="keys-title">
     <h2 id="keys-title" class="text-lg font-semibold text-slate-900">Keyboard shortcuts</h2>
-    <p class="text-sm text-slate-500">They wait while you're typing in a box, except Ctrl+Enter and Esc.</p>
+    <p class="text-sm text-slate-500">They wait while you're typing in a box, except {% if keys_page == "month" %}Esc{% else %}Ctrl+Enter and Esc{% endif %}.</p>
     <div class="mt-2 grid gap-x-6 sm:grid-cols-2">
       {% for title, rows in key_groups %}
       <section class="mt-3">

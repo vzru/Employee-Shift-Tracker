@@ -19,6 +19,7 @@ import pytest
 from app import repo, schedule, schedule_undo, security
 from app.models import OpenHoursDay, ScheduledShift
 from app.timeutil import now_local, week_start_for
+from tests import jsutil
 from tests.conftest import ADMIN_PASSWORD, _settings_dict
 
 WEEK = date(2026, 11, 8)        # Sunday
@@ -277,7 +278,44 @@ class TestManagerAndScript:
                     "getElementById('shift-form')", "requestSubmit()", "askDelete()", "deleteSelected()",
                     "\"Point at a day in someone's row, then press Ctrl+V.\"", "e.repeat",
                     "e.ctrlKey || e.metaKey", "typingIn(e.target)", "textSelected()"):
-            assert bit in js, bit
+            assert jsutil.has(js, bit), bit
+
+    def test_keys_with_nothing_to_act_on_say_what_to_do(self, setup):
+        # Week view: Ctrl+C or Ctrl+X with nothing selected (and no text
+        # highlighted) says how to select; the day and month pages have
+        # nothing to select, so Ctrl+A says how to copy there rather than
+        # highlight the page's text.
+        js = jsutil.read()
+        assert "Select shifts first: Shift-click them, tick a day's box or click a name, then press Ctrl+KEY." in js
+        copy, cut = jsutil.method(js, "copyKey"), jsutil.method(js, "cutKey")
+        assert jsutil.has(copy, "this.say(SELECT_FIRST.replace('KEY', 'C'));")
+        assert jsutil.has(cut, "this.say(SELECT_FIRST.replace('KEY', 'X'));")
+        assert jsutil.has(cut, "if (this.page !== 'week' || textSelected()) return false;")
+        everything = jsutil.method(js, "selectAllKey")
+        assert jsutil.has(everything, "this.say('Ctrl+C copies this whole day; there\\'s nothing to select first.');")
+        assert jsutil.has(everything, "Point at a day and press Ctrl+C to copy it")
+
+    def test_another_department_drops_what_it_hides_from_the_selection(self, setup):
+        js = jsutil.read()
+        assert jsutil.has(jsutil.method(js, "init"), "this.$watch('dept', () => this.dropHidden());")
+        assert jsutil.has(jsutil.method(js, "dropHidden"),
+                          "this.selected = this.selected.filter(id => this.visible(id));")
+
+    def test_the_message_shows_once_when_its_banner_is_in_view(self, setup):
+        """Back from a change (Ctrl+Z, a paste...) the page scrolls back to
+        where it was. The message is repeated as a note only when that leaves
+        the banner at the top (data-flash) partly out of view. A page scrolled
+        by only a little still shows the banner in full, so the note would
+        say the same thing twice."""
+        for url in (RET, DAY_URL, "/admin/schedule/month?month=2026-11"):
+            for kind in ("ok", "err"):
+                page = _page(setup, f"{url}&{kind}=Undone: Deleted a shift")
+                banner = page[:page.index("Undone: Deleted a shift")]
+                assert banner[banner.rindex("<div"):].startswith("<div data-flash "), (url, kind)
+        restore = jsutil.method(jsutil.read(), "restoreScroll")
+        assert jsutil.has(restore, "const top = document.querySelector('[data-flash]');")
+        assert jsutil.has(restore, "if (top ? top.getBoundingClientRect().top < 0 : window.scrollY > 0) this.say(msg);")
+        assert jsutil.count(restore, "this.say(") == 1
 
     def test_a_stopped_send_does_not_block_the_page_for_good(self, setup):
         """Sending a form (Save, Undo, a paste, the bulk bar...) ignores repeats
@@ -286,14 +324,13 @@ class TestManagerAndScript:
         SUBMIT_WAIT_MS rather than leave every form and key doing nothing."""
         js = setup.get("/static/js/schedule.js").text
         assert re.search(r"const SUBMIT_WAIT_MS = \d+;", js)
-        assert js.count("this.submitting = true") == 1           # only in holdSubmits
-        hold = js[js.index("holdSubmits() {"):]
-        hold = hold[:hold.index("\n    },")]
-        assert "this.submitting = true" in hold and "setTimeout(" in hold and "SUBMIT_WAIT_MS" in hold
-        for caller in ("submitOnce(ev) {", "pasteAt(day, row) {", "undoRedo(kind) {"):
-            body = js[js.index(caller):]
-            assert "this.holdSubmits()" in body[:body.index("\n    },")], caller
+        assert jsutil.count(js, "this.submitting = true") == 1     # only in holdSubmits
+        hold = jsutil.method(js, "holdSubmits")
+        assert jsutil.has(hold, "this.submitting = true") and "setTimeout(" in hold and "SUBMIT_WAIT_MS" in hold
+        for caller in ("submitOnce", "pasteAt", "undoRedo"):
+            assert jsutil.has(jsutil.method(js, caller), "this.holdSubmits()"), caller
         # Esc while a change is on its way (closing the shift dialog just after
         # saving) doesn't stop the page that shows it.
-        esc = js[js.index("if (key === 'Escape') {"):]
-        assert "if (this.submitting) e.preventDefault();" in esc[:esc.index("return;")]
+        esc = jsutil.squash(jsutil.method(js, "onKey"))
+        esc = esc[esc.index(jsutil.squash("if (key === 'Escape') {")):]
+        assert jsutil.squash("if (this.submitting) e.preventDefault();") in esc[:esc.index("return;")]

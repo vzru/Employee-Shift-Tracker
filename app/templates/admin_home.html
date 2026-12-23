@@ -97,7 +97,8 @@
 {% endif %}
 
 {#- The next 7 days of the draft schedule (app/coming_up.py): only the days
-    with a gap, then whether staff can see this week and next week. -#}
+    with a gap, one quiet line for minimums only breaks dip below, then
+    whether staff can see this week and next week. -#}
 {% set more = 6 %}
 <section id="coming-up" class="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm" aria-labelledby="coming-up-title">
   <div class="flex flex-wrap items-baseline justify-between gap-2">
@@ -129,6 +130,9 @@
   <p class="mt-1 text-xs text-slate-500">Click a day to see its timeline and fill the gaps.</p>
   {% else %}
   <p class="mt-2 text-emerald-700">Every shift for the next 7 days is covered.</p>
+  {% endif %}
+  {% if coming.breaks_note %}
+  <p id="coming-up-breaks" class="mt-1 text-xs text-slate-500" title="{{ coming.break_day_labels }}">{{ coming.breaks_note }}</p>
   {% endif %}
   {% if coming.weeks %}
   <div class="mt-2 space-y-0.5 border-t border-slate-100 pt-2">

@@ -38,7 +38,7 @@ from typing import Optional
 from . import repo, storage
 from .models import Employee, ScheduledShift, ScheduleWeek
 from .schedule import Bookings, _update_week, load_week
-from .schedule_undo import Names, day_label, plural
+from .schedule_undo import Names, day_label, left_open, plural, week_label
 from .timeutil import parse_iso, to_iso, week_start_for
 
 # Most shifts one paste takes.
@@ -65,21 +65,16 @@ class CopyReport:
     removed: int = 0
     given_to: str = ""
     several_people: bool = False      # pasted on a person, kept as each one's own
+    # Paste: how many landed in each week after the one pasted on (a person's
+    # Mon-Fri pasted on a Thursday goes on into the next week).
+    later_weeks: list[tuple[date, int]] = field(default_factory=list)
     # Copy a day: days that got shifts, days left alone, shifts replaced.
     days: list[date] = field(default_factory=list)
     skipped_days: list[date] = field(default_factory=list)
     replaced: int = 0
 
     def _left_open(self, names: Names) -> str:
-        if not self.opened:
-            return ""
-        who: list[str] = []
-        for emp_id in self.unable:
-            name = names.person(emp_id)
-            if name not in who:
-                who.append(name)
-        people = who[0] if len(who) == 1 else ", ".join(who[:-1]) + " and " + who[-1]
-        return f"{self.opened} left open ({people} can't work {'it' if self.opened == 1 else 'them'})"
+        return left_open(self.opened, self.unable, names) if self.opened else ""
 
 
 def _moved(s: ScheduledShift, days: int, **update) -> ScheduledShift:
@@ -184,6 +179,8 @@ def paste(items: list[tuple[date, str]], cut: bool, day: date, row: str,
         _write(adds, removes)
     report.created = len(new)
     report.removed = len(going)
+    here = week_start_for(day, wsw)
+    report.later_weeks = [(ws, len(adds[ws])) for ws in sorted(adds) if ws != here]
     return report
 
 
@@ -203,18 +200,26 @@ def paste_label(report: CopyReport, cut: bool, day: date, names: Names) -> str:
     return f"Moved {n} to {on}" if cut else f"Pasted {n} on {on}"
 
 
+def them(n: int) -> str:
+    """"it" for one shift, else "them" ("Undo puts it back.")."""
+    return "it" if n == 1 else "them"
+
+
 def paste_message(report: CopyReport, cut: bool, day: date, names: Names) -> str:
-    """"Pasted 5 shifts; 2 left open (Ben can't work them). Undo takes them
-    out again." and so on."""
+    """"Pasted 5 shifts; 2 left open (Ben can't work them); 2 of them are in
+    the week of Nov 15. Undo takes them out again." and so on."""
     parts = [paste_label(report, cut, day, names)]
     if report.several_people:
         parts.append("they were for several people, so each kept their own")
     left = report._left_open(names)
     if left:
         parts.append(left)
+    for ws, n in report.later_weeks:
+        parts.append(f"{n} of them {'is' if n == 1 else 'are'} in {week_label(ws)}")
     if report.missing:
         parts.append(f"{plural(report.missing, 'copied shift')} skipped (no longer on the schedule)")
-    undo = "Undo puts them back." if cut else "Undo takes them out again."
+    it = them(report.created)
+    undo = f"Undo puts {it} back." if cut else f"Undo takes {it} out again."
     return "; ".join(parts) + ". " + undo
 
 
@@ -313,5 +318,6 @@ def copy_day_message(report: CopyReport, keep_employees: bool, names: Names) -> 
         days = ", ".join(day_label(d) for d in report.skipped_days)
         had = "it already had" if len(report.skipped_days) == 1 else "they already had"
         parts.append(f"left {days} alone ({had} shifts)")
-    undo = "Undo puts back what was there." if report.replaced else "Undo takes them out again."
+    undo = ("Undo puts back what was there." if report.replaced
+            else f"Undo takes {them(report.created)} out again.")
     return "; ".join(parts) + ". " + undo

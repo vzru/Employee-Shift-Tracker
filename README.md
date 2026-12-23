@@ -118,8 +118,8 @@ payroll export.
   days; approved, pending or denied), all entered by an admin. A shift during
   approved time off blocks publishing; pending time off, shifts outside
   someone's availability and weeks over their max are warnings. Copy forward,
-  templates, paste and copy a day leave a shift open rather than assign
-  someone on approved time off.
+  copying a week on the month view, templates, paste and copy a day leave a
+  shift open rather than assign someone on approved time off.
 - **"Who can work it"**: the shift dialog lists everyone who holds the role,
   best first: those free, with the fewest warnings (outside availability,
   overtime, student 28h, max hours, rest rules), then the fewest hours that
@@ -169,12 +169,17 @@ payroll export.
   inactive or double-booked: the red marks on the week view), staffing needs
   nobody is scheduled for ("Cashier 5p–12a, 1 more needed"; a need already
   given an open shift is listed once, as the open shift) and hourly minimums
-  not met, as the week and day views report them. Today leaves out what has
-  already ended. Below that it says whether staff can see this week (when it
-  isn't published, or has changes not published) and next week (always:
-  published, not published, changes not published, or no shifts yet). With no
-  gaps it says every shift is covered, or that nothing is scheduled yet. No
-  pay is shown.
+  not met, as the week and day views report them. Two kinds of minimum are
+  left out so the real gaps stand out: one that only breaks take a role
+  below (enough people are on shift; one quiet line under the days says on
+  how many days that happens), and one the same day's unfilled needs or open
+  shifts of that role already fill (as many places as it's short, all
+  through it). Today leaves out what has already ended. Below that it says
+  whether staff can see this week (when it isn't
+  published, or has changes not published) and next week (always:
+  published, not published, changes not published, or no shifts yet). With
+  no gaps it says every shift is covered, or that nothing is scheduled yet.
+  No pay is shown.
 - **Editing the week faster**: drag a shift to another day or person (hold Ctrl
   to copy), drop it on another shift to swap the people, or Shift-click to
   select several and make them open, assign them, move them a day,
@@ -219,14 +224,17 @@ payroll export.
   (and say how many) when its person can't take it: inactive, not employed
   that day, not in the role, already on shift then, or on approved time off.
 - **Undo and Redo** (week, day and month views): every change to the draft
-  can be undone, one at a time, back through the last 30 changes: adding,
-  editing, moving, copying, swapping or deleting shifts, bulk actions,
-  pasting, copying a day or a week, copy forward, templates and rotations,
-  auto-fill, planned breaks, open shifts for staffing needs, and an
-  employee's shifts made open.
+  can be undone, one at a time: adding, editing, moving, copying, swapping
+  or deleting shifts, bulk actions, pasting, copying a day or a week, copy
+  forward, templates and rotations, auto-fill, planned breaks, open shifts
+  for staffing needs, and an employee's shifts made open. Undo keeps the
+  last 30 changes to each week, and the last 80 changes in all (the oldest
+  go first), so a busy week doesn't push out another week's changes.
   Pointing at the button shows what it will undo ("Undo (Ctrl+Z): Moved
-  Ana's Fri shift"); a change that reached into other weeks is undone in all
-  of them at once, and Redo puts it back.
+  Ana's Fri shift"), and who made it when that wasn't you on this PC ("(made
+  by the manager on the Front desk PC)"): Undo takes back a week's newest
+  change, whoever made it. A change that reached into other weeks is undone
+  in all of them at once, and Redo puts it back.
   It's safe with several PCs editing: if a week was changed since (on another
   PC or page), Undo says which week and leaves everything as it is rather
   than throw that change away. Undo only changes the draft; publish again to
@@ -239,17 +247,18 @@ payroll export.
   - **N** add a shift on the day you point at (in that person's row, or open
     on Unassigned; pointing at nothing, today, or the week's first day when
     today isn't in it); on a day's timeline, on that day
-  - **Ctrl+C** / **Ctrl+X** copy or cut the selected shifts, **Ctrl+V** paste
-    them on the day you point at; on a day's timeline Ctrl+C copies the whole
-    day and Ctrl+V pastes there
+  - **Ctrl+C** / **Ctrl+X** copy or cut the selected shifts (week view),
+    **Ctrl+V** paste them on the day you point at; on a day's timeline Ctrl+C
+    copies the whole day and Ctrl+V pastes there
   - **Ctrl+Z** undo, **Ctrl+Y** (or Ctrl+Shift+Z) redo
   - **Ctrl+A** select every shift showing, **Delete** delete the selected
-    shifts (it asks first; Undo puts them back)
+    shifts (week view; it asks first, and Undo puts them back)
   - **Ctrl+Enter** save the shift you're adding or editing, **Esc** close a
     dialog or clear the selection
   - on the month view: **←** / **→** previous or next month, **T** this
     month, **Ctrl+C** copy the day you point at (or tabbed to), **Ctrl+V**
     paste on it with the people kept, and Ctrl+Z, Ctrl+Y, Esc and ? as above
+    (no Ctrl+Enter: the month view has no shift dialog)
 - **Templates** (Schedule > Templates): edit a template's shifts directly, and
   apply a **rotation** of 2–4 templates in turn (Week A / Week B).
 - **History and printing**: each week keeps its last 10 published versions,
@@ -294,9 +303,9 @@ payroll export.
   and each week's status, and days and weeks can be copied from it (see
   "Building ahead on the month view"). Shifts can be **open** (no one
   assigned yet), can **repeat weekly**, and a week can be **copied forward**
-  or saved as a
-  **template** and applied to later weeks, every week or every 2nd/3rd/4th week
-  for rotations, either keeping the employees or as open shifts. Conflicts (a
+  or saved as a **template** and applied to later weeks, every week or every
+  2nd/3rd/4th week for rotations, either keeping the employees or as open
+  shifts. Conflicts (a
   double-booked employee, an inactive one, or a role they don't hold) block
   publishing; Ontario ESA warnings (overtime, student 28h, rest periods,
   three-hour rule, minimum wage) and estimated wages are shown before
@@ -617,6 +626,7 @@ data/
 ```
 
 `schedule_templates.json` (in `data/`) holds saved week templates,
+`schedule_undo.json` the schedule's Undo and Redo lists (safe to delete),
 `business_hours.json` the seasons and holiday/special-date hours,
 `staffing.json` the staffing needs, `availability.json` each person's usual
 availability and `time_off.json` their time off.
@@ -624,7 +634,8 @@ availability and `time_off.json` their time off.
 If you change Settings > "Week starts on" after data exists, re-file the week
 folders (shifts, breaks and schedules) with
 `.venv\Scripts\python.exe tools\rebucket_weeks.py "path\to\data" --apply`
-(app closed; run without `--apply` first for a dry run).
+(app closed; run without `--apply` first for a dry run). This also clears the
+schedule's Undo and Redo, whose changes are filed by the old weeks.
 
 `/data` is **git-ignored** — real employee names and hours are never pushed.
 

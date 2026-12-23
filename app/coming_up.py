@@ -11,6 +11,19 @@ staffing-need places with no shift at all (an open shift planned for a need
 counts as planned, so it's only listed once, as an open shift), and hourly
 minimums not met. Today leaves out what has already ended.
 
+So that real gaps stand out, the card leaves out two kinds of minimum the
+week and day pages still list:
+- a dip only breaks cause (staffing.Gap.breaks_only: enough people are on
+  shift all through it). A role of one person dips every time they take
+  their break; one quiet line under the days says on how many days that
+  happens, and each day's timeline shows when.
+- a minimum the same day's unfilled needs or open shifts of that role
+  already fill from start to end, with as many places as it's short: it's
+  the same hole, told once. (One open shift for a minimum two short isn't
+  enough: the minimum stays listed.)
+A day with nothing left to tell isn't listed, so with none the card says
+every shift is covered.
+
 The 7 days lie in this week and maybe next week: one analysis each, so at most
 two. Next week's publishing status is always given, as the home page's Schedule
 tile used to give it. Nothing here quotes pay, so managers see the same card.
@@ -24,6 +37,7 @@ from typing import Optional
 
 from . import schedule
 from .models import Employee, Settings
+from .schedule_undo import day_label as short_day, week_span
 from .timeutil import week_start_for
 
 DAYS = 7
@@ -39,6 +53,13 @@ class ComingDay:
     conflicts: list[str] = field(default_factory=list)
     needs: list[str] = field(default_factory=list)         # "Cook 4p–1a, 1 more needed"
     gaps: list[str] = field(default_factory=list)          # "Server: only 1 of 2 on shift 6p–9p"
+    # Breaks alone take a role below its minimum (not in ``gaps``).
+    breaks: bool = False
+
+    @property
+    def listed(self) -> bool:
+        """Something to tell on the card."""
+        return bool(self.open_shifts or self.conflicts or self.needs or self.gaps)
 
     @property
     def url(self) -> str:
@@ -64,8 +85,7 @@ class WeekNote:
 
     @property
     def dates(self) -> str:
-        end = self.week_start + timedelta(days=6)
-        return f"{self.week_start:%b} {self.week_start.day} – {end:%b} {end.day}"
+        return week_span(self.week_start)
 
     @property
     def attention(self) -> bool:
@@ -78,13 +98,31 @@ class ComingUp:
     days: list[ComingDay]           # only the dates with something to report
     weeks: list[WeekNote]
     shift_count: int                # draft shifts starting in the 7 days, not ended yet
+    # The dates where breaks alone take a role below its minimum.
+    break_days: list[ComingDay] = field(default_factory=list)
 
     @property
     def nothing_scheduled(self) -> bool:
         return self.shift_count == 0
 
+    @property
+    def breaks_note(self) -> str:
+        """The one line for break-only dips, or ""."""
+        n = len(self.break_days)
+        if not n:
+            return ""
+        return (f"Breaks take a role below its minimum for a short time on {n} "
+                f"day{'' if n == 1 else 's'} (see {'that' if n == 1 else 'each'} day's timeline).")
 
-# What a week's status means for staff, as the Schedule overview words it.
+    @property
+    def break_day_labels(self) -> str:
+        """"Today, Fri Nov 13 and Sat Nov 14", for the line's tooltip."""
+        labels = [d.label for d in self.break_days]
+        return labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " and " + labels[-1]
+
+
+# What a week's status means for staff (the home card's own words: fuller
+# than the Schedule overview's short "Not published yet." and so on).
 _WEEK_TEXT = {
     "draft": "isn't published yet: staff can't see it.",
     "changed": "has changes that aren't published yet: staff still see the old version.",
@@ -98,7 +136,7 @@ def day_label(d: date, today: date) -> str:
         return "Today"
     if d == today + timedelta(days=1):
         return "Tomorrow"
-    return f"{d:%a %b} {d.day}"
+    return short_day(d)
 
 
 def _counted(labels: list[str]) -> list[str]:
@@ -117,6 +155,19 @@ def _role_names(roles: list[tuple[str, str]]) -> dict[tuple[str, str], str]:
         depts.setdefault(title.casefold(), set()).add(dept.casefold())
     return {(dept, title): f"{title} ({dept})" if len(depts[title.casefold()]) > 1 else title
             for dept, title in roles}
+
+
+def _role(dept: str, title: str) -> tuple[str, str]:
+    return dept.casefold(), title.casefold()
+
+
+def _covered(start: datetime, end: datetime, places: int,
+             spans: list[tuple[datetime, datetime, int]]) -> bool:
+    """Whether ``spans`` ((start, end, places) each) give at least ``places``
+    all through ``start``-``end``."""
+    cuts = sorted({start, end} | {t for s, e, _ in spans for t in (s, e) if start < t < end})
+    return all(sum(n for s, e, n in spans if s <= a and e >= b) >= places
+               for a, b in zip(cuts, cuts[1:]))
 
 
 def _day(dp: schedule.DayPlan, todays: list[schedule.PlannedShift],
@@ -143,7 +194,20 @@ def _day(dp: schedule.DayPlan, todays: list[schedule.PlannedShift],
             label += " after midnight"
         missing[label] = missing.get(label, 0) + n.missing
     out.needs = [f"{label}, {n} more needed" for label, n in missing.items()]
-    out.gaps = [g.text for g in dp.min_gaps if now is None or g.end > now]
+    # Minimums: breaks-only dips go in one line under the days, and a gap
+    # the day's unfilled needs or open shifts of the role fill (as many
+    # places as it's short, all through it) is told there.
+    gaps = [g for g in dp.min_gaps if now is None or g.end > now]
+    out.breaks = any(g.breaks_only for g in gaps)
+    told: dict[tuple[str, str], list[tuple[datetime, datetime, int]]] = {}
+    for n in needs:
+        told.setdefault(_role(n.slot.department, n.slot.role_title), []).append(
+            (n.start, n.end, n.missing))
+    for p in open_shifts:
+        told.setdefault(_role(p.shift.department, p.shift.role_title), []).append((p.start, p.end, 1))
+    out.gaps = [g.text for g in gaps if not g.breaks_only
+                and not _covered(max(g.start, now) if now else g.start, g.end, g.short_by,
+                                 told.get(_role(g.department, g.role_title), []))]
     return out
 
 
@@ -158,7 +222,7 @@ def coming_up(now: datetime, settings: Settings, employees: list[Employee]) -> C
              for ws in sorted({week_start_for(d, wsw) for d in dates})}
     by_day = {dp.day: (wp, dp) for wp in plans.values() for dp in wp.days}
 
-    days, shift_count = [], 0
+    days, break_days, shift_count = [], [], 0
     for d in dates:
         wp, dp = by_day[d]
         todays = wp.day_shifts(d)
@@ -166,8 +230,10 @@ def coming_up(now: datetime, settings: Settings, employees: list[Employee]) -> C
         # 7 days, nothing is scheduled, not "every shift is covered".
         shift_count += sum(1 for p in todays if d != today or p.end > now)
         cd = _day(dp, todays, now if d == today else None, today)
-        if cd.open_shifts or cd.conflicts or cd.needs or cd.gaps:
+        if cd.listed:
             days.append(cd)
+        if cd.breaks:
+            break_days.append(cd)
 
     weeks = []
     for ws, name in ((this_week, "This week"), (next_week, "Next week")):
@@ -178,4 +244,4 @@ def coming_up(now: datetime, settings: Settings, employees: list[Employee]) -> C
         if status in ("draft", "changed") or ws == next_week:
             weeks.append(WeekNote(week_start=ws, name=name, status=status,
                                   text=_WEEK_TEXT[status]))
-    return ComingUp(days=days, weeks=weeks, shift_count=shift_count)
+    return ComingUp(days=days, weeks=weeks, shift_count=shift_count, break_days=break_days)

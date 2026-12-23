@@ -324,12 +324,18 @@ class FillReport:
     # employed that day, no longer holds the role, already busy then, or on
     # approved time off), saved as open shifts.
     opened: int = 0
+    unable: list[str] = field(default_factory=list)     # whose they were (an id per shift)
+    # Draft shifts that mode "replace" took out of the weeks copied into.
+    replaced: int = 0
 
-    def message(self) -> str:
+    def message(self, names: Optional[schedule_undo.Names] = None) -> str:
+        """"Added 6 shifts to 2 weeks; 2 left open (Ana and Ben can't work
+        them); skipped weeks that already had shifts: Nov 22." (with
+        ``names``, the people are named, as paste and copy a day do)."""
         parts = [f"Added {self.created} shift{'s' if self.created != 1 else ''} "
                  f"to {len(self.weeks)} week{'s' if len(self.weeks) != 1 else ''}"]
         if self.opened:
-            parts.append(f"{self.opened} left as open shifts (employee unavailable)")
+            parts.append(schedule_undo.left_open(self.opened, self.unable, names))
         if self.skipped_weeks:
             days = ", ".join(f"{d:%b} {d.day}" for d in self.skipped_weeks)
             parts.append(f"skipped weeks that already had shifts: {days}")
@@ -393,13 +399,16 @@ def _fill_week(target: date, planned: list[ScheduledShift], mode: str,
     for s in planned:
         if not s.employee_id:
             continue
+        person = s.employee_id
         if not keep_employees:
             s.employee_id = None
         elif not bookings.place(s):
             report.opened += 1
+            report.unable.append(person)
 
     def change(w: ScheduleWeek) -> None:
         if mode == "replace":
+            report.replaced += len(w.shifts)
             w.shifts = []
         w.shifts.extend(planned)
     _update_week(target, change)
