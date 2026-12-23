@@ -161,6 +161,20 @@ payroll export.
   hours, labour cost, unfilled needs, open shifts, problems), plus what needs
   attention now: next week unpublished, this week's no-shows, pending time off,
   and published shifts that no longer work.
+- **Coming up: next 7 days** (admin home page, for admins and managers): the
+  gaps in the draft schedule for today and the 6 days after, so they're
+  noticed before the day without opening the schedule. Only days with a gap
+  are listed, each linking to its timeline: open shifts ("2 × Server
+  4p–11p"), conflicts (a shift whose person is on approved time off,
+  inactive or double-booked: the red marks on the week view), staffing needs
+  nobody is scheduled for ("Cashier 5p–12a, 1 more needed"; a need already
+  given an open shift is listed once, as the open shift) and hourly minimums
+  not met, as the week and day views report them. Today leaves out what has
+  already ended. Below that it says whether staff can see this week (when it
+  isn't published, or has changes not published) and next week (always:
+  published, not published, changes not published, or no shifts yet). With no
+  gaps it says every shift is covered, or that nothing is scheduled yet. No
+  pay is shown.
 - **Editing the week faster**: drag a shift to another day or person (hold Ctrl
   to copy), drop it on another shift to swap the people, or Shift-click to
   select several and make them open, assign them, move them a day,

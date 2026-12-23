@@ -136,7 +136,15 @@ def match(needs: list[DayNeed], shifts: list, used: Optional[set[str]] = None) -
                 need.who.append(best.name)
 
 
-def minimum_gaps(dh: DayHours, plan: StaffingPlan, shifts: list) -> list[str]:
+@dataclass
+class Gap:
+    """A stretch of a date where a minimum isn't met, and its warning."""
+    start: datetime
+    end: datetime
+    text: str           # "Server: only 1 of 2 on shift 6p–9p"
+
+
+def minimum_gaps(dh: DayHours, plan: StaffingPlan, shifts: list) -> list[Gap]:
     """Where fewer people than a minimum are on shift (assigned shifts only,
     and not on their planned break), in 15-minute steps merged into ranges."""
     gaps = []
@@ -165,10 +173,12 @@ def minimum_gaps(dh: DayHours, plan: StaffingPlan, shifts: list) -> list[str]:
                     if p not in working and p.employee and p.employee.name not in on_break:
                         on_break.append(p.employee.name)
             elif run_start is not None:
-                span = f"{_short(run_start)}–{_short(min(t, end))}"
-                gaps.append(f"{m.role_title}: only {run_low} of {need} working {span} "
-                            f"({', '.join(on_break)} on break)" if on_break else
-                            f"{m.role_title}: only {run_low} of {need} on shift {span}")
+                run_end = min(t, end)
+                span = f"{_short(run_start)}–{_short(run_end)}"
+                gaps.append(Gap(run_start, run_end,
+                                f"{m.role_title}: only {run_low} of {need} working {span} "
+                                f"({', '.join(on_break)} on break)" if on_break else
+                                f"{m.role_title}: only {run_low} of {need} on shift {span}"))
                 run_start, run_low, on_break = None, need, []
             if done:
                 break

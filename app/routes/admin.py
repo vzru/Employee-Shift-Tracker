@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
 from .. import (
-    attendance, audit, employment, network, payroll, repo, schedule, schedule_changes,
+    attendance, audit, coming_up, employment, network, payroll, repo, schedule_changes,
     schedule_undo, security, shift_import,
 )
 from ..deps import can_see_pay, redirect, require_admin, require_staff, templates
@@ -180,7 +180,8 @@ def admin_home(request: Request, ok: str | None = None, err: str | None = None,
     _closed, open_map = repo.sweep_and_open_shifts(settings)
     employees = repo.load_employees()
     names = repo.display_names(employees)
-    today = now_local().date()
+    now = now_local()
+    today = now.date()
     show_pay = can_see_pay(role)
     below = [
         e for e in employees
@@ -230,8 +231,9 @@ def admin_home(request: Request, ok: str | None = None, err: str | None = None,
             "published_conflicts": schedule_changes.published_conflicts(settings, employees),
             "employment_reminders": [r for r in employment.reminders(employees, today)
                                      if r.due and (show_pay or not r.pay)],
-            "next_week_status": schedule.week_status(schedule.load_week(
-                week_start_for(today, settings.overtime.week_start_weekday) + timedelta(weeks=1))),
+            # Gaps in the next 7 days and whether staff can see those weeks
+            # (next week's status included); no pay in it.
+            "coming": coming_up.coming_up(now, settings, employees),
         },
     )
 

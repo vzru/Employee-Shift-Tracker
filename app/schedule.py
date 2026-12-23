@@ -30,7 +30,10 @@ NEEDS: each day is laid out on that date's open hours (app/hours.py: regular
 week, season, or holiday/special date) and compared with the staffing needs
 (app/staffing.py): which standard shift slots are filled, and where fewer
 people than an hourly minimum are on shift. slot_needs counts one date's
-slots the same way without the rest (the shift dialog's quick fill).
+slots the same way without the rest (the shift dialog's quick fill). The
+admin home's "Coming up" card (app/coming_up.py) reports the next 7 days'
+open shifts, conflicts, unfilled needs and minimums not met from this same
+analysis.
 
 Who can work a shift, and auto-fill, are in app/assign.py; changes that
 reach across weeks (an employee leaving or renamed, published conflicts,
@@ -747,7 +750,12 @@ class DayPlan:
     coverage: list[int] = field(default_factory=list)  # people on shift, per hour
     needed: list[int] = field(default_factory=list)    # people needed, per hour
     needs: list["staffing.DayNeed"] = field(default_factory=list)
-    gaps: list[str] = field(default_factory=list)      # hourly minimums not met
+    min_gaps: list["staffing.Gap"] = field(default_factory=list)   # hourly minimums not met
+
+    @property
+    def gaps(self) -> list[str]:
+        """The warnings for the hourly minimums not met."""
+        return [g.text for g in self.min_gaps]
 
     @property
     def needed_total(self) -> int:
@@ -1177,7 +1185,7 @@ def analyze_week(week_start: date, settings: Optional[Settings] = None,
         w0, w1 = _day_window(dh, todays, needs)
         dp = DayPlan(day=d, window_start=w0, window_end=w1, open_label=dh.label,
                      holiday=holidays.get(d), business=dh, needs=needs,
-                     gaps=staffing.minimum_gaps(dh, plan, nearby))
+                     min_gaps=staffing.minimum_gaps(dh, plan, nearby))
         dp.hours = sum(p.paid_hours for p in todays)
         dp.cost = sum(p.cost for p in todays)
         dp.open_count = sum(1 for p in todays if p.is_open)

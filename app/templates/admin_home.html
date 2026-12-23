@@ -96,6 +96,51 @@
 </div>
 {% endif %}
 
+{#- The next 7 days of the draft schedule (app/coming_up.py): only the days
+    with a gap, then whether staff can see this week and next week. -#}
+{% set more = 6 %}
+<section id="coming-up" class="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm" aria-labelledby="coming-up-title">
+  <div class="flex flex-wrap items-baseline justify-between gap-2">
+    <h2 id="coming-up-title" class="font-semibold text-slate-900">Coming up: next 7 days</h2>
+    {% if not coming.nothing_scheduled %}<a href="/admin/schedule" class="text-xs text-indigo-600 hover:underline">Open the schedule</a>{% endif %}
+  </div>
+  {% if coming.nothing_scheduled %}
+  <p class="mt-2 text-slate-600">Nothing is scheduled for the next 7 days yet.
+    <a href="/admin/schedule" class="text-indigo-600 hover:underline">Start the schedule</a></p>
+  {% elif coming.days %}
+  <ul class="mt-1 divide-y divide-slate-100">
+    {% for d in coming.days %}
+    <li class="flex gap-3 py-2">
+      <a href="{{ d.url }}" class="w-24 shrink-0 font-medium text-indigo-700 hover:underline"
+         {% if d.label in ('Today', 'Tomorrow') %}title="{{ d.title }}"{% endif %}>{{ d.label }}</a>
+      <div class="min-w-0 flex-1 space-y-0.5 text-slate-700">
+        {% if d.open_shifts %}<div><span class="font-medium text-red-700" title="Shifts with nobody assigned yet">Open shifts:</span>
+          {{ d.open_shifts[:more]|join(' · ') }}{% if d.open_shifts|length > more %} · and {{ d.open_shifts|length - more }} more{% endif %}</div>{% endif %}
+        {% if d.conflicts %}<div><span class="font-medium text-red-700" title="Shifts that can't go ahead as planned, marked in red on the week view">Conflicts:</span>
+          {{ d.conflicts[:more]|join(' · ') }}{% if d.conflicts|length > more %} · and {{ d.conflicts|length - more }} more{% endif %}</div>{% endif %}
+        {% if d.needs %}<div><span class="font-medium text-red-700" title="Places from Staffing needs with no shift planned">Unfilled needs:</span>
+          {{ d.needs[:more]|join(' · ') }}{% if d.needs|length > more %} · and {{ d.needs|length - more }} more{% endif %}</div>{% endif %}
+        {% if d.gaps %}<div><span class="font-medium text-amber-700" title="Hourly minimums from Staffing needs">Minimums not met:</span>
+          {{ d.gaps[:more]|join(' · ') }}{% if d.gaps|length > more %} · and {{ d.gaps|length - more }} more{% endif %}</div>{% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="mt-1 text-xs text-slate-500">Click a day to see its timeline and fill the gaps.</p>
+  {% else %}
+  <p class="mt-2 text-emerald-700">Every shift for the next 7 days is covered.</p>
+  {% endif %}
+  {% if coming.weeks %}
+  <div class="mt-2 space-y-0.5 border-t border-slate-100 pt-2">
+    {% for w in coming.weeks %}
+    <div class="{% if w.attention %}text-amber-800{% elif w.status == 'published' %}text-emerald-700{% else %}text-slate-600{% endif %}">
+      <a href="{{ w.url }}" class="font-medium underline">{{ w.name }}</a> ({{ w.dates }}) {{ w.text }}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
 <div class="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
   <a href="/admin/employees" class="rounded-xl border border-slate-200 bg-white p-5 hover:border-indigo-300 hover:shadow-sm">
     <div class="font-semibold text-slate-900">Employees</div>
@@ -104,7 +149,6 @@
   <a href="/admin/schedule" class="rounded-xl border border-slate-200 bg-white p-5 hover:border-indigo-300 hover:shadow-sm">
     <div class="font-semibold text-slate-900">Schedule</div>
     <div class="text-sm text-slate-500">Plan shifts weeks ahead &amp; publish to the kiosk</div>
-    {% if next_week_status %}<div class="mt-1 text-xs {% if next_week_status == 'published' %}text-emerald-700{% else %}text-amber-700{% endif %}">Next week: {{ {'empty': 'not started', 'draft': 'draft, not published', 'published': 'published', 'changed': 'published, with unpublished edits'}[next_week_status] }}</div>{% endif %}
   </a>
   <a href="/admin/shifts" class="rounded-xl border border-slate-200 bg-white p-5 hover:border-indigo-300 hover:shadow-sm">
     <div class="font-semibold text-slate-900">Shifts</div>
