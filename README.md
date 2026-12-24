@@ -181,11 +181,14 @@ payroll export.
   no gaps it says every shift is covered, or that nothing is scheduled yet.
   No pay is shown.
 - **Editing the week faster**: drag a shift to another day or person (hold Ctrl
-  to copy), drop it on another shift to swap the people, or Shift-click to
-  select several and make them open, assign them, move them a day,
-  **duplicate** them (to the next day, the day before or next week), or delete
-  them. Tick the box in a day's header to select all that day's shifts (only
-  what the department filter shows), or click a person's name, or
+  to copy), drop it on someone else's shift to swap the people (with Ctrl
+  held, or on the same person's shift, it's copied or moved to that day
+  instead), or Shift-click to select several and make them open, assign them,
+  move them a day, **duplicate** them (to the next day, the day before or next
+  week), or delete them; a bulk action that changes nothing (shifts already
+  open, or already that person's) says so. Tick the box in a day's header to
+  select all that day's shifts (only what the department filter shows, which
+  stays chosen while the page reloads after a change, or with F5), or click a person's name, or
   "Unassigned", to select all their shifts that week. A new shift can be added
   on several days of the week at once, and an existing one **duplicated** from
   its dialog (warning if the copy would double-book the same person).
@@ -227,7 +230,11 @@ payroll export.
   can be undone, one at a time: adding, editing, moving, copying, swapping
   or deleting shifts, bulk actions, pasting, copying a day or a week, copy
   forward, templates and rotations, auto-fill, planned breaks, open shifts
-  for staffing needs, and an employee's shifts made open. Undo keeps the
+  for staffing needs, and an employee's shifts made open. (A role renamed
+  on the Employees page takes that person's shifts with it. Undo names that
+  change but won't take it back on its own, since the shifts would go back
+  to a role the person no longer holds: change the role back on the
+  Employees page and the shifts follow.) Undo keeps the
   last 30 changes to each week, and the last 80 changes in all (the oldest
   go first), so a busy week doesn't push out another week's changes.
   Pointing at the button shows what it will undo ("Undo (Ctrl+Z): Moved
@@ -245,8 +252,9 @@ payroll export.
   - **←** / **→** previous or next week (or day), **T** this week (or today),
     **W** from a day back to its week
   - **N** add a shift on the day you point at (in that person's row, or open
-    on Unassigned; pointing at nothing, today, or the week's first day when
-    today isn't in it); on a day's timeline, on that day
+    on Unassigned or in the row of someone inactive; pointing at nothing,
+    today, or the week's first day when today isn't in it); on a day's
+    timeline, on that day
   - **Ctrl+C** / **Ctrl+X** copy or cut the selected shifts (week view),
     **Ctrl+V** paste them on the day you point at; on a day's timeline Ctrl+C
     copies the whole day and Ctrl+V pastes there
@@ -588,7 +596,9 @@ only**, and the Cash and Passes links are left out on other PCs.
   the same moment both count. If someone changes (or removes) an employee,
   shift, setting or other record after you opened it, your save is refused
   rather than undoing their change: the page says so and shows the latest
-  version to make your change on. Adding something new is never refused.
+  version to make your change on. On the schedule this goes for deleting,
+  dragging and the bulk actions on selected shifts too. Adding something new
+  (a copy included) is never refused.
   The schedule's Undo follows the same rule: it won't undo a change once
   that week has been changed again since.
 - **The kiosk keeps itself up to date:** a kiosk page left open checks the

@@ -308,7 +308,20 @@ class TestActions:
         assert _labels() == ["Renamed the role on Ana's shifts", "Made Ana's shifts open"]
         assert "pages" not in _file()["undo"][-1]          # done from the Employees page
         _press(c, week=ws, return_to=f"/admin/schedule?week={ws.isoformat()}")
-        _press(c, week=ws, return_to=f"/admin/schedule?week={ws.isoformat()}")
+        assert schedule.find_shift(ws, "x").employee_id == "e1"
+        # The rename is named but not undone here: the shifts alone would go
+        # back to a role Ana no longer holds. Changing the role back does it.
+        t = schedule_undo.undo_target([ws])
+        assert t.label == "Renamed the role on Ana's shifts" and not t.ok
+        assert "change Ana's role back on the Employees page" in t.why
+        r = c.post("/admin/schedule/undo", data={"weeks": ws.isoformat(), "entry_id": t.id,
+                                                 "return_to": f"/admin/schedule?week={ws.isoformat()}"})
+        assert "change Ana's role back on the Employees page" in _flash(r)
+        assert schedule.find_shift(ws, "x").role_title == "Line cook"
+        c.post("/admin/employees/e1/set-active", data={"active": "true"})
+        roles[0].update(title="Cook", department="Restaurant")
+        c.post("/admin/employees/e1/edit", data={
+            "first_name": "Ana", "last_name": "Ruiz", "roles_json": json.dumps(roles), "active": "on"})
         assert _draft(ws) == before
 
     def test_nothing_changed_leaves_no_entry(self, setup):

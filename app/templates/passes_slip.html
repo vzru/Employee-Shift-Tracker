@@ -6,7 +6,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ s.product_name }} {{ s.number }}</title>
+  <title>{% if demo %}Demo · {% endif %}{{ s.product_name }} {{ s.number }}</title>
   <link rel="icon" href="/static/favicon.ico">
   {% with part = "styles" %}{% include "_cash_print.html" %}{% endwith %}
   <style>
@@ -31,7 +31,7 @@
   <div class="sheet"><div class="content">
     <header>
       <div>
-        <div class="biz">{{ business_name or s.product_name }}</div>
+        <div class="biz">{{ business_name or s.product_name }}{% include "_demo_print.html" %}</div>
         <h1>{{ s.product_name }}</h1>
       </div>
       <div class="period">

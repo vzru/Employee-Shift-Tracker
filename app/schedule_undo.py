@@ -27,6 +27,12 @@ change away. So an older change to one week can still be undone after newer
 changes to other weeks. Only the newest entry for a page is offered, never
 an older one behind it.
 
+A change that only follows another record (an employee's role renamed
+on the Employees page moves their shifts to it) is kept with ``refuse``:
+the button names it, and Undo says what to change instead, since putting
+the shifts back alone would leave them on a role the person no longer
+holds.
+
 Undo only puts back draft shifts: whether the week is published, the
 published copy, its history, absences and the auto-fill record are left
 alone. Redo is the same in reverse, and moves the entry back to the undo
@@ -44,7 +50,8 @@ data/schedule_undo.json::
     entry = {"id", "label", "at", "by" ("admin"/"manager"), "pc" (another PC only),
              "weeks": {"YYYY-MM-DD": {"shifts": [ScheduledShift, ...],
                                        "expect": "<fingerprint of that week's draft now>"}},
-             "pages": ["YYYY-MM-DD", ...]}   # optional: weeks shown, not changed
+             "pages": ["YYYY-MM-DD", ...],   # optional: weeks shown, not changed
+             "refuse": "<why Undo won't, for people>"}   # optional
 """
 
 from __future__ import annotations
@@ -80,9 +87,11 @@ def fingerprint(shifts: Iterable[Any]) -> str:
 class Recording:
     """One action's changes while it runs. ``label`` may be changed before
     the action ends (e.g. once it knows how many shifts it changed);
-    ``shown`` are the weeks of the page it was done from."""
+    ``shown`` are the weeks of the page it was done from; ``refuse``, when
+    set, is why Undo won't take it back (see the module's docstring)."""
     label: str
     shown: set[date] = field(default_factory=set)
+    refuse: str = ""
     before: dict[date, list[dict]] = field(default_factory=dict)
     after: dict[date, list[dict]] = field(default_factory=dict)
 
@@ -197,6 +206,8 @@ def _push(rec: Recording) -> None:
         entry["pages"] = pages
     if audit.from_pc.get():
         entry["pc"] = audit.from_pc.get()
+    if rec.refuse:
+        entry["refuse"] = rec.refuse
     touched = _touches(entry)
 
     with storage.locked():
@@ -290,13 +301,19 @@ def _why(kind: str, entry: dict, ws: date) -> str:
             f"{after} (on another PC or page).")
 
 
+def _refused(entry: dict) -> str:
+    """Why Undo won't take this entry back at all (Recording.refuse), or ""."""
+    return str(entry.get("refuse") or "")
+
+
 def _target(kind: str, weeks: Iterable[date], data: Optional[dict] = None) -> Optional[Target]:
     entry = _newest((data or _load())[kind], _keys(weeks))
     if entry is None:
         return None
     changed = _changed_week(entry)
-    return Target(id=str(entry.get("id")), label=str(entry.get("label", "")), ok=changed is None,
-                  why=_why(kind, entry, changed) if changed else "", whose=whose(entry))
+    why = _refused(entry) or (_why(kind, entry, changed) if changed else "")
+    return Target(id=str(entry.get("id")), label=str(entry.get("label", "")), ok=not why,
+                  why=why, whose=whose(entry))
 
 
 def undo_target(weeks: Iterable[date]) -> Optional[Target]:
@@ -327,6 +344,8 @@ def _apply(kind: str, entry_id: str, weeks: Optional[Iterable[date]]) -> dict:
             raise UndoError(f"Nothing was {done}: that change was already {done}, or the schedule "
                             f"changed since this page was opened (maybe on another PC). "
                             f"Check the {kind.capitalize()} button again.")
+        if _refused(entry):
+            raise UndoError(_refused(entry))
         changed = _changed_week(entry)
         if changed:
             raise UndoError(_why(kind, entry, changed))

@@ -11,7 +11,7 @@ The routes record each of these for Undo (app/schedule_undo.py).
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from . import availability, hours, repo, storage
 from .models import Employee, ScheduledShift, ScheduleWeek, Settings
@@ -186,16 +186,30 @@ def swap_shifts(week: date, id_a: str, id_b: str, employees: list[Employee]) -> 
     return None
 
 
+class BulkResult(NamedTuple):
+    """What a bulk action did with the shifts it was given: ``done`` changed
+    (or deleted, moved, duplicated), ``skipped`` not assigned (the person
+    doesn't hold the role), ``unchanged`` already as asked (already open, or
+    already that person's) and ``missing`` not in the week any more (removed
+    or moved on another PC or page since the page was opened)."""
+    done: int
+    skipped: int = 0
+    unchanged: int = 0
+    missing: int = 0
+
+
 def bulk_change(week: date, shift_ids: list[str], action: str, employees: list[Employee],
-                employee_id: str = "", days: int = 0, wsw: int = 6) -> tuple[int, int]:
+                employee_id: str = "", days: int = 0, wsw: int = 6) -> BulkResult:
     """Apply one action to several shifts of a week: "open" (unassign),
     "assign" (to ``employee_id``, where they hold the role), "delete",
     "shift" (move ``days`` earlier/later) or "copy" (add a copy ``days``
-    earlier/later). Shifts may land in a neighbouring week.
-    Returns (changed, skipped)."""
+    earlier/later). Shifts may land in a neighbouring week. A shift already
+    as asked (open, or already theirs) isn't counted as changed, so the
+    message never promises an Undo for a change that wasn't made."""
     ids = set(shift_ids)
     e = next((x for x in employees if x.id == employee_id), None)
-    done, skipped, moving = [], [], []
+    done, skipped, unchanged, moving = [], [], [], []
+    found: set[str] = set()
 
     def change(w: ScheduleWeek) -> None:
         keep = []
@@ -203,14 +217,23 @@ def bulk_change(week: date, shift_ids: list[str], action: str, employees: list[E
             if s.id not in ids:
                 keep.append(s)
                 continue
+            found.add(s.id)
             if action == "delete":
                 done.append(s.id)
                 continue
             if action == "open":
+                if s.employee_id is None:
+                    unchanged.append(s.id)
+                    keep.append(s)
+                    continue
                 s.employee_id = None
             elif action == "assign":
                 if e is None or not e.active or holds_role(e, s.department, s.role_title) is None:
                     skipped.append(s.id)
+                    keep.append(s)
+                    continue
+                if s.employee_id == e.id:
+                    unchanged.append(s.id)
                     keep.append(s)
                     continue
                 s.employee_id = e.id
@@ -233,4 +256,4 @@ def bulk_change(week: date, shift_ids: list[str], action: str, employees: list[E
         _update_week(week, change)
         if moving:
             add_shifts(moving, wsw)
-    return len(done), len(skipped)
+    return BulkResult(len(done), len(skipped), len(unchanged), len(ids - found))

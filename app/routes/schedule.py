@@ -55,8 +55,10 @@ def _back(return_to: str, ok: str = "", err: str = ""):
 
 
 def _editor_context(settings, employees, wp: schedule.WeekPlan) -> dict:
-    """What the shift dialog needs: employees with their roles, every role,
-    the break rule for the default break, and the week's shifts by id."""
+    """What the shift dialog needs: employees with their roles (those who can
+    be given a shift), who is inactive (to say so when editing one of their
+    shifts), every role, the break rule for the default break, and the
+    week's shifts by id."""
     roles = schedule.role_options(settings, employees)
     b = settings.break_rules
     return {
@@ -65,6 +67,7 @@ def _editor_context(settings, employees, wp: schedule.WeekPlan) -> dict:
              "roles": [f"{r.department}||{r.title}" for r in e.roles]}
             for e in sorted(employees, key=lambda e: e.name.lower()) if e.active and e.roles
         ],
+        "dialog_inactive": [e.id for e in employees if not e.active],
         "dialog_roles": [{"value": f"{d}||{t}", "label": f"{t} — {d}"} for d, t in roles],
         "break_rule": {"enabled": b.enabled, "trigger_hours": b.trigger_hours,
                        "minutes": b.duration_minutes},
@@ -286,7 +289,8 @@ def month_page(request: Request, month: str | None = None, ok: str | None = None
 def candidates_json(request: Request, role: str = "", day: str = "", start: str = "",
                     end: str = "", break_minutes: str = "0", shift_id: str = "",
                     staff: str = Depends(require_staff)):
-    """Who can work a shift, best first (the shift dialog's list)."""
+    """Who can work a shift, best first (the shift dialog's list). A manager
+    gets no pay in it: no rate, and no word of a rate below minimum wage."""
     department, _sep, title = role.partition("||")
     d = _parse_date(day)
     try:
@@ -301,6 +305,7 @@ def candidates_json(request: Request, role: str = "", day: str = "", start: str 
     if not can_see_pay(staff):
         for c in found:
             c.pop("rate", None)
+            c["warnings"] = [w for w in c["warnings"] if w != assign.BELOW_MIN_WAGE]
     return JSONResponse({"candidates": found})
 
 
@@ -476,14 +481,18 @@ def shift_move(
     week: str = Form(...),
     start: str = Form(...),
     end: str = Form(...),
+    version: str = Form(""),
     _: str = Depends(require_staff),
 ):
-    """Drag on the day timeline: new start/end for one shift. JSON reply."""
+    """Drag on the day timeline: new start/end for one shift. JSON reply.
+    Refused when the shift was changed since the page was opened (``version``)."""
     wsw = repo.load_settings().overtime.week_start_weekday
     old_week = _parse_date(week)
     old = schedule.find_shift(old_week, shift_id) if old_week else None
     if old is None:
         return JSONResponse({"error": "That shift no longer exists."}, status_code=404)
+    if versions.stale(version, old):
+        return _drag_stale()
     try:
         st, en = parse_iso(start), parse_iso(end)
     except ValueError:
@@ -511,13 +520,20 @@ def shift_delete(
     shift_id: str = Form(...),
     week: str = Form(...),
     scope: str = Form("one"),
+    version: str = Form(""),
     _: str = Depends(require_staff),
 ):
+    """The shift dialog's Delete. Refused, like a save, when the shift was
+    changed since the page was opened (``version``, see app/versions.py)."""
     wsw = repo.load_settings().overtime.week_start_weekday
     ws = _parse_date(week)
     old = schedule.find_shift(ws, shift_id) if ws else None
     if old is None:
         return _back(return_to, err="That shift no longer exists.")
+    if versions.stale(version, old):
+        return _back(return_to, err="This shift was changed by someone else after you opened this "
+                                    "page, so it wasn't deleted. This is the latest version: check "
+                                    "it and try again.")
     if scope == "following" and old.series_id:
         targets = schedule.series_from(old.series_id, parse_iso(old.start), wsw)
     else:
@@ -776,16 +792,27 @@ def template_delete(
 
 # --- Week view: drag, swap, bulk ---------------------------------------------
 
+def _drag_stale(what: str = "That shift was") -> JSONResponse:
+    """A drag on a page opened before someone else changed the shift."""
+    return JSONResponse({"error": f"{what} changed by someone else after you opened this page, so "
+                                  "nothing was changed. Reload the page (F5) to see the latest "
+                                  "version, then try again."}, status_code=409)
+
+
 @router.post("/shift/move-to")
 def shift_move_to(request: Request, shift_id: str = Form(...), week: str = Form(...),
                   day: str = Form(...), employee_id: str = Form(""), duplicate: str = Form(""),
-                  _: str = Depends(require_staff)):
-    """Drag a shift to another day and/or person on the week view (JSON)."""
+                  version: str = Form(""), _: str = Depends(require_staff)):
+    """Drag a shift to another day and/or person on the week view (JSON).
+    A move (not a copy, which only adds) is refused when the shift was
+    changed since the page was opened (``version``)."""
     ws, d = _parse_date(week), _parse_date(day)
     if ws is None or d is None:
         return JSONResponse({"error": "Invalid date."}, status_code=400)
     wsw = repo.load_settings().overtime.week_start_weekday
     before = schedule.find_shift(ws, shift_id)
+    if before is not None and not duplicate and versions.stale(version, before):
+        return _drag_stale()
     employees = repo.load_employees()
     label = _drag_label(before, d, employee_id or None, bool(duplicate), schedule_undo.Names(employees))
     with schedule_undo.recording(label, shown=[ws]):
@@ -801,13 +828,17 @@ def shift_move_to(request: Request, shift_id: str = Form(...), week: str = Form(
 
 @router.post("/shift/swap")
 def shift_swap(request: Request, week: str = Form(...), a: str = Form(...), b: str = Form(...),
+               version_a: str = Form(""), version_b: str = Form(""),
                _: str = Depends(require_staff)):
-    """Drop one shift on another: swap the people on them (JSON)."""
+    """Drop one shift on another: swap the people on them (JSON). Refused
+    when either was changed since the page was opened (``version_a``, ``_b``)."""
     ws = _parse_date(week)
     if ws is None:
         return JSONResponse({"error": "Invalid week."}, status_code=400)
     employees = repo.load_employees()
     sa, sb = schedule.find_shift(ws, a), schedule.find_shift(ws, b)
+    if (sa is not None and versions.stale(version_a, sa)) or (sb is not None and versions.stale(version_b, sb)):
+        return _drag_stale("One of those shifts was")
     label = "Swapped two shifts"
     if sa and sb:
         names = schedule_undo.Names(employees)
@@ -825,9 +856,12 @@ def shift_swap(request: Request, week: str = Form(...), a: str = Form(...), b: s
 @router.post("/bulk")
 def bulk(request: Request, week: str = Form(...), shift_ids: list[str] = Form([]),
          action: str = Form(...), employee_id: str = Form(""), days: int = Form(0),
-         copy_days: int = Form(1), return_to: str = Form("/admin/schedule"),
-         _: str = Depends(require_staff)):
-    """One action on the shifts selected on the week view."""
+         copy_days: int = Form(1), versions_sent: list[str] = Form([], alias="versions"),
+         return_to: str = Form("/admin/schedule"), _: str = Depends(require_staff)):
+    """One action on the shifts selected on the week view. ``versions``:
+    "id:version" for each shift as the page showed it; a change (not a
+    duplicate, which only adds) is refused when one of them was changed
+    since (see _changed_since)."""
     settings = repo.load_settings()
     ws = _parse_date(week)
     if action in ("earlier", "later"):
@@ -840,25 +874,75 @@ def bulk(request: Request, week: str = Form(...), shift_ids: list[str] = Form([]
         return _back(return_to, err="Move or duplicate by a day or a week.")
     if action == "assign" and not employee_id:
         return _back(return_to, err="Choose who to assign them to.")
+    if action != "copy" and _changed_since(ws, versions_sent):
+        return _back(return_to, err=_changed_message(len(shift_ids)))
     employees = repo.load_employees()
+    names = schedule_undo.Names(employees)
     with _recording("Changed shifts", return_to, [ws]) as rec:
-        done, skipped = schedule_changes.bulk_change(ws, shift_ids, action, employees,
-                                                     employee_id, days,
-                                                     settings.overtime.week_start_weekday)
-        rec.label = _bulk_label(action, done, days, employee_id, schedule_undo.Names(employees))
+        res = schedule_changes.bulk_change(ws, shift_ids, action, employees, employee_id, days,
+                                           settings.overtime.week_start_weekday)
+        rec.label = _bulk_label(action, res.done, days, employee_id, names)
     audit.log("schedule_bulk_change", "admin", week=ws.isoformat(), bulk_action=action,
-              shift_ids=shift_ids, employee_id=employee_id or None, days=days, done=done)
-    if action == "copy":
-        return _back(return_to, ok=f"{done} shift(s) duplicated {_COPY_TO[days]}. "
-                                   f"Undo takes the {'copy' if done == 1 else 'copies'} out again.")
-    verbs = {"open": "made open", "assign": "assigned", "delete": "deleted", "shift": "moved"}
-    msg = f"{done} shift(s) {verbs[action]}"
-    if skipped:
-        msg += f"; {skipped} skipped (they don't hold that role)"
-    return _back(return_to, ok=f"{msg}. Undo puts {schedule_copy.them(done)} back.")
+              shift_ids=shift_ids, employee_id=employee_id or None, days=days, done=res.done)
+    ok, msg = _bulk_message(action, res, days, names.person(employee_id))
+    return _back(return_to, ok=msg) if ok else _back(return_to, err=msg)
 
 
 _COPY_TO = {1: "to the next day", -1: "to the day before", 7: "into next week", -7: "into last week"}
+
+
+def _was(n: int) -> str:
+    return "was" if n == 1 else "were"
+
+
+def _bulk_message(action: str, res: schedule_changes.BulkResult, days: int,
+                  who: str) -> tuple[bool, str]:
+    """(ok, message) after a bulk action: what changed and that Undo puts it
+    back, then what was left as it was and why ("3 shift(s) made open; 2
+    were already open. Undo puts them back."). When nothing changed it says
+    so, without a word of Undo: this action left nothing to undo, and Undo
+    would take back an earlier change. ok is False when nothing changed
+    because shifts were skipped or gone."""
+    verbs = {"open": "made open", "assign": "assigned", "delete": "deleted", "shift": "moved",
+             "copy": f"duplicated {_COPY_TO.get(days, '')}"}
+
+    def n(k: int) -> str:
+        return str(k) if res.done else schedule_undo.plural(k, "shift")
+    notes = []
+    if res.unchanged:
+        notes.append(f"{n(res.unchanged)} {_was(res.unchanged)} already "
+                     + ("open" if action == "open" else f"{who}'s"))
+    if res.skipped:
+        notes.append(f"{n(res.skipped)} skipped (they don't hold that role)")
+    if res.missing:
+        notes.append(f"{n(res.missing)} {_was(res.missing)} no longer on the schedule "
+                     "(changed on another PC or page)")
+    if not res.done:
+        return (not (res.skipped or res.missing),
+                "Nothing changed" + (f": {'; '.join(notes)}." if notes else "."))
+    msg = "; ".join([f"{res.done} shift(s) {verbs[action]}", *notes])
+    if action == "copy":
+        return True, f"{msg}. Undo takes the {'copy' if res.done == 1 else 'copies'} out again."
+    return True, f"{msg}. Undo puts {schedule_copy.them(res.done)} back."
+
+
+def _changed_since(ws: date, sent: list[str]) -> bool:
+    """Whether one of the shifts a page sent ("id:version", as it showed
+    them) was changed since it was opened (on another PC or page). Shifts no
+    longer there don't count: the action leaves them out and says so."""
+    current = {s.id: s for s in schedule.load_week(ws).shifts}
+    for item in sent:
+        shift_id, _sep, version = item.partition(":")
+        s = current.get(shift_id)
+        if s is not None and versions.stale(version, s):
+            return True
+    return False
+
+
+def _changed_message(n: int) -> str:
+    what = "That shift was" if n == 1 else "Some of those shifts were"
+    return (f"{what} changed by someone else after you opened this page, so nothing was "
+            "changed. This is the latest version: check it and try again.")
 
 
 def _bulk_label(action: str, done: int, days: int, employee_id: str,

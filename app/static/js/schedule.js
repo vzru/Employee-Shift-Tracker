@@ -49,6 +49,17 @@ const COPY_REPEAT_MS = 1500;
 // so it comes back there with the message rather than at the top.
 const SCROLL_KEY = 'schedule.scroll';
 const SCROLL_KEEP_MS = 60000;
+// The week view's department filter, kept for the page while it's reloaded
+// after a change (or with F5): {page, dept}, in this tab only.
+const DEPT_KEY = 'schedule.dept';
+// A second click this soon after a click opened or closed a dialog, on the
+// same spot (within CLICK_SLOP px), is the rest of a double click: it's
+// ignored rather than land on the dialog's backdrop (closing it at once), on
+// a choice in it, or on the day or link behind a dialog just closed.
+const DOUBLE_CLICK_MS = 500;
+const CLICK_SLOP = 8;
+// What Tab can reach in a dialog (see trapTab).
+const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
 // Ctrl+C or Ctrl+X on the week view with nothing selected (KEY: C or X).
 const SELECT_FIRST = "Select shifts first: Shift-click them, tick a day's box or click a name, then press Ctrl+KEY.";
 // The shift dialog's quick fill before (or without) an answer from the server.
@@ -140,7 +151,8 @@ function scheduleEditor(cfg) {
   };
   return {
     // The shift dialog's lists (none on the month view).
-    employees: cfg.employees || [], // [{id, name, roles: ["Dept||Title", ...]}]
+    employees: cfg.employees || [], // [{id, name, roles: ["Dept||Title", ...]}]: who can be given a shift
+    inactive: cfg.inactive || [],   // ids of inactive employees
     roles: cfg.roles || [],         // [{value: "Dept||Title", label}]
     breakRule: cfg.breakRule || { enabled: false, trigger_hours: 0, minutes: 0 },
     shifts: cfg.shifts || {},       // id -> dialog fields (week and day pages)
@@ -209,8 +221,15 @@ function scheduleEditor(cfg) {
     delOpen: false,                 // "Delete 3 shifts?" (the Delete key)
     hint: '',                       // a short note from a shortcut, shown for a few seconds
     hintTimer: null,
+    departments: cfg.departments || [],  // week view: the department filter's choices
+    // The latest click ({x, y, at}) and, after it opened or closed a dialog,
+    // the double click to ignore ({x, y, until}); see DOUBLE_CLICK_MS.
+    lastClick: null,
+    clickGuard: null,
+    focusBefore: null,              // what had the focus before a dialog opened
 
     init() {
+      this.restoreDept();
       this.restoreScroll();
       // Back from pasting a cut: done unless it came back with an error.
       try {
@@ -225,14 +244,116 @@ function scheduleEditor(cfg) {
       window.addEventListener('storage', e => {
         if (e.key === CLIP_KEY || e.key === null) this.clip = readClipboard();
       });
+      // Shown again from the browser's back/forward cache (the Back button):
+      // the page is as it was left, maybe with a question still open that
+      // was answered since (a copy made, ready to make again) and out-of-date
+      // shifts and Undo. Load it afresh instead, at the same place.
       window.addEventListener('pageshow', e => {
-        if (e.persisted) { this.releaseSubmits(); this.clip = readClipboard(); }
+        if (!e.persisted) return;
+        this.releaseSubmits();
+        this.clip = readClipboard();
+        this.rememberScroll(true);
+        reloadPage();
       });
+      window.addEventListener('click', e => this.guardClick(e), true);
       // Another department chosen: what it hides isn't selected any more, so
-      // Copy, Delete and the bulk actions only take shifts you can see.
-      if (this.$watch) this.$watch('dept', () => this.dropHidden());
+      // Copy, Delete and the bulk actions only take shifts you can see. It's
+      // kept for this page while it reloads after a change.
+      if (this.$watch) {
+        this.$watch('dept', () => { this.dropHidden(); this.rememberDept(); });
+        this.$watch('dialogOpen()', open => this.dialogChanged(open));
+      }
     },
     dropHidden() { this.selected = this.selected.filter(id => this.visible(id)); },
+    rememberDept() {
+      try {
+        sessionStorage.setItem(DEPT_KEY, JSON.stringify({ page: this.returnTo, dept: this.dept }));
+      } catch (e) { /* storage turned off: it starts on All departments */ }
+    },
+    // The filter chosen on this page before it reloaded (if that department
+    // is still on it): back after a change (a message in the address, or a
+    // reload after a drag or Back; see rememberScroll) or with F5. Come to
+    // the page any other way (a link, another week) and it starts on All
+    // departments, so no rows are hidden without your choosing it then.
+    restoreDept() {
+      if (this.page !== 'week') return;
+      try {
+        const q = new URLSearchParams(window.location.search);
+        const nav = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || {};
+        const sc = JSON.parse(sessionStorage.getItem(SCROLL_KEY) || 'null');
+        const reloaded = !!(sc && sc.reload && sc.page === this.returnTo && Date.now() - sc.at < SCROLL_KEEP_MS);
+        if (!(q.has('ok') || q.has('err') || nav.type === 'reload' || reloaded)) {
+          sessionStorage.removeItem(DEPT_KEY);
+          return;
+        }
+        const s = JSON.parse(sessionStorage.getItem(DEPT_KEY) || 'null');
+        if (s && s.page === this.returnTo && this.departments.includes(s.dept)) this.dept = s.dept;
+      } catch (e) { /* storage turned off or damaged */ }
+    },
+
+    // --- Dialogs: double clicks, and the keyboard focus ---
+    // (capture phase, before anything else sees the click)
+    guardClick(e) {
+      if (!e.isTrusted || e.detail === 0) return;  // a click from code, or Enter on a button
+      const g = this.clickGuard, now = Date.now();
+      if (g && now < g.until && Math.abs(e.clientX - g.x) <= CLICK_SLOP && Math.abs(e.clientY - g.y) <= CLICK_SLOP) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      this.lastClick = { x: e.clientX, y: e.clientY, at: now };
+    },
+    // A dialog opened or closed (dialogOpen() changed). If a click just did
+    // it, a second click there is ignored for a moment. Opening, the focus
+    // moves into it (unless it already went to one of its buttons) and Tab
+    // stays inside (trapTab); closing, it goes back to where it was.
+    dialogChanged(open) {
+      const c = this.lastClick;
+      if (c && Date.now() - c.at < 300) this.clickGuard = { x: c.x, y: c.y, until: c.at + DOUBLE_CLICK_MS };
+      if (open) {
+        const before = document.activeElement;
+        this.focusBefore = before && before !== document.body && !before.closest('[data-dialog]') ? before : null;
+        this.$nextTick(() => requestAnimationFrame(() => {
+          const box = this.openDialogBox();
+          if (box && !box.contains(document.activeElement)) box.focus();
+        }));
+        return;
+      }
+      const back = this.focusBefore;
+      this.focusBefore = null;
+      this.$nextTick(() => {
+        const at = document.activeElement;     // the page, or a control of the dialog just hidden
+        if (back && back.isConnected && back.getClientRects().length && !this.dialogOpen()
+            && (!at || at === document.body || at.closest('[data-dialog]'))) back.focus();
+      });
+    },
+    // The dialog showing now (its box, marked data-dialog), or null.
+    openDialogBox() {
+      return [...document.querySelectorAll('[data-dialog]')].find(el => el.getClientRects().length) || null;
+    },
+    // Tab and Shift+Tab with a dialog open go round its own controls, never
+    // to the page behind it. True when a dialog is open.
+    trapTab(e) {
+      const box = this.openDialogBox();
+      if (!box) return false;
+      const items = [...box.querySelectorAll(FOCUSABLE)].filter(el => !el.disabled && el.type !== 'hidden'
+        && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+      const at = document.activeElement;
+      if (!items.length) {
+        e.preventDefault();
+        box.focus();
+      } else if (!box.contains(at)) {
+        e.preventDefault();
+        (e.shiftKey ? items[items.length - 1] : items[0]).focus();
+      } else if (e.shiftKey && (at === items[0] || at === box)) {
+        e.preventDefault();
+        items[items.length - 1].focus();
+      } else if (!e.shiftKey && at === items[items.length - 1]) {
+        e.preventDefault();
+        items[0].focus();
+      }
+      return true;
+    },
 
     // --- Week view: select a whole day, a person's week, the open shifts ---
     // Whether a shift's chip shows under the department filter: a person's
@@ -345,18 +466,21 @@ function scheduleEditor(cfg) {
     // where the page and the roster's own list were scrolled. The roster's
     // place on the screen is kept, as the message at the top may change
     // the height above it.
-    rememberScroll() {
+    // ``reload``: the page is about to be loaded again without a message
+    // (reloadPage, after a drag or Back), not sent a form.
+    rememberScroll(reload = false) {
       try {
         const box = document.querySelector('[data-keep-scroll]');
         sessionStorage.setItem(SCROLL_KEY, JSON.stringify({
           page: this.returnTo, y: window.scrollY, box: box ? box.scrollTop : 0,
-          top: box ? box.getBoundingClientRect().top : null, at: Date.now(),
+          top: box ? box.getBoundingClientRect().top : null, at: Date.now(), reload,
         }));
       } catch (e) { /* storage turned off: it comes back at the top */ }
     },
-    // Back with a message from a form sent here: scroll back to where it was.
-    // If that leaves the message at the top (data-flash) even partly out of
-    // view, show it as a note too; while it's in full view, once is enough.
+    // Back with a message from a form sent here (or reloaded after a drag):
+    // scroll back to where it was. If that leaves the message at the top
+    // (data-flash) even partly out of view, show it as a note too; while
+    // it's in full view, once is enough.
     restoreScroll() {
       let s = null;
       try {
@@ -367,14 +491,14 @@ function scheduleEditor(cfg) {
       q.delete('ok');
       q.delete('err');
       const rest = q.toString(), here = window.location.pathname + (rest ? `?${rest}` : '');
-      if (!s || !msg || s.page !== here || !(Date.now() - s.at < SCROLL_KEEP_MS)) return;
+      if (!s || !(msg || s.reload) || s.page !== here || !(Date.now() - s.at < SCROLL_KEEP_MS)) return;
       this.$nextTick(() => requestAnimationFrame(() => {
         const box = document.querySelector('[data-keep-scroll]');
         if (box) box.scrollTop = Number(s.box) || 0;
         if (box && typeof s.top === 'number') window.scrollBy(0, box.getBoundingClientRect().top - s.top);
         else window.scrollTo(0, Number(s.y) || 0);
         const top = document.querySelector('[data-flash]');
-        if (top ? top.getBoundingClientRect().top < 0 : window.scrollY > 0) this.say(msg);
+        if (msg && (top ? top.getBoundingClientRect().top < 0 : window.scrollY > 0)) this.say(msg);
       }));
     },
     releaseSubmits() {
@@ -586,6 +710,10 @@ function scheduleEditor(cfg) {
       if (e.isComposing || typeof e.key !== 'string') return;
       const mod = e.ctrlKey || e.metaKey;           // ⌘ on a Mac works like Ctrl
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (key === 'Tab') {
+        if (!mod && !e.altKey && !e.defaultPrevented && this.dialogOpen()) this.trapTab(e);
+        return;
+      }
       if (key === 'Escape') {
         // An open dialog closes itself (its own @keydown.escape.window);
         // with none open, Esc clears the selection.
@@ -828,13 +956,33 @@ function scheduleEditor(cfg) {
       if (!copy && s.date === day && s.employee_id === employeeId) return;
       await this.post('/admin/schedule/shift/move-to', {
         shift_id: id, week: s.week, day, employee_id: employeeId, duplicate: copy ? '1' : '',
+        version: this.shiftVersion(id),
       });
     },
+    // Dropped on another shift: swap the people. Holding Ctrl (or Alt) it's
+    // a copy, and with the same person on both (or both open) there's no
+    // one to swap, so it's a move: either way it goes to the cell under it
+    // (the target's day and row), as a drop anywhere else in the cell does.
     async dropOnChip(ev, targetId) {
+      const t = this.shifts[targetId], s = this.shifts[this.dragId];
+      if (t && s && this.dragId !== targetId
+          && (ev.ctrlKey || ev.altKey || (s.employee_id || '') === (t.employee_id || ''))) {
+        await this.dropOnCell(ev, t.date, t.employee_id || '');
+        return;
+      }
       const id = this.dragId;
       this.dragEnd();
       if (!id || id === targetId) return;
-      await this.post('/admin/schedule/shift/swap', { week: this.shifts[id].week, a: id, b: targetId });
+      await this.post('/admin/schedule/shift/swap', {
+        week: this.shifts[id].week, a: id, b: targetId,
+        version_a: this.shiftVersion(id), version_b: this.shiftVersion(targetId),
+      });
+    },
+    // A shift's version as this page shows it, sent with a change so it's
+    // refused if someone changed the shift since (app/versions.py).
+    shiftVersion(id) {
+      const s = this.shifts[id];
+      return s && s.version ? String(s.version) : '';
     },
     async post(url, data) {
       this.actionError = '';
@@ -842,6 +990,7 @@ function scheduleEditor(cfg) {
         const r = await fetch(url, { method: 'POST', body: new URLSearchParams(data) });
         const out = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(out.error || 'That change could not be saved.');
+        this.rememberScroll(true);
         reloadPage();
       } catch (e) {
         this.actionError = e.message;
@@ -854,6 +1003,10 @@ function scheduleEditor(cfg) {
     // --- Shift dialog ---
     openAdd(defaults) {
       this.f = { ...blank, also: [], ...defaults };
+      // Someone the dialog doesn't offer (inactive, or with no role yet: a
+      // row kept for their shifts this week) can't be given a new shift, so
+      // it starts as an open shift, with every role and the quick fill.
+      if (this.f.employee_id && !this.employees.some(e => e.id === this.f.employee_id)) this.f.employee_id = '';
       if (this.f.employee_id && !this.f.role) {
         const emp = this.employees.find(e => e.id === this.f.employee_id);
         if (emp && emp.roles.length) this.f.role = emp.roles[0];
@@ -953,9 +1106,26 @@ function scheduleEditor(cfg) {
       }, 250);
     },
     pick(c) { this.f.employee_id = c.id; this.loadQuick(); },
+    // The Employee list: everyone who can be given a shift and, editing a
+    // shift of someone who can't any more (inactive, or no role), them
+    // first, so the dialog shows whose shift it is rather than "Open
+    // shift" (cantKeep says to choose someone else).
+    employeeChoices() {
+      const f = this.f;
+      if (!f.employee_id || this.employees.some(e => e.id === f.employee_id)) return this.employees;
+      const why = this.inactive.includes(f.employee_id) ? 'inactive' : 'no role';
+      return [{ id: f.employee_id, name: `${f.name || 'Someone'} (${why})`, roles: f.role ? [f.role] : [] },
+              ...this.employees];
+    },
+    cantKeep() {
+      const f = this.f;
+      if (!f.employee_id || this.employees.some(e => e.id === f.employee_id)) return '';
+      const who = f.name || 'This person', why = this.inactive.includes(f.employee_id) ? 'is inactive' : 'holds no role';
+      return `${who} ${why}, so the shift can't be saved for them: choose someone else, or Open shift.`;
+    },
     roleChoices() {
       if (!this.f.employee_id) return this.roles;
-      const emp = this.employees.find(e => e.id === this.f.employee_id);
+      const emp = this.employeeChoices().find(e => e.id === this.f.employee_id);
       const held = emp ? emp.roles : [];
       return this.roles.filter(r => held.includes(r.value));
     },
@@ -1121,10 +1291,10 @@ function scheduleEditor(cfg) {
         x0: ev.clientX, pxPerMin: track.getBoundingClientRect().width / cfg.window.minutes, moved: false,
       };
       const move = e => this.onDrag(e);
-      const up = () => {
+      const up = e => {
         window.removeEventListener('pointermove', move);
         window.removeEventListener('pointerup', up);
-        this.endDrag();
+        this.endDrag(e);
       };
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
@@ -1142,12 +1312,18 @@ function scheduleEditor(cfg) {
       else if (d.mode === 'start') { d.start = Math.min(snap(d.origStart + raw), d.origEnd - 15); }
       else { d.end = Math.max(snap(d.origEnd + raw), d.origStart + 15); }
     },
-    async endDrag() {
+    // ``ev``: the pointerup. A bar opens its dialog on it, before the click
+    // that follows, so it counts as the click (guardClick): the rest of a
+    // double click there doesn't land on the backdrop and close it again.
+    async endDrag(ev) {
       const d = this.drag;
       if (!d) return;
       if (!d.moved || (d.start === d.origStart && d.end === d.origEnd)) {
         this.drag = null;
-        if (!d.moved) this.openEdit(d.id);
+        if (!d.moved) {
+          if (ev && ev.isTrusted) this.lastClick = { x: ev.clientX, y: ev.clientY, at: Date.now() };
+          this.openEdit(d.id);
+        }
         return;
       }
       const iso = m => {
@@ -1157,11 +1333,13 @@ function scheduleEditor(cfg) {
       };
       const body = new URLSearchParams({
         shift_id: d.id, week: this.shifts[d.id].week, start: iso(d.start), end: iso(d.end),
+        version: this.shiftVersion(d.id),
       });
       try {
         const r = await fetch('/admin/schedule/shift/move', { method: 'POST', body });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || 'Could not move the shift.');
+        this.rememberScroll(true);
         reloadPage();
       } catch (e) {
         this.dragError = e.message;

@@ -7,8 +7,9 @@
 <div x-show="dlg" x-cloak
      class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
      @keydown.escape.window="dlg = false">
-  <div class="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" @click.outside="dlg = false">
-    <h2 class="text-lg font-semibold text-slate-900" x-text="f.id ? 'Edit shift' : (dupFrom ? 'Duplicate shift' : 'Add shift')"></h2>
+  <div class="max-h-full w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-xl focus:outline-none" @click.outside="dlg = false"
+       data-dialog tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="shift-dialog-title">
+    <h2 id="shift-dialog-title" class="text-lg font-semibold text-slate-900" x-text="f.id ? 'Edit shift' : (dupFrom ? 'Duplicate shift' : 'Add shift')"></h2>
     <p class="text-sm text-slate-500" x-show="f.id" x-text="f.name"></p>
     <p class="text-sm text-slate-500" x-show="dupFrom" x-cloak x-text="dupNote()"></p>
 
@@ -24,7 +25,7 @@
           <select name="employee_id" x-model="f.employee_id" @change="onEmployeeChange()"
                   class="mt-1 block w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm">
             <option value="">Open shift (no one yet)</option>
-            <template x-for="e in employees" :key="e.id">
+            <template x-for="e in employeeChoices()" :key="e.id">
               <option :value="e.id" x-text="e.name" :selected="e.id === f.employee_id"></option>
             </template>
           </select>
@@ -40,6 +41,9 @@
           </select>
         </label>
       </div>
+
+      <p x-show="cantKeep()" x-cloak class="-mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800"
+         x-text="cantKeep()"></p>
 
       <div x-show="quickChips().length" x-cloak>
         <span id="quick-fill-label" class="text-xs font-medium text-slate-500">Quick fill</span>
@@ -187,6 +191,7 @@
       <input type="hidden" name="shift_id" :value="f.id">
       <input type="hidden" name="week" :value="f.week">
       <input type="hidden" name="scope" :value="f.scope">
+      <input type="hidden" name="version" :value="f.version">
     </form>
   </div>
 </div>

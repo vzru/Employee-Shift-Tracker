@@ -6,13 +6,20 @@
     that can't be used now is greyed out with the reason as its tooltip. The
     forms' ids (undo-form, redo-form) are for the keyboard shortcuts, Ctrl+Z
     and Ctrl+Y (scheduleEditor.undoRedo in static/js/schedule.js); like them,
-    a double click sends a form only once (submitOnce). Include it inside
-    x-data="scheduleEditor(...)". -#}
+    a double click sends a form only once (submitOnce). Once either shows,
+    both do (the one with nothing to do greyed out), so neither moves: after
+    an Undo, Redo doesn't appear where Undo was, under a pointer clicking
+    Undo again. Include it inside x-data="scheduleEditor(...)". -#}
 {% if undo or redo %}
 <div class="inline-flex divide-x divide-slate-300 overflow-hidden rounded-lg border border-slate-300 bg-white text-sm"
      role="group" aria-label="Undo and redo">
-  {% for kind, t in [("undo", undo), ("redo", redo)] if t %}
+  {% for kind, t in [("undo", undo), ("redo", redo)] %}
   {% set undo_key = {"undo": "Z", "redo": "Y"}[kind] %}
+  {% if not t %}
+  <span title="Nothing to {{ kind }} on this page"><button type="button" disabled
+          aria-label="Nothing to {{ kind }} on this page" aria-keyshortcuts="Control+{{ undo_key }}"
+          class="px-3 py-1.5 disabled:cursor-not-allowed disabled:opacity-40">{{ kind|capitalize }}</button></span>
+  {% else %}
   {% set what = (t.label ~ (" " ~ t.whose if t.whose else "")) %}
   {% set tip = (kind|capitalize ~ " (Ctrl+" ~ undo_key ~ "): " ~ what) if t.ok else t.why %}
   <form id="{{ kind }}-form" method="post" action="/admin/schedule/{{ kind }}" title="{{ tip }}"
@@ -24,6 +31,7 @@
             aria-label="{{ (kind|capitalize ~ ': ' ~ what) if t.ok else t.why }}" aria-keyshortcuts="Control+{{ undo_key }}"
             class="px-3 py-1.5 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40">{{ kind|capitalize }}</button>
   </form>
+  {% endif %}
   {% endfor %}
 </div>
 {% endif %}

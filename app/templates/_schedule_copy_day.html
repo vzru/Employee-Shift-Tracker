@@ -5,8 +5,9 @@
     Expects return_to. -#}
 <div x-show="cd.open" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
      @keydown.escape.window="cd.open = false">
-  <div class="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" @click.outside="cd.open = false">
-    <h2 class="text-lg font-semibold text-slate-900">Copy a day</h2>
+  <div class="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl focus:outline-none" @click.outside="cd.open = false"
+       data-dialog tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="copy-day-title">
+    <h2 id="copy-day-title" class="text-lg font-semibold text-slate-900">Copy a day</h2>
     <p class="text-sm text-slate-500" x-text="copyDayNote()"></p>
     <form method="post" action="/admin/schedule/copy-day" @submit="submitOnce($event)" class="mt-4 space-y-3 text-sm">
       <input type="hidden" name="day" :value="cd.day">

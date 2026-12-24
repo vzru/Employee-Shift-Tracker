@@ -145,8 +145,8 @@ class TestWeekEditing:
         assert schedule_changes.swap_shifts(WEEK, "b", "c", emps) is None
         assert (schedule.find_shift(WEEK, "b").employee_id, schedule.find_shift(WEEK, "c").employee_id) == ("e1", "e2")
 
-        done, skipped = schedule_changes.bulk_change(WEEK, ["b", "c"], "open", emps, wsw=WSW)
-        assert (done, skipped) == (2, 0)
+        res = schedule_changes.bulk_change(WEEK, ["b", "c"], "open", emps, wsw=WSW)
+        assert (res.done, res.skipped) == (2, 0)
         schedule_changes.bulk_change(WEEK, ["b"], "shift", emps, days=1, wsw=WSW)
         assert schedule.find_shift(WEEK, "b").start == "2026-11-11T12:00:00"
         with schedule_undo.recording("Deleted 1 shift"):

@@ -63,8 +63,12 @@ STRICT_CSP_PATHS = ("/cash", "/admin/settings/cash", "/passes", "/admin/settings
 # Pages the browser must not keep (Cache-Control: no-store): the Passes
 # pages show families' phone numbers and emails to a signed-in manager at
 # the shared counter PC, and a kept copy could come back with the Back
-# button after the manager signs out.
-NO_STORE_PATHS = ("/passes", "/admin/settings/passes")
+# button after the manager signs out. The schedule pages, so the Back button
+# shows the schedule as it is now: a kept copy shows it from before the last
+# change (a day copied since shown empty, an Undo for a change already
+# undone), ready to repeat it. (A copy the browser still keeps whole, in its
+# back/forward cache, is reloaded by static/js/schedule.js.)
+NO_STORE_PATHS = ("/passes", "/admin/settings/passes", "/admin/schedule")
 
 
 def _under(path: str, prefixes: tuple[str, ...]) -> bool:
@@ -131,8 +135,8 @@ def create_app() -> FastAPI:
     app.include_router(network_routes.router)
 
     # The Cash and Passes pages are open without a login, so they get a
-    # strict content policy (STRICT_CSP); the Passes pages are also never
-    # kept by the browser (NO_STORE_PATHS).
+    # strict content policy (STRICT_CSP); the Passes and schedule pages are
+    # never kept by the browser (NO_STORE_PATHS).
     @app.middleware("http")
     async def _strict_csp(request: Request, call_next):
         response = await call_next(request)

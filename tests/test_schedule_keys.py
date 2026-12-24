@@ -297,7 +297,8 @@ class TestManagerAndScript:
 
     def test_another_department_drops_what_it_hides_from_the_selection(self, setup):
         js = jsutil.read()
-        assert jsutil.has(jsutil.method(js, "init"), "this.$watch('dept', () => this.dropHidden());")
+        assert jsutil.has(jsutil.method(js, "init"),
+                          "this.$watch('dept', () => { this.dropHidden(); this.rememberDept(); });")
         assert jsutil.has(jsutil.method(js, "dropHidden"),
                           "this.selected = this.selected.filter(id => this.visible(id));")
 
@@ -314,7 +315,7 @@ class TestManagerAndScript:
                 assert banner[banner.rindex("<div"):].startswith("<div data-flash "), (url, kind)
         restore = jsutil.method(jsutil.read(), "restoreScroll")
         assert jsutil.has(restore, "const top = document.querySelector('[data-flash]');")
-        assert jsutil.has(restore, "if (top ? top.getBoundingClientRect().top < 0 : window.scrollY > 0) this.say(msg);")
+        assert jsutil.has(restore, "if (msg && (top ? top.getBoundingClientRect().top < 0 : window.scrollY > 0)) this.say(msg);")
         assert jsutil.count(restore, "this.say(") == 1
 
     def test_a_stopped_send_does_not_block_the_page_for_good(self, setup):

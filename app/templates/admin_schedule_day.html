@@ -5,6 +5,7 @@
 {% set n_hours = dp.window_hours|length - 1 %}
 <div x-data='scheduleEditor({
        employees: {{ dialog_employees | tojson }},
+       inactive: {{ dialog_inactive | tojson }},
        roles: {{ dialog_roles | tojson }},
        breakRule: {{ break_rule | tojson }},
        shifts: {{ shift_forms | tojson }},

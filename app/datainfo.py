@@ -1,6 +1,8 @@
 """
-Writes a human-readable README into the /data folder on first run, documenting
-the on-disk schema so the JSON files are usable WITHOUT the app.
+Writes a human-readable README into the /data folder, documenting the on-disk
+schema so the JSON files are usable WITHOUT the app. It's written on first run
+and rewritten when the app is updated and the text changes, so it always
+describes the files this version writes.
 """
 
 from __future__ import annotations
@@ -15,6 +17,9 @@ It lives NEXT TO the application (the .exe) and persists between runs. Everythin
 here is usable without the app - you can open the files in any text editor.
 
 Back up your data by copying this entire `data` folder somewhere safe.
+
+The app writes this README and rewrites it when it's updated, so it always
+describes the files that version writes. Keep your own notes in another file.
 
 ## Files
 
@@ -269,10 +274,37 @@ payroll advice. Verify against the current Ontario Employment Standards Act.
 """
 
 
+# The first line every version of DATA_README has had (with a dash or an
+# em dash): a README.md that starts so was written by the app.
+_TITLE_START, _TITLE_END = "# Data folder ", "Employee Shift Tracker"
+
+
+def _written_by_app(text: str) -> bool:
+    first = text.lstrip("\ufeff").split("\n", 1)[0].strip()
+    return first.startswith(_TITLE_START) and first.endswith(_TITLE_END)
+
+
 def ensure_data_readme() -> None:
-    """Create /data and write the README if it isn't there yet."""
+    """Create /data and write the README: if it isn't there yet, or if an
+    earlier version of the app wrote it and the text has changed since (it
+    would otherwise go on describing files and buttons that changed). A
+    README.md that isn't the app's is left alone."""
     storage.ensure_dir(paths.data_dir())
     readme = paths.data_dir() / "README.md"
-    if not readme.exists():
-        # Not JSON, so write directly (still atomic via storage helper pattern).
-        readme.write_text(DATA_README, encoding="utf-8")
+    if readme.exists():
+        try:
+            old = readme.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return
+        if old == DATA_README or not _written_by_app(old):
+            return
+        # An out-of-date copy that can't be replaced (read-only, or held
+        # open by another program) stays as it is: it's only documentation,
+        # and mustn't stop the app from starting.
+        try:
+            readme.write_text(DATA_README, encoding="utf-8")
+        except OSError:
+            pass
+        return
+    # Not JSON, so write directly.
+    readme.write_text(DATA_README, encoding="utf-8")

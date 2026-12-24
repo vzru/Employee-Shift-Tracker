@@ -40,6 +40,7 @@
 {% block content %}
 <div x-data='scheduleEditor({
        employees: {{ dialog_employees | tojson }},
+       inactive: {{ dialog_inactive | tojson }},
        roles: {{ dialog_roles | tojson }},
        breakRule: {{ break_rule | tojson }},
        shifts: {{ shift_forms | tojson }},
@@ -50,6 +51,7 @@
        page: "week",
        returnTo: {{ return_to | tojson }},
        rowDepts: {{ row_depts | tojson }},
+       departments: {{ (wp.departments if wp.departments|length > 1 else []) | tojson }},
        weekOf: "{{ wp.week_start.isoformat() }}",
        today: "{{ today.isoformat() }}",
        prevUrl: "/admin/schedule?week={{ prev_week.isoformat() }}",
@@ -333,7 +335,7 @@
             @drop.prevent='dropOnCell($event, "{{ d.day.isoformat() }}", {{ r.employee.id | tojson }})'
             @click='openAdd({ employee_id: {{ r.employee.id | tojson }}, date: "{{ d.day.isoformat() }}" })'
             @mouseenter='pointAt("{{ d.day.isoformat() }}", {{ r.employee.id | tojson }})' @mouseleave="pointAt(null)"
-            title="Add a shift for {{ r.employee.name }} on {{ d.day.strftime('%a %b') }} {{ d.day.day }}">
+            title="{% if r.employee.active and r.employee.roles %}Add a shift for {{ r.employee.name }} on {{ d.day.strftime('%a %b') }} {{ d.day.day }}{% else %}Add an open shift on {{ d.day.strftime('%a %b') }} {{ d.day.day }} ({{ r.employee.name }} {{ 'has no role' if r.employee.active else 'is inactive' }}){% endif %}">
           {% for p in r.shifts_by_day[d.day] %}{{ chip(p, d, multi) }}{% endfor %}
           {{ cell_foot(d.day.isoformat(), r.employee.id, "Paste the copied shifts here, starting this day (or point here and press Ctrl+V)") }}
         </td>
@@ -393,7 +395,7 @@
 </div>
 
 <div class="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-500">
-  <span>Click an empty cell to add a shift (tick more days to add it on each), or a shift to edit or duplicate it. Drag a shift to another day or person (hold Ctrl to copy), or onto another shift to swap the people. Shift-click to select several, or tick a day's box or click a name to select them all; then copy or cut them and paste them on any day, in this week or another. <strong class="font-medium text-slate-600">Copy…</strong> under a day copies it to other days and weeks.
+  <span>Click an empty cell to add a shift (tick more days to add it on each), or a shift to edit or duplicate it. Drag a shift to another day or person (hold Ctrl to copy), or onto someone else's shift to swap the people. Shift-click to select several, or tick a day's box or click a name to select them all; then copy or cut them and paste them on any day, in this week or another. <strong class="font-medium text-slate-600">Copy…</strong> under a day copies it to other days and weeks.
     <button type="button" @click="keysOpen = true" class="font-medium text-indigo-600 hover:underline">Keyboard shortcuts (?)</button></span>
   <span><span class="inline-block h-2.5 w-2.5 rounded-sm ring-2 ring-red-500"></span> conflict</span>
   <span><span class="inline-block h-2.5 w-2.5 rounded-sm ring-2 ring-amber-400"></span> warning</span>
@@ -416,6 +418,8 @@
     <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">
     <input type="hidden" name="return_to" value="{{ return_to }}">
     <template x-for="id in selected" :key="id"><input type="hidden" name="shift_ids" :value="id"></template>
+    {#- Each shift as this page shows it: a change is refused if someone changed one since. -#}
+    <template x-for="id in selected" :key="'v' + id"><input type="hidden" name="versions" :value="id + ':' + shiftVersion(id)"></template>
     <strong x-text="selected.length + ' selected'"></strong>
     <button type="button" @click="copySelected()" title="Copy them (Ctrl+C), then paste on any day of any week"
             class="rounded-lg border border-indigo-300 px-3 py-1.5 font-medium text-indigo-700 hover:bg-indigo-50">Copy</button>
@@ -454,8 +458,9 @@
 <!-- Auto-fill -->
 <div x-show="autoOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
      @keydown.escape.window="autoOpen = false">
-  <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" @click.outside="autoOpen = false">
-    <h2 class="text-lg font-semibold text-slate-900">Auto-fill open shifts</h2>
+  <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl focus:outline-none" @click.outside="autoOpen = false"
+       data-dialog tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="autofill-title">
+    <h2 id="autofill-title" class="text-lg font-semibold text-slate-900">Auto-fill open shifts</h2>
     <p class="text-sm text-slate-500">
       Assigns each open shift this week, earliest first, to the top person in its "who can work it" list:
       someone free, with the fewest warnings and hours. It's saved as a draft you can review, change or undo; nothing is published.
@@ -483,8 +488,9 @@
 <!-- Plan breaks -->
 <div x-show="breaksOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
      @keydown.escape.window="breaksOpen = false">
-  <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" @click.outside="breaksOpen = false">
-    <h2 class="text-lg font-semibold text-slate-900">Plan breaks</h2>
+  <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl focus:outline-none" @click.outside="breaksOpen = false"
+       data-dialog tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="breaks-title">
+    <h2 id="breaks-title" class="text-lg font-semibold text-slate-900">Plan breaks</h2>
     <p class="text-sm text-slate-500">
       Picks when each unpaid break starts so every role stays at its staffing minimum. Breaks in the same role
       are staggered, go in quieter times where possible, and aren't in a shift's first or last hour or more than
@@ -508,8 +514,9 @@
 <!-- Copy this week forward -->
 <div x-show="copyOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
      @keydown.escape.window="copyOpen = false">
-  <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" @click.outside="copyOpen = false">
-    <h2 class="text-lg font-semibold text-slate-900">Copy this week forward</h2>
+  <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl focus:outline-none" @click.outside="copyOpen = false"
+       data-dialog tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="copy-forward-title">
+    <h2 id="copy-forward-title" class="text-lg font-semibold text-slate-900">Copy this week forward</h2>
     <p class="text-sm text-slate-500">Copies all {{ wp.shifts|length }} shift(s) from the week of {{ wp.week_start.strftime('%b') }} {{ wp.week_start.day }} into the following weeks, as drafts.</p>
     <form method="post" action="/admin/schedule/copy" class="mt-4 space-y-3 text-sm">
       <input type="hidden" name="week" value="{{ wp.week_start.isoformat() }}">
@@ -541,8 +548,9 @@
 <!-- Week templates -->
 <div x-show="tplOpen" x-cloak class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
      @keydown.escape.window="tplOpen = false">
-  <div class="max-h-full w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" @click.outside="tplOpen = false">
-    <h2 class="text-lg font-semibold text-slate-900">Week templates</h2>
+  <div class="max-h-full w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl focus:outline-none" @click.outside="tplOpen = false"
+       data-dialog tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="templates-title">
+    <h2 id="templates-title" class="text-lg font-semibold text-slate-900">Week templates</h2>
 
     {% for t in templates_list %}
     <div class="mt-4 rounded-xl border border-slate-200 p-4 text-sm" x-data="{ applying: false, deleting: false }">

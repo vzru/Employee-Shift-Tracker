@@ -42,6 +42,11 @@ class Candidate:
                 "target": self.target, "under_target": self.under_target}
 
 
+# A candidate's warning that gives away their pay: only the admin sees it
+# (routes/schedule.candidates_json leaves it out for a manager).
+BELOW_MIN_WAGE = "Rate below minimum wage"
+
+
 def _new_flags(before: dict[str, list[str]], after: dict[str, list[str]]) -> list[str]:
     """Rest-rule texts in ``after`` that weren't already in ``before``."""
     old = [t for texts in before.values() for t in texts]
@@ -116,7 +121,7 @@ def candidates(department: str, role_title: str, start: datetime, end: datetime,
         if a and a.max_hours is not None and c.week_hours + paid > a.max_hours:
             c.warnings.append(f"Over their max of {a.max_hours:g}h a week")
         if 0 < role.hourly_rate < settings.min_wage.rate_on(start.date(), student=e.student):
-            c.warnings.append("Rate below minimum wage")
+            c.warnings.append(BELOW_MIN_WAGE)
         intervals = [(a_, b_, s.id) for a_, b_, s in spans]
         w0, w1 = ws_dt - timedelta(days=7), ws_dt + timedelta(days=14)
         before = payroll.rest_period_flags({e.id: intervals}, w0, w1, settings, datetime.max)

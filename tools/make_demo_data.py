@@ -5,11 +5,16 @@ staffing gaps without touching real data.
     .venv\\Scripts\\python.exe tools\\make_demo_data.py            # -> dist\\demo
     .venv\\Scripts\\python.exe tools\\make_demo_data.py D:\\demo --force
 
-Writes <folder>\\data and, when dist\\EmployeeShiftTracker.exe exists, copies the
-exe beside it, so double-clicking <folder>\\EmployeeShiftTracker.exe opens the
-demo. Admin password: demo1234; manager password (hours only, no pay):
-manager1234. Dates are relative to today, so re-running it later gives the
-same picture around the new date.
+Writes <folder>\\data and, when dist\\EmployeeShiftTracker.exe exists and was
+built after the code's last change, copies the exe beside it, so
+double-clicking <folder>\\EmployeeShiftTracker.exe opens the demo. An older exe
+isn't copied (and an older copy already in <folder> is removed): it wouldn't
+have the latest changes, and one from before the demo marker would back the
+demo up into this PC's own backup folders. So build first (.\\build.ps1, which
+empties dist, dist\\demo included), then make the demo. Admin password:
+demo1234; manager password (hours only, no pay): manager1234. Dates are
+relative to today, so re-running it later gives the same picture around the
+new date.
 
 The data folder gets a DEMO.txt, so every page says "Demo" and the app keeps
 its daily backups in <folder>\\demo-backups. In this PC's own backup folders,
@@ -510,6 +515,57 @@ def generate(out: Path) -> list[str]:
     return notes
 
 
+# What build.ps1 builds the exe from: an exe older than the newest of these
+# was built before the code's last change.
+EXE_NAME = "EmployeeShiftTracker.exe"
+EXE_SOURCES = ("app", "main.py", "EmployeeShiftTracker.spec", "requirements.txt")
+
+
+def newest_source(root: Path = ROOT) -> tuple[float, Path | None]:
+    """When the newest file the exe is built from last changed, and which
+    file that is (0 and None when there are none)."""
+    best, which = 0.0, None
+    for name in EXE_SOURCES:
+        p = root / name
+        files = (p.rglob("*") if p.is_dir() else [p] if p.is_file() else [])
+        for f in files:
+            if f.is_file() and "__pycache__" not in f.parts:
+                t = f.stat().st_mtime
+                if t > best:
+                    best, which = t, f
+    return best, which
+
+
+def _when(t: float) -> str:
+    return datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M")
+
+
+def place_exe(out: Path, root: Path = ROOT) -> tuple[Path | None, list[str]]:
+    """Copy dist's exe beside the demo when it was built from the code as it
+    is now. Returns the exe to run in ``out`` (None when there's none to
+    run) and anything to say about it."""
+    exe, copy = root / "dist" / EXE_NAME, out / EXE_NAME
+    newest, which = newest_source(root)
+    notes: list[str] = []
+    changed = (f"the code last changed {_when(newest)}"
+               + (f" ({which.relative_to(root)})" if which else ""))
+    if exe.exists() and exe.stat().st_mtime >= newest:
+        shutil.copy2(exe, copy)
+        return copy, notes
+    if exe.exists():
+        notes.append(f"{exe} was NOT copied: it was built {_when(exe.stat().st_mtime)}, but "
+                     f"{changed}, so it doesn't have the latest changes, and an exe that "
+                     "predates the demo marker would back this demo up into this PC's own backup "
+                     "folders. Build it again with .\\build.ps1 (which empties dist, dist\\demo "
+                     "included), then run this script again.")
+    if copy.exists() and copy.stat().st_mtime < newest:
+        built = _when(copy.stat().st_mtime)
+        copy.unlink()
+        notes.append(f"Removed the out-of-date {copy} (built {built}): don't run an old copy "
+                     "on this demo.")
+    return (copy if copy.exists() else None), notes
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("folder", nargs="?", default=str(ROOT / "dist" / "demo"),
@@ -528,16 +584,16 @@ def main() -> None:
     (data / DEMO_FILE).write_text(DEMO_TEXT, encoding="utf-8")
 
     notes = generate(out)
-    exe = ROOT / "dist" / "EmployeeShiftTracker.exe"
-    if exe.exists():
-        shutil.copy2(exe, out / exe.name)
+    run, exe_notes = place_exe(out)
     print(f"Demo data written to {data}")
     for n in notes:
         print(f"  - {n}")
     print(f"Admin password: {PASSWORD}")
     print(f"Manager password: {MANAGER_PASSWORD} (choose Manager on the login page)")
-    if (out / exe.name).exists():
-        print(f"Run: {out / exe.name}")
+    for n in exe_notes:
+        print(f"WARNING: {n}")
+    if run:
+        print(f"Run: {run}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,7 @@
+{#- On a printable page (one that doesn't extend base.html), made-up demo
+    data (data/DEMO.txt, from tools/make_demo_data.py) says so, on screen and
+    on paper, as base.html's badge does elsewhere. Its own inline style, as
+    each printable page has its own stylesheet. The tab title starts
+    "Demo · " too (each page's <title>). -#}
+{% if demo %}<span data-demo-mark title="Made-up demo data, not the real records"
+  style="display:inline-block;margin-left:8px;padding:0 6px;border:1.5px solid #b45309;border-radius:4px;background:#fef3c7;color:#78350f;font-size:9pt;font-weight:700;letter-spacing:.04em;line-height:1.5;text-transform:uppercase;vertical-align:middle;-webkit-print-color-adjust:exact;print-color-adjust:exact">Demo · made-up data</span>{% endif %}

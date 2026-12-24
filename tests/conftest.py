@@ -6,12 +6,23 @@ other's files. Route tests build a fresh FastAPI app against that same folder.
 
 from __future__ import annotations
 
+import atexit
 import json
+import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
 
 from app import paths, security, timeutil
+
+# Importing app.main builds an app (``app = create_app()`` at its foot), and
+# that writes the data folder's README.md. Until a test's data_dir fixture
+# points the app at its own folder, point it at a scratch one, so collecting
+# the tests never touches the repository's own data folder.
+_COLLECTING = Path(tempfile.mkdtemp(prefix="shift-tracker-tests-"))
+paths.app_base_dir = lambda: _COLLECTING
+atexit.register(shutil.rmtree, _COLLECTING, ignore_errors=True)
 
 
 @pytest.fixture

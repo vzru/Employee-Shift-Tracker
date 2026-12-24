@@ -500,7 +500,11 @@ def employee_edit(
     if renamed_roles:
         wsw = repo.load_settings().overtime.week_start_weekday
         who = schedule_undo.Names(employees).person(employee_id)
-        with schedule_undo.recording(f"Renamed the role on {who}'s shifts"):
+        with schedule_undo.recording(f"Renamed the role on {who}'s shifts") as rec:
+            # Undo of the shifts alone would put them back on a role the
+            # person no longer holds: the role is changed back here instead.
+            rec.refuse = (f"Can't undo \"{rec.label}\" here: change {who}'s role back "
+                          f"on the Employees page, and the shifts follow it.")
             moved = sum(schedule_changes.rename_role(employee_id, old, new, now_local(), wsw)
                         for old, new in renamed_roles)
         if moved:

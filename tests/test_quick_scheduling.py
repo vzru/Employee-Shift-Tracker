@@ -92,8 +92,8 @@ class TestBulkDuplicate:
     def test_copy_a_day_later_keeps_originals(self, setup):
         self._seed()
         with schedule_undo.recording("Duplicated 2 shifts to the next day"):
-            done, skipped = schedule_changes.bulk_change(WEEK, ["a", "b"], "copy", [], days=1, wsw=WSW)
-        assert (done, skipped) == (2, 0)
+            res = schedule_changes.bulk_change(WEEK, ["a", "b"], "copy", [], days=1, wsw=WSW)
+        assert (res.done, res.skipped) == (2, 0)
         w = schedule.load_week(WEEK)
         assert sorted(s.start for s in w.shifts) == [
             "2026-11-09T12:00:00", "2026-11-10T12:00:00", "2026-11-13T18:00:00", "2026-11-14T18:00:00"]

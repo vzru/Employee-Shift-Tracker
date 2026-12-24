@@ -5,7 +5,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Daily cash summary {{ d.isoformat() }}</title>
+  <title>{% if demo %}Demo · {% endif %}Daily cash summary {{ d.isoformat() }}</title>
   <link rel="icon" href="/static/favicon.ico">
   {% with part = "styles" %}{% include "_cash_print.html" %}{% endwith %}
   <style>
@@ -36,7 +36,7 @@
   <div class="sheet"><div class="content">
     <header>
       <div>
-        <div class="biz">{{ business_name or "Cash" }}</div>
+        <div class="biz">{{ business_name or "Cash" }}{% include "_demo_print.html" %}</div>
         <h1>Daily cash summary</h1>
       </div>
       <div class="period"><strong>{{ label }}</strong><span class="muted">Business date</span></div>

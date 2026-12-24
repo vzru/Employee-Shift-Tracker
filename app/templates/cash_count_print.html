@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Count sheet {{ drawer_name }} {{ d.isoformat() }}</title>
+  <title>{% if demo %}Demo · {% endif %}Count sheet {{ drawer_name }} {{ d.isoformat() }}</title>
   <link rel="icon" href="/static/favicon.ico">
   {% with part = "styles" %}{% include "_cash_print.html" %}{% endwith %}
 </head>
@@ -23,7 +23,7 @@
   <div class="sheet"><div class="content">
     <header>
       <div>
-        <div class="biz">{{ business_name or "Cash count" }}</div>
+        <div class="biz">{{ business_name or "Cash count" }}{% include "_demo_print.html" %}</div>
         <h1>Closing count sheet: {{ drawer_name }}</h1>
       </div>
       <div class="period">

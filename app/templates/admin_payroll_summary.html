@@ -7,7 +7,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ 'Payroll' if show_pay else 'Hours' }} summary {{ start }} to {{ end }}</title>
+  <title>{% if demo %}Demo · {% endif %}{{ 'Payroll' if show_pay else 'Hours' }} summary {{ start }} to {{ end }}</title>
   <link rel="icon" href="/static/favicon.ico">
   <style id="page-size">@page { size: letter portrait; margin: 0.5in; }</style>
   <style>
@@ -129,7 +129,7 @@
   <div class="sheet"><div class="content">
     <header>
       <div>
-        <div class="biz">{{ business_name or "Employee Shift Tracker" }}</div>
+        <div class="biz">{{ business_name or "Employee Shift Tracker" }}{% include "_demo_print.html" %}</div>
         <h1>{{ 'Payroll' if show_pay else 'Hours' }} Summary</h1>
       </div>
       <div class="period">
