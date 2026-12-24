@@ -52,8 +52,10 @@ def _auth_context(request: Request) -> dict:
 
 
 def _business_context(request: Request) -> dict:
-    """The business name from Settings, for headers and printouts ("" until set)."""
-    return {"business_name": repo.load_settings().business_name.strip()}
+    """The business name from Settings, for headers and printouts ("" until set),
+    and whether this is made-up demo data (the header and tab say so)."""
+    return {"business_name": repo.load_settings().business_name.strip(),
+            "demo": paths.is_demo()}
 
 
 def _pc_context(request: Request) -> dict:

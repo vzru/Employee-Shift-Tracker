@@ -11,6 +11,10 @@ demo. Admin password: demo1234; manager password (hours only, no pay):
 manager1234. Dates are relative to today, so re-running it later gives the
 same picture around the new date.
 
+The data folder gets a DEMO.txt, so every page says "Demo" and the app keeps
+its daily backups in <folder>\\demo-backups. In this PC's own backup folders,
+a demo opened first on a day would take the place of that day's real backup.
+
 What's in it:
   * 22 made-up employees (one inactive, three students), several with more
     than one role, with availability, max hours, time off, hire dates,
@@ -62,6 +66,13 @@ from app.timeutil import now_local, parse_iso, to_iso, week_start_for  # noqa: E
 
 PASSWORD = "demo1234"
 MANAGER_PASSWORD = "manager1234"
+DEMO_FILE = paths.demo_file().name     # data\DEMO.txt: see paths.is_demo()
+DEMO_TEXT = (
+    "Made-up demo data from tools/make_demo_data.py: none of these people,\n"
+    "shifts or figures are real. While this file is here, every page says\n"
+    "\"Demo\" and the daily backups go to the demo-backups folder beside this\n"
+    "data folder, not to this PC's backup folders.\n"
+)
 WSW = 6                     # weeks start on Sunday
 SEED = 2026
 
@@ -514,6 +525,7 @@ def main() -> None:
             sys.exit(f"{data} already exists. Use --force to replace it.")
         shutil.rmtree(data)
     data.mkdir(parents=True)
+    (data / DEMO_FILE).write_text(DEMO_TEXT, encoding="utf-8")
 
     notes = generate(out)
     exe = ROOT / "dist" / "EmployeeShiftTracker.exe"

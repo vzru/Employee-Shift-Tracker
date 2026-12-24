@@ -288,6 +288,17 @@ class TestSettings:
         assert '<div class="biz">Lakeside Lanes</div>' in summary
         assert "Lakeside Lanes — Schedule" in admin_client.get("/admin/schedule/print?week=2026-07-05").text
 
+    def test_demo_data_says_so(self, admin_client, data_dir):
+        # data/DEMO.txt (tools/make_demo_data.py) marks made-up data, so a demo
+        # window can't be taken for the real one.
+        html = admin_client.get("/admin").text
+        assert ">Demo</span>" not in html and "<title>Demo" not in html
+        (data_dir / "DEMO.txt").write_text("made up", encoding="utf-8")
+        for page in ("/admin", "/admin/schedule", "/"):
+            html = admin_client.get(page).text
+            assert ">Demo</span>" in html, page
+            assert "<title>Demo · " in html, page
+
     def test_save_settings(self, admin_client):
         r = admin_client.post("/admin/settings", data={
             "break_duration_minutes": "45", "break_trigger_hours": "5",

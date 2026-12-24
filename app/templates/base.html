@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% if business_name %}{{ business_name }} — {% endif %}{% block title %}Employee Shift Tracker{% endblock %}</title>
+  <title>{% if demo %}Demo · {% endif %}{% if business_name %}{{ business_name }} — {% endif %}{% block title %}Employee Shift Tracker{% endblock %}</title>
   <link rel="icon" href="/static/favicon.ico">
   <!-- Built Tailwind stylesheet (produced by the standalone Tailwind CLI). -->
   <link rel="stylesheet" href="/static/css/tailwind.css">
@@ -21,6 +21,9 @@
           <span class="inline-block h-2.5 w-2.5 rounded-full bg-emerald-400"></span>
           {% if business_name %}{{ business_name }} — Shift Tracker{% else %}Employee Shift Tracker{% endif %}
         </a>
+        {#- Made-up data from tools/make_demo_data.py (data/DEMO.txt), so a demo
+            window is never taken for the real one. -#}
+        {% if demo %}<span class="ml-3 mr-auto rounded bg-amber-400 px-2 py-0.5 text-xs font-bold uppercase text-slate-900" title="Made-up demo data, not the real records">Demo</span>{% endif %}
         <nav class="flex items-center gap-4 text-sm">
           <a href="/" class="hover:text-emerald-300">Home</a>
           {#- Cash and Passes open in their own tab, so this one (clocking in

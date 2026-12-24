@@ -116,6 +116,22 @@ def schedule_undo_file() -> Path:
     return data_dir() / "schedule_undo.json"
 
 
+def demo_file() -> Path:
+    """Only in a made-up data folder from tools/make_demo_data.py."""
+    return data_dir() / "DEMO.txt"
+
+
+def is_demo() -> bool:
+    """True for made-up demo data: pages say "Demo", and the daily backups
+    stay beside it instead of in this PC's backup folders (app/backup.py)."""
+    return demo_file().is_file()
+
+
+def demo_backups_dir() -> Path:
+    """Where a demo's daily backups go: beside its data folder."""
+    return data_dir().parent / "demo-backups"
+
+
 def business_hours_file() -> Path:
     """Seasons and holiday/special-date hours (the regular week is in admin.json)."""
     return data_dir() / "business_hours.json"

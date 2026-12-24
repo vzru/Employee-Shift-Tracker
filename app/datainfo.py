@@ -258,6 +258,11 @@ allowed anyway with the reason, and "voided" for a visit undone). Card
 numbers are never stored. The daily backups of this whole folder include
 passes/.
 
+### DEMO.txt  (demo data only)
+Only in a made-up data folder from tools/make_demo_data.py; real data never
+has it. While it's here, every page says "Demo", and the daily backups go to
+demo-backups/ beside this folder instead of this PC's backup folders.
+
 ## Reminder
 Payroll figures produced by the app are configurable ESTIMATES, not legal or
 payroll advice. Verify against the current Ontario Employment Standards Act.

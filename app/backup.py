@@ -38,6 +38,12 @@ _NAME_RE = re.compile(r"^backup-(\d{4}-\d{2}-\d{2})$")
 
 def backup_roots() -> list[Path]:
     """The folders that each hold one dated subfolder per backup day."""
+    if paths.is_demo():
+        # Made-up data (tools/make_demo_data.py). The folders below are this
+        # PC's, shared by every copy of the app run on it, and a day's backup
+        # is skipped when one already exists there: a demo opened first on a
+        # PC with real data would take that day's place.
+        return [paths.demo_backups_dir()]
     roots = [Path(tempfile.gettempdir()) / BACKUP_DIRNAME]
     local_appdata = os.environ.get("LOCALAPPDATA")
     if local_appdata:
