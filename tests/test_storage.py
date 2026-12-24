@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+
+import pytest
 
 from app import storage
 
@@ -41,6 +44,41 @@ class TestReadWrite:
         storage.write_json(p, {"ok": True})
         leftovers = [f.name for f in tmp_path.iterdir() if f.name != "clean.json"]
         assert leftovers == []
+
+    def test_a_file_held_open_for_a_moment_is_waited_for(self, tmp_path, monkeypatch):
+        # Windows refuses the swap while another program (an antivirus scan,
+        # the search indexer) has the file open: the save tries again.
+        p = tmp_path / "held.json"
+        storage.write_json(p, {"v": 1})
+        real, calls, waits = os.replace, [], []
+
+        def held_twice(src, dst):
+            calls.append(dst)
+            if len(calls) <= 2:
+                raise PermissionError(32, "The process cannot access the file because it is "
+                                          "being used by another process")
+            real(src, dst)
+        monkeypatch.setattr(storage.os, "replace", held_twice)
+        monkeypatch.setattr(storage.time, "sleep", waits.append)
+        storage.write_json(p, {"v": 2})
+        assert storage.read_json(p, default=None) == {"v": 2}
+        assert len(calls) == 3 and len(waits) == 2
+        assert [f.name for f in tmp_path.iterdir()] == ["held.json"]
+
+    def test_a_file_held_open_for_good_fails_and_keeps_the_old_one(self, tmp_path, monkeypatch):
+        p = tmp_path / "locked.json"
+        storage.write_json(p, {"v": 1})
+        waits = []
+
+        def denied(src, dst):
+            raise PermissionError(5, "Access is denied")
+        monkeypatch.setattr(storage.os, "replace", denied)
+        monkeypatch.setattr(storage.time, "sleep", waits.append)
+        with pytest.raises(PermissionError):
+            storage.write_json(p, {"v": 2})
+        assert sum(waits) <= 1.0 and len(waits) == len(storage._REPLACE_WAITS)
+        assert json.loads(p.read_text(encoding="utf-8")) == {"v": 1}
+        assert [f.name for f in tmp_path.iterdir()] == ["locked.json"]
 
 
 class TestAppendJsonLine:

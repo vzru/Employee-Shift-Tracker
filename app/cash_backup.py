@@ -100,6 +100,9 @@ def _zip_digest(path: Path) -> str:
 
 
 def _atomic_write(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` whole or not at all (a temp file, then a
+    swap, as storage.write_json, waiting a moment if another program has the
+    file open). A failure is raised: the caller says the backup wasn't made."""
     storage.ensure_dir(path.parent)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
     try:
@@ -107,7 +110,7 @@ def _atomic_write(path: Path, data: bytes) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        storage.replace_file(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)

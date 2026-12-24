@@ -9,10 +9,12 @@ import io
 import shutil
 import zipfile
 from datetime import date
+from pathlib import Path
+from urllib.parse import unquote_plus
 
 import pytest
 
-from app import backup, cash, cash_backup
+from app import backup, cash, cash_backup, storage
 from app.cash_models import FINAL
 
 from tests.test_cash import booking_by_interac_form, bowling_form, example_a_form
@@ -325,6 +327,26 @@ class TestBackups:
         r = manager_client.get("/cash/backups/download")
         assert r.headers["content-type"] == "application/zip"
         assert manager_client.get("/cash/backups").status_code == 200
+
+    def test_export_that_cant_be_written_says_so(self, manager_client, data_dir, tmp_path,
+                                                  monkeypatch):
+        # A full or write-protected USB stick: the export says it failed, and
+        # isn't recorded as made, with nothing half-written left there.
+        save(manager_client)
+        usb = tmp_path / "usb"
+        usb.mkdir()
+        real = storage.replace_file
+
+        def full(src, dst):
+            if Path(dst).parent == usb:
+                raise OSError(28, "There is not enough space on the disk")
+            real(src, dst)
+        monkeypatch.setattr(storage, "replace_file", full)
+        r = manager_client.post("/cash/backups/export", data={"folder": str(usb)})
+        loc = unquote_plus(r.headers["location"])
+        assert "err=" in loc and "not enough space" in loc, loc
+        assert list(usb.iterdir()) == []
+        assert cash_backup.last_export() is None
 
     def test_restore_upload_needs_confirm(self, manager_client, data_dir):
         save(manager_client)

@@ -6,7 +6,10 @@ Design goals (this is payroll data — corruption is unacceptable):
 * ATOMIC writes: serialize to a temp file in the same directory, flush+fsync,
   then ``os.replace`` it over the target. os.replace is atomic on Windows and
   POSIX, so a reader never sees a half-written file and a crash mid-write leaves
-  the previous good file intact.
+  the previous good file intact. On Windows the swap is refused while another
+  program has the file open for a moment (an antivirus scan, the search
+  indexer, a backup or sync tool), so it's tried again for about a second
+  before the save fails.
 
 * SERIALIZED writes: a single module-level re-entrant lock guards every write so
   two simultaneous clock-ins can't interleave a read-modify-write and clobber
@@ -24,6 +27,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +35,11 @@ from typing import Any
 # a read helper while holding it. The app is a single small local server, so a
 # coarse global lock is simplest and plenty fast.
 _LOCK = threading.RLock()
+
+# The waits (in seconds, about a second in all) before trying os.replace
+# again when Windows refuses it because another program has the file open
+# for a moment ("Access is denied", "being used by another process").
+_REPLACE_WAITS = (0.01, 0.02, 0.05, 0.1, 0.1, 0.2, 0.25, 0.25)
 
 
 def ensure_dir(path: Path) -> None:
@@ -74,7 +83,7 @@ def write_json(path: Path, data: Any, compact: bool = False) -> None:
                     json.dump(data, fh, indent=2, ensure_ascii=False)
                 fh.flush()
                 os.fsync(fh.fileno())  # force bytes to disk before the swap
-            os.replace(tmp_name, path)  # atomic on Windows + POSIX
+            replace_file(tmp_name, path)  # atomic on Windows + POSIX
         except BaseException:
             # Clean up the temp file on any failure so we don't litter /data.
             try:
@@ -82,6 +91,18 @@ def write_json(path: Path, data: Any, compact: bool = False) -> None:
             except OSError:
                 pass
             raise
+
+
+def replace_file(src: str, dst: Path) -> None:
+    """os.replace, tried again for a moment while another program has the
+    file open (see _REPLACE_WAITS); then the last error is raised."""
+    for wait in _REPLACE_WAITS:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(src, dst)
 
 
 def append_json_line(path: Path, obj: Any) -> None:
