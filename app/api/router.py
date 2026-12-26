@@ -1,0 +1,18 @@
+"""Every /api/v1 endpoint, in one router for main.py."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends
+
+from . import device, reference, signin
+from .access import V1
+from .auth import begin
+from .errors import ErrorEnvelope
+
+# "default" also keeps FastAPI from documenting its own 422 shape.
+router = APIRouter(prefix=V1, dependencies=[Depends(begin)],
+                   responses={"default": {"model": ErrorEnvelope,
+                                          "description": "Refused: the error envelope."}})
+router.include_router(device.router)
+router.include_router(signin.router)
+router.include_router(reference.router)

@@ -26,6 +26,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import backup, cash_backup, datainfo, network, paths, repo, security, singleton, storage, tls
+from .api import errors as api_errors
+from .api.auth import QuietSessionCookie
+from .api.router import router as api_router
 from .deps import _RedirectException, redirect
 from .routes import admin as admin_routes
 from .routes import kiosk as kiosk_routes
@@ -92,7 +95,8 @@ def create_app() -> FastAPI:
     storage.ensure_dir(paths.data_dir())
     datainfo.ensure_data_readme()
 
-    # No API docs or schema: nothing here is meant to be called but the pages.
+    # No API docs or schema in the app itself: the JSON API's is a file,
+    # docs/apple-api/openapi.json (tools/export_api_schema.py).
     app = FastAPI(title="Employee Shift Tracker", docs_url=None, redoc_url=None, openapi_url=None)
 
     # Other PCs on the network must be approved first (routes/network.gate).
@@ -113,6 +117,9 @@ def create_app() -> FastAPI:
         https_only=False,
     )
 
+    # Outside SessionMiddleware: keeps its cookie off most /api/ answers.
+    app.add_middleware(QuietSessionCookie)
+
     # Serve bundled CSS/JS from /static.
     app.mount(
         "/static",
@@ -125,6 +132,10 @@ def create_app() -> FastAPI:
     async def _on_redirect(request: Request, exc: _RedirectException):
         return redirect(exc.url)
 
+    # Errors under /api/ as JSON; everywhere else as before.
+    api_errors.install(app)
+
+    app.include_router(api_router)
     app.include_router(kiosk_routes.router)
     app.include_router(admin_routes.router)
     app.include_router(schedule_routes.router)

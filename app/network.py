@@ -20,11 +20,23 @@ routes/network.gate):
   the key's SHA-256 is stored here. Removing the PC signs it out at once.
 * The Cash and Passes tabs and these settings open on the main PC only.
 
+The Apple app (iPad and Mac) is approved the same way, through the JSON API
+(app/api). It makes its own key and sends it in a header instead of a cookie
+(``Authorization: Device <key>``), and suggests a name for the admin to
+approve it under.
+
+What an approved device may do is set at the main PC (DevicePermissions).
+Clocking in and out and the staff schedule are always allowed; ``admin``
+opens the manager and admin pages to whoever signs in, and ``cash`` the cash
+counts in the Apple app.
+
 ``data/network.json``::
 
     {"enabled": false, "port": 8765,
-     "pcs":      [{"id", "name", "key_hash", "approved_at", "last_seen", "last_ip"}],
-     "requests": [{"code", "key_hash", "ip", "created"}]}
+     "pcs":      [{"id", "name", "key_hash", "approved_at", "last_seen", "last_ip",
+                   "permissions": {"admin", "cash"} or null}],
+     "requests": [{"code", "key_hash", "ip", "created", "source": "web" or "api",
+                   "name", "platform"}]}
 """
 
 from __future__ import annotations
@@ -35,6 +47,9 @@ import ipaddress
 import re
 import secrets
 import socket
+import threading
+import time
+import unicodedata
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Optional
@@ -55,9 +70,28 @@ TOUCH_EVERY = timedelta(minutes=5)
 REQUEST_LIFETIME = timedelta(hours=24)
 MAX_REQUESTS = 20
 NAME_MAX = 40
+# The API takes this many requests for approval from one address in this
+# many seconds.
+MAX_ASKS = 5
+ASK_WINDOW = 10 * 60
+# What a key sent in the Authorization header looks like: 32 random bytes,
+# base64url with no padding.
+_HEADER_KEY = re.compile(r"device +([A-Za-z0-9_-]{43})", re.IGNORECASE)
+BAD_KEY = "Send this device's key as: Authorization: Device <key>, 43 characters of base64url."
+CLOCK_ONLY = "This device is set up for clocking in and out only."
 # Codes avoid look-alikes (0/O, 1/I/L).
 _CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 _CODE_LENGTH = 6
+
+
+class DevicePermissions(BaseModel):
+    admin: bool     # the manager and admin pages, once someone signs in
+    cash: bool      # cash counts in the Apple app
+
+
+# How a device approved before there were permissions reads: what approved
+# PCs could always do.
+BEFORE_PERMISSIONS = DevicePermissions(admin=True, cash=False)
 
 
 class ApprovedPC(BaseModel):
@@ -67,6 +101,11 @@ class ApprovedPC(BaseModel):
     approved_at: str
     last_seen: str = ""
     last_ip: str = ""
+    permissions: Optional[DevicePermissions] = None
+
+    @property
+    def allowed(self) -> DevicePermissions:
+        return self.permissions or BEFORE_PERMISSIONS
 
 
 class AccessRequest(BaseModel):
@@ -74,6 +113,10 @@ class AccessRequest(BaseModel):
     key_hash: str
     ip: str = ""
     created: str
+    source: str = "web"         # "web": the /device page; "api": the Apple app
+    # What the Apple app says it is. Typed on that device, so not to be trusted.
+    name: str = ""
+    platform: str = ""          # "ipad" or "mac"
 
 
 class NetworkConfig(BaseModel):
@@ -81,6 +124,26 @@ class NetworkConfig(BaseModel):
     port: int = DEFAULT_PORT
     pcs: list[ApprovedPC] = Field(default_factory=list)
     requests: list[AccessRequest] = Field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Device:
+    """Who a request comes from, worked out once by routes/network.gate and
+    kept on request.state.device (None: not approved)."""
+    id: str
+    name: str
+    permissions: DevicePermissions
+
+
+MAIN_PC = Device("main", "Main PC", DevicePermissions(admin=True, cash=True))
+
+
+class AlreadyApproved(Exception):
+    """The device asking (or being approved) is approved already."""
+
+
+class WaitingListFull(Exception):
+    """MAX_REQUESTS codes are waiting for approval."""
 
 
 @dataclass
@@ -132,6 +195,13 @@ def key_hash(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
+def header_key(headers: list[str]) -> Optional[str]:
+    """The device key in a request's Authorization headers, or None when
+    they're anything but one well-formed key."""
+    match = _HEADER_KEY.fullmatch(headers[0]) if len(headers) == 1 else None
+    return match.group(1) if match else None
+
+
 def pc_for(cfg: NetworkConfig, key: str) -> Optional[ApprovedPC]:
     if not key:
         return None
@@ -153,7 +223,12 @@ def waiting(cfg: NetworkConfig) -> list[AccessRequest]:
 
 
 def clean_name(name: str) -> str:
-    return " ".join((name or "").split())[:NAME_MAX]
+    """A device's name as it's kept: one line, at most NAME_MAX characters,
+    without control characters or the invisible ones that can reorder text
+    (the name may have been typed on a device nobody has approved yet)."""
+    name = " ".join((name or "").split())
+    name = "".join(ch for ch in name if unicodedata.category(ch) not in ("Cc", "Cf", "Cs"))
+    return " ".join(name.split())[:NAME_MAX].strip()
 
 
 def normalize_code(code: str) -> str:
@@ -167,41 +242,96 @@ def show_code(code: str) -> str:
 
 # --- Changes (each one a read-modify-write under the data lock) --------------
 
-def ask(key: str, ip: str) -> AccessRequest:
-    """The waiting request for this PC's key, made if there isn't one."""
+_asks: dict[str, list[float]] = {}
+_asks_lock = threading.Lock()
+
+
+def note_ask(ip: str) -> int:
+    """Count one request for approval through the API from an address. Returns
+    0, or, past MAX_ASKS in ASK_WINDOW, the seconds to wait (then it isn't
+    counted). Kept in memory: a restart clears it."""
+    now = time.monotonic()
+    with _asks_lock:
+        for address in list(_asks):
+            _asks[address] = [t for t in _asks[address] if now - t < ASK_WINDOW]
+            if not _asks[address]:
+                del _asks[address]
+        times = _asks.setdefault(ip, [])
+        if len(times) >= MAX_ASKS:
+            return max(1, int(ASK_WINDOW - (now - times[0]) + 0.999))
+        times.append(now)
+        return 0
+
+
+def ask(key: str, ip: str, source: str = "web", name: str = "", platform: str = "",
+        refuse_when_full: bool = False) -> AccessRequest:
+    """The waiting request for this device's key, made if there isn't one.
+    With ``refuse_when_full`` (the API), raises WaitingListFull rather than
+    drop the oldest code when MAX_REQUESTS wait, and AlreadyApproved."""
     with storage.locked():
         cfg = load()
         found = request_for(cfg, key)
         if found:
+            if name and (found.name, found.platform) != (name, platform):
+                found.name, found.platform = name, platform
+                save(cfg)
             return found
-        # One waiting code per address: a newer one replaces it, so one
-        # device can't push everyone else's codes off the list.
-        live = [r for r in waiting(cfg) if r.ip != ip]
+        if refuse_when_full:
+            if pc_for(cfg, key):
+                raise AlreadyApproved
+            if len(waiting(cfg)) >= MAX_REQUESTS:
+                raise WaitingListFull
+        # One waiting code per address and kind: a newer one replaces it, so
+        # one device can't push everyone else's codes off the list. Opening
+        # /device in an iPad's browser leaves its app's code alone.
+        live = [r for r in waiting(cfg) if (r.ip, r.source) != (ip, source)]
         taken = {r.code for r in live}
         code = ""
         while not code or code in taken:
             code = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(_CODE_LENGTH))
-        req = AccessRequest(code=code, key_hash=key_hash(key), ip=ip, created=to_iso(now_local()))
+        req = AccessRequest(code=code, key_hash=key_hash(key), ip=ip, created=to_iso(now_local()),
+                            source=source, name=name, platform=platform)
         cfg.requests = (live + [req])[-MAX_REQUESTS:]
         save(cfg)
         return req
 
 
-def approve(code: str, name: str, ip: str = "") -> Optional[ApprovedPC]:
-    """Approve the PC waiting with ``code``; None if no such code waits."""
+def approve(code: str, name: str, ip: str = "",
+            permissions: Optional[DevicePermissions] = None) -> Optional[ApprovedPC]:
+    """Approve the PC waiting with ``code``; None if no such code waits.
+    Raises AlreadyApproved (and drops the code) when that device is on the
+    list already."""
     code = normalize_code(code)
     with storage.locked():
         cfg = load()
         req = next((r for r in waiting(cfg) if r.code == code), None)
         if req is None:
             return None
+        cfg.requests = [r for r in waiting(cfg) if r.code != code]
+        if any(p.key_hash == req.key_hash for p in cfg.pcs):
+            save(cfg)
+            raise AlreadyApproved
         now = to_iso(now_local())
         pc = ApprovedPC(id=secrets.token_hex(6), name=clean_name(name), key_hash=req.key_hash,
-                        approved_at=now, last_seen=now, last_ip=ip or req.ip)
+                        approved_at=now, last_seen=now, last_ip=ip or req.ip,
+                        permissions=permissions)
         cfg.pcs.append(pc)
-        cfg.requests = [r for r in waiting(cfg) if r.code != code]
         save(cfg)
         return pc
+
+
+def set_permissions(pc_id: str, new: DevicePermissions,
+                    ) -> Optional[tuple[ApprovedPC, DevicePermissions]]:
+    """Change what an approved device may do, from its next request on.
+    Returns it with the permissions it had, or None when it's gone."""
+    with storage.locked():
+        cfg = load()
+        pc = next((p for p in cfg.pcs if p.id == pc_id), None)
+        if pc is None:
+            return None
+        old, pc.permissions = pc.allowed, new
+        save(cfg)
+        return pc, old
 
 
 def dismiss(code: str) -> None:

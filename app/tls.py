@@ -205,11 +205,21 @@ def ca_der() -> bytes:
     return _load_cert(_ca_file()).public_bytes(serialization.Encoding.DER)
 
 
+def _in_groups(digest: bytes) -> str:
+    h = digest.hex().upper()
+    return " ".join(h[i:i + 8] for i in range(0, len(h), 8))
+
+
 def thumbprint(cert: x509.Certificate) -> str:
     """The SHA-1 thumbprint as Windows shows it when installing the
     certificate, in groups of eight."""
-    h = cert.fingerprint(hashes.SHA1()).hex().upper()
-    return " ".join(h[i:i + 8] for i in range(0, len(h), 8))
+    return _in_groups(cert.fingerprint(hashes.SHA1()))
+
+
+def sha256_fingerprint(cert: x509.Certificate) -> str:
+    """The SHA-256 of the certificate's DER bytes, in groups of eight, as
+    the Apple app shows it when it's set up."""
+    return _in_groups(cert.fingerprint(hashes.SHA256()))
 
 
 # --- The server's certificate ------------------------------------------------

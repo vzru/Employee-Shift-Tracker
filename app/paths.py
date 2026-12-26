@@ -116,6 +116,16 @@ def schedule_undo_file() -> Path:
     return data_dir() / "schedule_undo.json"
 
 
+def api_dir() -> Path:
+    """What the JSON API for the Apple app keeps (see app/api)."""
+    return data_dir() / "api"
+
+
+def idempotency_file() -> Path:
+    """Answers already given to requests with an Idempotency-Key."""
+    return api_dir() / "idempotency.json"
+
+
 def demo_file() -> Path:
     """Only in a made-up data folder from tools/make_demo_data.py."""
     return data_dir() / "DEMO.txt"

@@ -17,10 +17,11 @@ import hashlib
 import secrets
 import threading
 import time
+from dataclasses import dataclass
 
 from passlib.context import CryptContext
 
-from . import paths, repo, storage
+from . import audit, network, paths, repo, storage
 
 # bcrypt only; auto-deprecation left off since we have a single scheme.
 _pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -47,6 +48,9 @@ _SECRET_FILE_KEY = "secret"
 # and the open Cash and Passes pages don't keep anyone signed in.
 SESSION_IDLE_SECONDS = 30 * 60
 _USED_KEY = "used"
+# The device a sign-in was made on (network.Device.id). It counts there only,
+# so a session cookie copied to another device is no use to it.
+_DEVICE_KEY = "device"
 
 
 def _now() -> float:
@@ -128,9 +132,11 @@ def get_session_secret() -> str:
     return secret
 
 
-def login_session(session: dict, role: str = ADMIN) -> None:
+def login_session(session: dict, role: str = ADMIN, device: str | None = None) -> None:
     logout_session(session)
     session[_ROLE_KEY] = role
+    if device is not None:
+        session[_DEVICE_KEY] = device
     admin = repo.load_admin()
     if role == MANAGER:
         session[_MANAGER_STAMP_KEY] = _stamp(admin.manager_password_hash or "")
@@ -144,6 +150,18 @@ def logout_session(session: dict) -> None:
     session.pop(_ADMIN_STAMP_KEY, None)
     session.pop(_MANAGER_STAMP_KEY, None)
     session.pop(_USED_KEY, None)
+    session.pop(_DEVICE_KEY, None)
+
+
+def session_on(session: dict, device: str) -> bool:
+    """Whether the sign-in was made on this device. One that doesn't say
+    (from before sessions did) counts on the main PC only."""
+    return session.get(_DEVICE_KEY, network.MAIN_PC.id) == device
+
+
+def seconds_left(session: dict) -> int:
+    """How long a sign-in session_role accepts still lasts if it isn't used."""
+    return max(0, int(SESSION_IDLE_SECONDS - (_now() - session[_USED_KEY])))
 
 
 def _idle(session: dict) -> bool:
@@ -244,6 +262,29 @@ def clear_failures(key: str) -> None:
     stays, so one PC signing in can't reset someone else's guessing)."""
     with _failures_lock:
         _failures.pop(key, None)
+
+
+@dataclass(frozen=True)
+class Tried:
+    ok: bool
+    wait: int = 0       # seconds before this device may try again; 0 = it was tried
+
+
+def try_password(role: str, password: str, ip: str) -> Tried:
+    """Check a password typed to sign in as ``role``, for the web and the
+    API. Another PC on the network gets a few tries, then has to wait."""
+    other_pc = not network.is_local(ip)
+    wait = wait_seconds(ip) if other_pc else 0
+    if wait:
+        return Tried(ok=False, wait=wait)
+    if check_manager_password(password) if role == MANAGER else check_admin_password(password):
+        clear_failures(ip)
+        return Tried(ok=True)
+    if other_pc:
+        note_failure(ip)
+        audit.log("wrong_password", "kiosk", ip=ip,
+                  signing_in_as=MANAGER if role == MANAGER else ADMIN)
+    return Tried(ok=False)
 
 
 def wait_message(seconds: int) -> str:

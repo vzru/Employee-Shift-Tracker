@@ -75,10 +75,11 @@ MAX_ENTRIES = 80
 
 
 def fingerprint(shifts: Iterable[Any]) -> str:
-    """The version of a week's draft shifts: models, or dicts as saved (a
-    dict is read through the model, so defaults it lacks don't count)."""
-    return versions.of([s if isinstance(s, ScheduledShift) else ScheduledShift(**s)
-                        for s in shifts])
+    """The fingerprint of a week's draft shifts: models, or dicts as saved (a
+    dict is read through the model, so defaults it lacks don't count). It's
+    saved with each entry, so it isn't keyed like a page's version."""
+    return versions.saved_fingerprint([s if isinstance(s, ScheduledShift) else ScheduledShift(**s)
+                                       for s in shifts])
 
 
 # --- Recording ---------------------------------------------------------------

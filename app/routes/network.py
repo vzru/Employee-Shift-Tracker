@@ -1,7 +1,8 @@
 """
 Other PCs on the network (see app/network.py): the gate every request goes
-through, the setup page a new PC sees (/device), and the admin's page for
-them (Admin > Settings > Other PCs, at the main PC only).
+through, for the web pages and the JSON API (app/api) alike, the setup page a
+new PC sees (/device), and the admin's page for them (Admin > Settings >
+Other PCs, at the main PC only).
 """
 
 from __future__ import annotations
@@ -14,7 +15,11 @@ from urllib.parse import quote_plus, urlsplit
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
-from .. import audit, network, tls
+from .. import audit, network, security, tls
+from ..api import access, bodies
+from ..api.errors import (
+    NO_STORE, ApiError, device_not_allowed, device_not_approved, not_found,
+)
 from ..deps import redirect, require_admin, templates
 from ..timeutil import format_ampm, parse_iso
 
@@ -28,6 +33,8 @@ MAIN_PC_ONLY = ("/cash", "/admin/settings/cash", "/passes", "/admin/settings/pas
 # All a PC that isn't approved yet may open (and only open: it can't send
 # anything): the setup page, what it loads, and the certificate to install.
 SETUP_PATHS = ("/device", "/device/status", "/device/certificate")
+# A device without the admin permission gets a refusal here.
+ADMIN_PAGES = "/admin"
 SETUP_STATIC = ("/static/css/tailwind.css", "/static/js/alpine.min.js", "/static/favicon.ico")
 READ_METHODS = ("GET", "HEAD")
 UNSAFE_METHODS = ("POST", "PUT", "PATCH", "DELETE")
@@ -64,7 +71,15 @@ def on_main_pc(request: Request) -> bool:
 
 
 def main_pc_only(path: str) -> bool:
-    return any(path == p or path.startswith(p + "/") for p in MAIN_PC_ONLY)
+    return access.under(path, *MAIN_PC_ONLY)
+
+
+def _refuse(path: str, code: str, message: str, status: int):
+    """A refusal with no page to show for it: the API's error envelope under
+    /api/, plain text elsewhere."""
+    if access.is_api(path):
+        return ApiError(status, code, message).response()
+    return PlainTextResponse(message, status_code=status)
 
 
 def _blocked(request: Request, title: str, message: str, approved: bool):
@@ -95,16 +110,15 @@ def _from_another_site(request: Request) -> bool:
 def _refusal(request: Request, path: str):
     """A plain refusal for a request no page of this app ever sends, else None."""
     if not network.host_ok(request.headers.get("host")):
-        return PlainTextResponse(
-            "Open the Shift Tracker by this PC's name or its number address.", status_code=400)
+        return _refuse(path, "bad_host",
+                       "Open the Shift Tracker by this PC's name or its number address.", 400)
     # A backslash in the path can make Starlette's StaticFiles on Windows open
     # a UNC path (\\server\share), leaking this PC's Windows sign-in hash to
     # that server (GHSA-wqp7-x3pw-xc5r). No page here has one.
     if "\\" in path or "\x00" in path:
-        return PlainTextResponse("Bad address.", status_code=400)
+        return _refuse(path, "bad_path", "Bad address.", 400)
     if request.method in UNSAFE_METHODS and _from_another_site(request):
-        return PlainTextResponse("Blocked: that request came from another website.",
-                                 status_code=403)
+        return _refuse(path, "cross_site", "Blocked: that request came from another website.", 403)
     return None
 
 
@@ -115,10 +129,14 @@ async def gate(request: Request, call_next):
     are refused outright, wherever they come from. Requests that change
     data run one at a time (see _one_save_at_a_time). Then one from this PC
     goes straight through. Another PC must come over HTTPS, be approved (its
-    cookie's key is on the list) and can't open the main-PC-only pages; one
-    that isn't approved can only look at the setup page. Turning "other PCs"
-    off blocks them at once, even before the restart that stops the app
-    listening on the network.
+    key, from a header or its cookie, is on the list), can't open the
+    main-PC-only pages and needs the permission for the rest; one that isn't
+    approved can only look at the setup page, or ask for approval through the
+    API. Turning "other PCs" off blocks them at once, even before the restart
+    that stops the app listening on the network.
+
+    Every refusal under /api/ is JSON (api/errors.py). An API request's body
+    is read whole before it waits its turn to save.
     """
     # The path routing will use. Not request.url.path: Starlette before 1.0.1
     # rebuilds that from the Host header (GHSA-86qp-5c8j-p5mr).
@@ -128,37 +146,106 @@ async def gate(request: Request, call_next):
         # No page needs part of a file, and Starlette's Range handling before
         # 0.49.1 can be made to spin (GHSA-7f5h-v6xp-fcq8).
         request.scope["headers"] = [(k, v) for k, v in request.scope["headers"] if k != b"range"]
-        if request.method in UNSAFE_METHODS:
+        if access.is_api(path):
+            response = await _api(request, call_next, path)
+        elif request.method in UNSAFE_METHODS:
             async with _one_save_at_a_time():
-                response = await _route(request, call_next, path)
+                response = _admit(request, path) or await _answer(request, call_next)
         else:
-            response = await _route(request, call_next, path)
+            response = _admit(request, path) or await _answer(request, call_next)
     for name, value in HARDENING_HEADERS.items():
         response.headers.setdefault(name, value)
     return response
 
 
-async def _route(request: Request, call_next, path: str):
-    ip = client_ip(request)
-    if network.is_local(ip):
-        return await call_next(request)
+async def _api(request: Request, call_next, path: str):
+    """An /api/ request: admitted, its body read, then its turn to save.
+    Asking for approval doesn't wait its turn, so a device nobody has
+    approved can't hold up a save (network.ask takes the data lock)."""
+    response = _admit(request, path)
+    if response is None and path.endswith("/"):
+        response = not_found().response()   # Starlette would redirect it
+    if response is None and request.method in UNSAFE_METHODS:
+        try:
+            await bodies.read(request, path)
+        except ApiError as exc:
+            response = exc.response()
+        else:
+            if path != access.DEVICE_REQUESTS:
+                async with _one_save_at_a_time():
+                    response = await _answer(request, call_next)
+    if response is None:
+        response = await _answer(request, call_next)
+    response.headers.update(NO_STORE)
+    return response
+
+
+def _identify(request: Request, cfg: network.NetworkConfig) -> bool:
+    """Work out which approved PC this is (request.state.device), once, for
+    everything after. Its key comes from the Authorization header (the Apple
+    app) or else the cookie; a header is the only identity when there is one,
+    even beside a good cookie. False when the header isn't a device key."""
+    state = request.state
+    sent = request.headers.getlist("authorization")
+    state.key_in_header = bool(sent)
+    key = network.header_key(sent) if sent else request.cookies.get(network.COOKIE, "")
+    if key is None:
+        return False
+    state.device_key = key      # the key itself: never logged, saved or sent back
+    pc = network.pc_for(cfg, key)
+    if pc is not None:
+        state.device = network.Device(pc.id, pc.name, pc.allowed)
+    return True
+
+
+def _admit(request: Request, path: str):
+    """The refusal for a request this device may not make, or None to go on."""
+    state = request.state
+    state.device, state.device_key, state.key_in_header = None, "", False
+    if on_main_pc(request):
+        state.device = network.MAIN_PC
+        cfg = None
     # Only the network listener (always HTTPS, see main.run()) reaches
     # another PC; this holds even if that ever changed.
-    if request.scope.get("scheme") != "https":
-        return PlainTextResponse("Open the Shift Tracker with https:// on this PC.", status_code=400)
-    cfg = network.load()
-    pc = network.pc_for(cfg, request.cookies.get(network.COOKIE, "")) if cfg.enabled else None
-    if pc is None:
+    elif request.scope.get("scheme") != "https":
+        return _refuse(path, "https_required",
+                       "Open the Shift Tracker with https:// on this PC.", 400)
+    else:
+        cfg = network.load()
+        if cfg.enabled and not _identify(request, cfg):
+            return _refuse(path, "bad_device_key", network.BAD_KEY, 400)
+    if access.is_api(path):
+        return _admit_api(request, path, cfg) if cfg else None
+    _forget_foreign_sign_in(request)
+    return _admit_page(request, path, cfg) if cfg else None
+
+
+def _admit_api(request: Request, path: str, cfg: network.NetworkConfig):
+    device = request.state.device
+    if not cfg.enabled:
+        return ApiError(403, "network_off", "The Shift Tracker isn't set up for other devices. "
+                        "Turn on Other PCs at the main PC.").response()
+    if device is None:
+        if (request.method, path) in access.SETUP:
+            return None
+        return device_not_approved(cfg, request.state.device_key).response()
+    if main_pc_only(path):
+        return ApiError(403, "main_pc_only", "That's done on the main PC only.").response()
+    missing = access.missing_permission(device.permissions, request.method, path)
+    return device_not_allowed(missing).response() if missing else None
+
+
+def _admit_page(request: Request, path: str, cfg: network.NetworkConfig):
+    device = request.state.device
+    if device is None:
         if path in SETUP_STATIC:
-            return await call_next(request)
+            return None
         if not cfg.enabled:
             return _blocked(request, "Not open to other PCs",
                             "The Shift Tracker isn't set up for other PCs. Use it on the main PC.",
                             approved=False)
         if request.method in READ_METHODS:
-            if path in SETUP_PATHS:
-                return await call_next(request)
-            return redirect("/device")
+            return None if path in SETUP_PATHS else redirect("/device")
         return _blocked(request, "This PC isn't set up yet",
                         "Nothing was saved. Open the Shift Tracker again to set this PC up.",
                         approved=False)
@@ -167,10 +254,30 @@ async def _route(request: Request, call_next, path: str):
                         "The Cash and Passes tabs and the network settings open on the "
                         "main PC only.",
                         approved=True)
-    audit.from_pc.set(pc.name)
+    if access.under(path, ADMIN_PAGES) and not device.permissions.admin:
+        return _blocked(request, "Clock in and out only", network.CLOCK_ONLY, approved=True)
+    return None
+
+
+def _forget_foreign_sign_in(request: Request) -> None:
+    """For a web page: a sign-in made on another device, or on one that may
+    no longer open the admin pages, counts as signed out. (The API checks its
+    own, api/auth.py: a cash-only device's sign-in counts there.)"""
+    session, device = request.session, request.state.device
+    if session and not (device and device.permissions.admin
+                        and security.session_on(session, device.id)):
+        security.logout_session(session)
+
+
+async def _answer(request: Request, call_next):
+    """The page or endpoint's own answer, noting the PC was used."""
+    device = request.state.device
+    if device is None or device is network.MAIN_PC:
+        return await call_next(request)
+    audit.from_pc.set(device.name)
     response = await call_next(request)
-    if network.touch(pc.id, ip):
-        _set_cookie(response, request.cookies[network.COOKIE])   # keep it from expiring
+    if network.touch(device.id, client_ip(request)) and not request.state.key_in_header:
+        _set_cookie(response, request.state.device_key)   # keep it from expiring
     return response
 
 
@@ -209,25 +316,21 @@ def _secure(cookie: bytes) -> bytes:
 def device_page(request: Request):
     """The setup page a PC sees until it's approved: how to install the
     certificate, and its code for the admin to approve at the main PC."""
-    if on_main_pc(request):
+    if request.state.device is not None:
         return redirect("/")
-    key = request.cookies.get(network.COOKIE, "")
-    if network.pc_for(network.load(), key):
-        return redirect("/")
-    key = key or network.new_key()
+    key = request.state.device_key or network.new_key()
     req = network.ask(key, client_ip(request))
     response = templates.TemplateResponse(
         request, "device.html", {"code": network.show_code(req.code)})
-    _set_cookie(response, key)
+    if not request.state.key_in_header:
+        _set_cookie(response, key)
     return response
 
 
 @router.get("/device/status")
 def device_status(request: Request):
     """For the setup page to notice an approval made at the main PC."""
-    approved = on_main_pc(request) or network.pc_for(
-        network.load(), request.cookies.get(network.COOKIE, "")) is not None
-    return JSONResponse({"approved": approved}, headers={"Cache-Control": "no-store"})
+    return JSONResponse({"approved": request.state.device is not None}, headers=NO_STORE)
 
 
 @router.get("/device/certificate")
@@ -248,6 +351,17 @@ def _when(iso: str) -> str:
         return ""
     dt: datetime = parse_iso(iso)
     return f"{dt:%b} {dt.day}, {dt.year}, {format_ampm(dt)}"
+
+
+_PLATFORMS = {"ipad": "iPad", "mac": "Mac"}
+
+
+def _chosen(access_: str, cash: str | None) -> network.DevicePermissions:
+    """The permissions picked in a form. Without a choice it knows, the
+    least: clocking in and out only."""
+    if access_ not in ("kiosk", "full"):
+        return network.DevicePermissions(admin=False, cash=False)
+    return network.DevicePermissions(admin=access_ == "full", cash=cash is not None)
 
 
 def _back(ok: str = "", err: str = ""):
@@ -274,13 +388,15 @@ def network_page(request: Request, ok: str | None = None, err: str | None = None
         "restart_needed": cfg.enabled and not (listening and run.lan_port == cfg.port),
         "addresses": tls.addresses(run.lan_port if listening else cfg.port),
         "thumbprint": tls.thumbprint(ca) if ca else "",
+        "sha256": tls.sha256_fingerprint(ca) if ca else "",
         "cert_err": cert_err,
         "firewall": network.firewall_command(cfg.port),
         "requests": [{"code": r.code, "shown": network.show_code(r.code), "ip": r.ip,
-                      "when": _when(r.created)}
+                      "when": _when(r.created), "name": r.name,
+                      "platform": _PLATFORMS.get(r.platform, "")}
                      for r in sorted(network.waiting(cfg), key=lambda r: r.created, reverse=True)],
         "pcs": [{"id": p.id, "name": p.name, "approved": _when(p.approved_at),
-                 "seen": _when(p.last_seen), "ip": p.last_ip}
+                 "seen": _when(p.last_seen), "ip": p.last_ip, "allowed": p.allowed}
                 for p in sorted(cfg.pcs, key=lambda p: p.name.casefold())],
         "default_port": network.DEFAULT_PORT,
         "ok": ok, "err": err,
@@ -312,16 +428,41 @@ def network_save(enabled: str | None = Form(None), port: str = Form(""),
 
 @router.post("/admin/settings/network/approve")
 def network_approve(code: str = Form(""), name: str = Form(""),
+                    access_: str = Form("", alias="access"), cash: str | None = Form(None),
                     _: str = Depends(require_admin)):
     name = network.clean_name(name)
     if not name:
         return _back(err="Give the PC a name, like Bar PC.")
-    pc = network.approve(code, name)
+    allowed = _chosen(access_, cash)
+    try:
+        pc = network.approve(code, name, permissions=allowed)
+    except network.AlreadyApproved:
+        return _back(err="That device is already approved")
     if pc is None:
         return _back(err="That code has lapsed or was already used. Open the Shift Tracker "
                          "on that PC again for a new one.")
-    audit.log("network_pc_approved", "admin", name=pc.name, ip=pc.last_ip, where="at the main PC")
+    audit.log("network_pc_approved", "admin", name=pc.name, ip=pc.last_ip, where="at the main PC",
+              permissions=allowed.model_dump())
     return _back(ok=f"{pc.name} is approved. Its page opens the Shift Tracker within a few seconds.")
+
+
+@router.post("/admin/settings/network/permissions")
+def network_permissions(request: Request, pc_id: str = Form(""),
+                        access_: str = Form("", alias="access"), cash: str | None = Form(None),
+                        _: str = Depends(require_admin)):
+    """Change what an approved device may do, without approving it again."""
+    if not on_main_pc(request):     # MAIN_PC_ONLY says so too
+        return _blocked(request, "Main PC only", "The network settings open on the main PC only.",
+                        approved=True)
+    new = _chosen(access_, cash)
+    changed = network.set_permissions(pc_id, new)
+    if changed is None:
+        return _back(err="That PC was removed.")
+    pc, old = changed
+    if old != new:
+        audit.log("network_pc_permissions_changed", "admin", name=pc.name,
+                  old=old.model_dump(), new=new.model_dump())
+    return _back(ok=f"{pc.name}'s permissions are saved.")
 
 
 @router.post("/admin/settings/network/dismiss")

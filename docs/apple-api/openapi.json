@@ -1,0 +1,691 @@
+{
+  "components": {
+    "schemas": {
+      "BreakRule": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "trigger_hours": {
+            "title": "Trigger Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "enabled",
+          "trigger_hours",
+          "minutes"
+        ],
+        "title": "BreakRule",
+        "type": "object"
+      },
+      "DeviceRequest": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "platform": {
+            "enum": [
+              "ipad",
+              "mac"
+            ],
+            "title": "Platform",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "platform"
+        ],
+        "title": "DeviceRequest",
+        "type": "object"
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fields"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorBody",
+        "type": "object"
+      },
+      "ErrorEnvelope": {
+        "description": "What every refusal looks like.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "ErrorEnvelope",
+        "type": "object"
+      },
+      "Info": {
+        "properties": {
+          "api_version": {
+            "title": "Api Version",
+            "type": "integer"
+          },
+          "app_version": {
+            "title": "App Version",
+            "type": "string"
+          },
+          "ca_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ca Sha256"
+          }
+        },
+        "required": [
+          "api_version",
+          "app_version",
+          "ca_sha256"
+        ],
+        "title": "Info",
+        "type": "object"
+      },
+      "PayWeek": {
+        "properties": {
+          "start_time": {
+            "title": "Start Time",
+            "type": "string"
+          },
+          "weekday": {
+            "title": "Weekday",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "weekday",
+          "start_time"
+        ],
+        "title": "PayWeek",
+        "type": "object"
+      },
+      "Permissions": {
+        "properties": {
+          "admin": {
+            "title": "Admin",
+            "type": "boolean"
+          },
+          "cash": {
+            "title": "Cash",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "admin",
+          "cash"
+        ],
+        "title": "Permissions",
+        "type": "object"
+      },
+      "Reference": {
+        "properties": {
+          "admin_configured": {
+            "title": "Admin Configured",
+            "type": "boolean"
+          },
+          "break_rule": {
+            "$ref": "#/components/schemas/BreakRule"
+          },
+          "business_name": {
+            "title": "Business Name",
+            "type": "string"
+          },
+          "cash_day_cutoff": {
+            "default": "",
+            "title": "Cash Day Cutoff",
+            "type": "string"
+          },
+          "department_colors": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Department Colors",
+            "type": "object"
+          },
+          "manager_enabled": {
+            "title": "Manager Enabled",
+            "type": "boolean"
+          },
+          "open_hours_set": {
+            "title": "Open Hours Set",
+            "type": "boolean"
+          },
+          "pay_week": {
+            "$ref": "#/components/schemas/PayWeek"
+          },
+          "role_options": {
+            "items": {
+              "$ref": "#/components/schemas/RoleOption"
+            },
+            "title": "Role Options",
+            "type": "array"
+          },
+          "week_start_weekday": {
+            "title": "Week Start Weekday",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "business_name",
+          "week_start_weekday",
+          "pay_week",
+          "break_rule",
+          "role_options",
+          "department_colors",
+          "open_hours_set",
+          "admin_configured",
+          "manager_enabled"
+        ],
+        "title": "Reference",
+        "type": "object"
+      },
+      "RoleOption": {
+        "properties": {
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "department",
+          "role_title"
+        ],
+        "title": "RoleOption",
+        "type": "object"
+      },
+      "Session": {
+        "properties": {
+          "expires_in_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Seconds"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "admin",
+                  "manager"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          }
+        },
+        "required": [
+          "role",
+          "expires_in_seconds"
+        ],
+        "title": "Session",
+        "type": "object"
+      },
+      "SignIn": {
+        "properties": {
+          "password": {
+            "format": "password",
+            "title": "Password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "role": {
+            "enum": [
+              "admin",
+              "manager"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "password"
+        ],
+        "title": "SignIn",
+        "type": "object"
+      },
+      "SignedIn": {
+        "properties": {
+          "idle_timeout_seconds": {
+            "title": "Idle Timeout Seconds",
+            "type": "integer"
+          },
+          "role": {
+            "enum": [
+              "admin",
+              "manager"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "idle_timeout_seconds"
+        ],
+        "title": "SignedIn",
+        "type": "object"
+      },
+      "ThisDevice": {
+        "properties": {
+          "approved": {
+            "const": true,
+            "title": "Approved",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "permissions": {
+            "$ref": "#/components/schemas/Permissions"
+          }
+        },
+        "required": [
+          "approved",
+          "id",
+          "name",
+          "permissions"
+        ],
+        "title": "ThisDevice",
+        "type": "object"
+      },
+      "Time": {
+        "properties": {
+          "cash_business_date": {
+            "format": "date",
+            "title": "Cash Business Date",
+            "type": "string"
+          },
+          "now": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Now",
+            "type": "string"
+          },
+          "time_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Zone"
+          },
+          "today": {
+            "format": "date",
+            "title": "Today",
+            "type": "string"
+          },
+          "utc_offset_minutes": {
+            "title": "Utc Offset Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "now",
+          "utc_offset_minutes",
+          "time_zone",
+          "today",
+          "cash_business_date"
+        ],
+        "title": "Time",
+        "type": "object"
+      },
+      "WaitingCode": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_at": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expires_at"
+        ],
+        "title": "WaitingCode",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "Employee Shift Tracker API",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "auth_login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedIn"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Login"
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "auth_logout",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Logout"
+      }
+    },
+    "/api/v1/auth/session": {
+      "get": {
+        "description": "Who is signed in on this device. Asking doesn't keep them signed in.",
+        "operationId": "auth_session",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Session"
+      }
+    },
+    "/api/v1/device/me": {
+      "get": {
+        "description": "This device as approved, or 403 with the code it's waiting with.",
+        "operationId": "device_me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThisDevice"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Me"
+      }
+    },
+    "/api/v1/device/requests": {
+      "post": {
+        "description": "Ask to be approved. The same key gets the same code while it waits.",
+        "operationId": "device_requests_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitingCode"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Ask"
+      }
+    },
+    "/api/v1/info": {
+      "get": {
+        "description": "What this server is. Needs no device key.",
+        "operationId": "info",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Info"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Info"
+      }
+    },
+    "/api/v1/reference": {
+      "get": {
+        "operationId": "reference",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reference"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Reference"
+      }
+    },
+    "/api/v1/time": {
+      "get": {
+        "description": "The main PC's clock, for the app to correct its own by.",
+        "operationId": "time",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Time"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Time"
+      }
+    }
+  }
+}

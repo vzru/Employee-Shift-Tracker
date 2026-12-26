@@ -17,3 +17,4 @@ cryptography==51.0.1      # makes the HTTPS certificates for other PCs (app/tls.
 pyinstaller==6.11.1
 pillow==12.3.0            # tools/generate_icon.py (regenerates the app icon/favicon)
 pytest==9.1.1             # test suite: .venv\Scripts\python.exe -m pytest
+httpx==0.29.0             # what fastapi.testclient sends the tests' requests with

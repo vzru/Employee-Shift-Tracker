@@ -40,12 +40,14 @@ pass_settings_saved, pass_export_downloaded (a CSV export, by its "file"
 name: passes.csv has the contact details), and from automatic billing
 (actor "auto"): pass_renewed, pass_auto_renewal_failed.
 Other PCs on the network: network_settings_saved, network_pc_approved,
+network_pc_permissions_changed (the "old" and "new" permissions),
 network_pc_removed, and wrong_password (a wrong admin or manager password,
 or a wrong admin password approving a PC, typed on another PC; with its
 address. Not logged at the main PC).
 "actor" is "admin" or "manager" (whoever was signed in) or "kiosk" (nobody
 signed in: the kiosk, or the Cash tab's open pages). An action taken on
-another PC on the network also has "pc": the name it was approved under.
+another PC on the network also has "pc": the name it was approved under. One
+that came through the JSON API (the Apple app, app/api) has "via": "api".
 Shifts added or corrected from the Attendance page are logged as shift_added /
 shift_edited with a "source" field.
 """
@@ -68,6 +70,10 @@ signed_in_as: ContextVar[str] = ContextVar("signed_in_as", default="admin")
 # gate (routes/network.gate) before the route runs.
 from_pc: ContextVar[str] = ContextVar("from_pc", default="")
 
+# How the request came: "api" for the JSON API, "" for the web pages. Set for
+# every /api/v1 request (api/auth.begin), so what domain code logs has it too.
+via: ContextVar[str] = ContextVar("via", default="")
+
 
 def log(action: str, actor: str, **fields: Any) -> None:
     """Append one audit entry. ``actor`` is "admin" (the signed-in admin or
@@ -80,6 +86,8 @@ def log(action: str, actor: str, **fields: Any) -> None:
     }
     if from_pc.get():
         entry.setdefault("pc", from_pc.get())
+    if via.get():
+        entry.setdefault("via", via.get())
     storage.append_json_line(paths.data_dir() / "audit.log", entry)
 
 

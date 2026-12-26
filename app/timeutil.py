@@ -23,6 +23,7 @@ keyed by their start date, so there's no ambiguous week-numbering scheme.
 
 from __future__ import annotations
 
+import ctypes
 from datetime import date, datetime, time, timedelta
 
 # Format used for stored timestamps and for <input type="datetime-local"> values.
@@ -102,6 +103,44 @@ def parse_iso(value: str) -> datetime:
     local = dt.replace(tzinfo=None)
     second = in_repeated_hour(local) and utc_offset(local.replace(fold=1)) == dt.utcoffset()
     return local.replace(fold=1 if second else 0)
+
+
+def to_offset_iso(dt: datetime) -> str:
+    """A local wall time with its UTC offset at that instant, in whole
+    seconds, e.g. "2026-12-25T15:00:00-05:00" (how the API sends times)."""
+    off = int(utc_offset(dt).total_seconds() // 60)
+    return (f"{dt.strftime(TS_FORMAT)}{'-' if off < 0 else '+'}"
+            f"{abs(off) // 60:02d}:{abs(off) % 60:02d}")
+
+
+def from_offset(value: datetime) -> datetime:
+    """An instant with any UTC offset -> this PC's wall time then, with
+    ``fold`` set in the second of a repeated hour, in whole seconds. (Not
+    astimezone(), so utc_offset stays the one place that knows the PC's
+    zone.) ValueError for a time too far off for the PC's clock."""
+    try:
+        utc = value.replace(tzinfo=None, microsecond=0) - value.utcoffset()
+        # The offset then is one in use within a day either side of it.
+        offsets = {utc_offset(utc + timedelta(days=d)) for d in (-1, 0, 1)}
+        for local in sorted(utc + off for off in offsets):
+            for fold in (0, 1):
+                found = local.replace(fold=fold)
+                if found - utc_offset(found) == utc:
+                    return found
+    except (OverflowError, OSError):
+        pass
+    raise ValueError("that time is out of range")
+
+
+def time_zone_name() -> str | None:
+    """The PC's time zone by its IANA name ("America/Toronto"), from the ICU
+    library that's part of Windows; None when that isn't there."""
+    try:
+        name, error = ctypes.create_unicode_buffer(128), ctypes.c_int(0)
+        size = ctypes.CDLL("icu.dll").ucal_getDefaultTimeZone(name, len(name), ctypes.byref(error))
+    except (OSError, AttributeError):
+        return None
+    return name.value if error.value <= 0 and size > 0 and "/" in name.value else None
 
 
 def week_start_for(dt: datetime | date, week_start_weekday: int = 6) -> date:

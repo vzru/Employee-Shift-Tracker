@@ -538,13 +538,23 @@ PC), and other PCs connect over HTTPS on a second, fixed port.
    main PC's address out of its HTTPS scanning.
 6. The setup page shows a short code. At the main PC, Settings > Other PCs >
    Waiting for approval: check the code matches and the other PC shows no
-   connection warning, name the PC and approve it. PCs can't be approved
-   from the PC itself. The PC is remembered from then on.
+   connection warning, name the PC, pick what it can use (below) and approve
+   it. PCs can't be approved from the PC itself. The PC is remembered from
+   then on.
 
-**What other PCs can use:** the kiosk (clock in/out and the staff schedule)
-and the admin and manager pages, with the same passwords as on the main PC.
+**What other PCs can use** is picked when a PC is approved, and can be changed
+later in its row under Approved PCs, without approving it again:
+
+- **Kiosk** (the default): clock in/out and the staff schedule only.
+- **Full**: the admin and manager pages too, with the same passwords as on the
+  main PC. PCs approved before this choice existed are Full.
+- **Cash** is for the iPad and Mac app only: it lets the device count cash.
+
 **The Cash and Passes tabs and the network settings open on the main PC
 only**, and the Cash and Passes links are left out on other PCs.
+
+An iPad and Mac app that uses the same connection is being made. Its API is
+described in [docs/apple-api](docs/apple-api/README.md).
 
 **Good to know:**
 
@@ -578,7 +588,7 @@ only**, and the Cash and Passes links are left out on other PCs.
   20. The main PC has no limit. Wrong passwords typed on other PCs are
   written to the audit log (`wrong_password`, with the address).
 - **Changing the admin password** signs out every other admin session, on
-  any PC.
+  any PC. A sign-in also works only on the PC it was made on.
 - **Idle sign-out:** a manager or admin is signed out after 30 minutes
   without opening a page that needs the sign-in. The kiosk board's
   background checks, clocking in and out, and the open Cash and Passes pages
@@ -619,6 +629,7 @@ data/
 ├─ admin.json           # { password_hash, manager_password_hash (bcrypt), settings {...} }
 ├─ secret.json          # per-machine session-cookie signing key
 ├─ network.json         # other PCs: on/off, port, approved PCs (key hashes only), codes waiting
+├─ api/                 # the iPad and Mac app's API: answers kept for 24 h so a repeated request isn't done twice
 ├─ https/               # other PCs' HTTPS: this PC's certificate authority and server certificate (private keys; not backed up)
 ├─ audit.log            # hidden append-only audit trail (JSON Lines); not shown in the app
 ├─ <YYYY>/week-<YYYY-MM-DD>/   # work week keyed by its start date (configurable, default Sunday)

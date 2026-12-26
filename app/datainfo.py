@@ -56,16 +56,30 @@ regular weekly open hours, and the clock in/out safety window that forgives kios
 hand; reset the password with:  EmployeeShiftTracker.exe --reset-admin
 
 ### secret.json
-A random key used to sign the admin login session cookie for THIS installation.
-Keep it private. Deleting it just logs admins out.
+A random key used to sign the admin login session cookie for THIS installation,
+and to make the versions that stop two PCs undoing each other's edits. Keep it
+private. Deleting it just logs admins out (and a page left open has to be
+reloaded before it can save).
 
 ### network.json  (optional)
 Other PCs on the network (Admin > Settings > Other PCs on the network):
 whether they may connect, the port, the approved PCs (name, when approved,
 when last used, last address, and a SHA-256 hash of the random key in that
-PC's browser cookie - never the key itself) and the codes waiting for
-approval. Removing a PC's entry signs it out; deleting the file turns the
-feature off and signs every other PC out.
+PC's browser cookie, or that the iPad and Mac app keeps - never the key
+itself) and the codes waiting for approval. A PC's "permissions" say what it
+may do besides clocking in and out: "admin" (manager and admin sign-in) and
+"cash" (cash counts in the app); null means it was approved before there were
+permissions, and reads as admin only. A waiting code has its "source" ("web"
+for a browser, "api" for the app) and, from the app, the "name" and "platform"
+("ipad" or "mac") it gave. Removing a PC's entry signs it out; deleting the
+file turns the feature off and signs every other PC out.
+
+### api/  (optional)
+What the JSON API for the iPad and Mac app keeps. api/idempotency.json holds
+the answers given in the last 24 hours to requests that aren't safe to repeat,
+so one sent twice (its answer was lost) isn't done twice: by device, sign-in,
+address and key, a SHA-256 of what was sent, and the answer, which can include
+pay when the admin asked. Safe to delete.
 
 ### https/  (optional)
 The certificates other PCs connect with over HTTPS: ca.pem / ca-key.pem (this
@@ -227,8 +241,9 @@ deletes, shift edits/deletes (with old -> new values), and every clock in/out.
     {"ts": "2026-07-06T09:00:00", "action": "clock_in", "actor": "kiosk", "employee_id": "a1b2c3d4e5f6", "name": "Jane Doe", "shift_id": "f6e5d4c3b2a1", "timestamp": "2026-07-06T09:00:00"}
 `actor` is "admin" for changes made from the admin panel, or "kiosk" for
 self-service clock in/out. Anything done on another PC on the network also
-has "pc", the name that PC was approved under. This file is never
-rewritten, only appended to.
+has "pc", the name that PC was approved under, and anything done through the
+iPad and Mac app has "via": "api". This file is never rewritten, only appended
+to.
 
 ### cash/  and  cash-backups/
 The Cash tab: closing count sheets, shift change counts and float sheets for

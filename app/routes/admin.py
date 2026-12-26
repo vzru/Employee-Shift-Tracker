@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
 from .. import (
-    attendance, audit, coming_up, employment, network, payroll, repo, schedule_changes,
+    attendance, audit, coming_up, employment, payroll, repo, schedule_changes,
     schedule_undo, security, shift_import,
 )
 from ..deps import can_see_pay, redirect, require_admin, require_staff, templates
@@ -58,7 +58,7 @@ def setup_submit(
     if password != confirm:
         return redirect("/admin/setup?err=Passwords+do+not+match")
     security.set_admin_password(password)
-    security.login_session(request.session)
+    security.login_session(request.session, security.ADMIN, request.state.device.id)
     return redirect("/admin")
 
 
@@ -91,26 +91,14 @@ def login_submit(request: Request, password: str = Form(...), role: str = Form(s
     back = _safe_next(next_)
     again = ("&next=" + quote_plus(back)) if back else ""
     as_manager = "as=manager&" if role == security.MANAGER else ""
-    # Another PC on the network gets a few tries, then has to wait.
-    ip = request.client.host if request.client else ""
-    other_pc = not network.is_local(ip)
-    wait = security.wait_seconds(ip) if other_pc else 0
-    if wait:
-        return redirect(f"/admin/login?{as_manager}err={quote_plus(security.wait_message(wait))}"
-                        + again)
-    if role == security.MANAGER:
-        if security.check_manager_password(password):
-            security.clear_failures(ip)
-            security.login_session(request.session, security.MANAGER)
-            return redirect(back or "/admin")
-    elif security.check_admin_password(password):
-        security.clear_failures(ip)
-        security.login_session(request.session, security.ADMIN)
+    role = security.MANAGER if role == security.MANAGER else security.ADMIN
+    tried = security.try_password(role, password, request.client.host if request.client else "")
+    if tried.wait:
+        return redirect(
+            f"/admin/login?{as_manager}err={quote_plus(security.wait_message(tried.wait))}" + again)
+    if tried.ok:
+        security.login_session(request.session, role, request.state.device.id)
         return redirect(back or "/admin")
-    if other_pc:
-        security.note_failure(ip)
-        audit.log("wrong_password", "kiosk", ip=ip,
-                  signing_in_as=security.MANAGER if role == security.MANAGER else security.ADMIN)
     return redirect(f"/admin/login?{as_manager}err=Incorrect+password" + again)
 
 
@@ -138,7 +126,7 @@ def change_password(
         return redirect("/admin/settings?err=Use+a+different+password+from+the+manager+password")
     security.set_admin_password(password)
     # Every other admin session is now signed out; this one carries on.
-    security.login_session(request.session, security.ADMIN)
+    security.login_session(request.session, security.ADMIN, request.state.device.id)
     return redirect("/admin/settings?ok=Password+changed")
 
 
