@@ -119,8 +119,9 @@ def from_validation(exc: ValidationError) -> ApiError:
                                       include_url=False)))
 
 
-def _from_request(exc: RequestValidationError) -> ApiError:
-    errors = exc.errors()
+def unreadable(errors: list) -> ApiError:
+    """422 for a request, or one item of it, that couldn't be read
+    (pydantic's ``errors()``)."""
     fields = _fields(errors)
     if any(e["type"] == "offset_required" for e in errors):
         return ApiError(422, "offset_required",
@@ -157,7 +158,7 @@ def install(app: FastAPI) -> None:
     async def _invalid(request: Request, exc: RequestValidationError):
         if not is_api(request.scope["path"]):
             return await request_validation_exception_handler(request, exc)
-        return _from_request(exc).response()
+        return unreadable(exc.errors()).response()
 
     @app.exception_handler(Exception)
     async def _unexpected(request: Request, exc: Exception):

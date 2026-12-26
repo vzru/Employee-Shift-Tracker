@@ -10,11 +10,11 @@ second. A value sent without an offset is refused (offset_required).
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Any
 
 from pydantic import (
-    BaseModel, ConfigDict, PlainSerializer, PlainValidator, WithJsonSchema,
+    BaseModel, ConfigDict, Field, PlainSerializer, PlainValidator, WithJsonSchema,
 )
 from pydantic_core import PydanticCustomError
 
@@ -44,6 +44,10 @@ LocalTime = Annotated[
     WithJsonSchema({"type": "string", "format": "date-time",
                     "examples": ["2026-12-25T15:00:00-05:00"]}),
 ]
+
+
+# A date asked for (``?week=``): one whose week can be worked out.
+AnyDay = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2199, 12, 31))]
 
 
 class ApiModel(BaseModel):

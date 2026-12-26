@@ -153,7 +153,9 @@ curl --cacert ca.pem -H "$K" -b jar https://main-pc.local:8765/api/v1/auth/sessi
 
 Every refusal is `{"error": {"code", "message"}}`, plus `field`, `fields`
 (`{"name": "message"}`) and `details` when they say something. `message` is
-plain English to show as it is. Act on `code`, never on `message`.
+plain English to show as it is. Act on `code`, never on `message`. The codes
+for clocking in and out are under
+[The kiosk](#what-the-app-does-with-each-code).
 
 | Status | Code | When | Try again? |
 |---|---|---|---|
@@ -225,6 +227,202 @@ the week and pay week, the break rule, every department and role, each
 department's colour index, and whether manager sign-in is on.
 `cash_day_cutoff` is there only for a device with `cash`.
 
+## The kiosk
+
+Every approved device may use these, and none needs a sign-in or keeps one
+alive.
+
+### The board
+
+`GET /api/v1/kiosk/board` has a card for each employee in each of their roles,
+by department.
+
+- On the card they're clocked in on, `clocked_in` is true and `since` and
+  `open_shift` are set. Their other cards are `blocked`: to change roles they
+  clock out, then in on the other card.
+- `open_shift.scheduled_close` is when the shift will be closed automatically,
+  or null. An hours limit can close it too; that time isn't sent.
+- `week_shifts` is the pay week so far, in any role. **Show no total:** the web
+  kiosk leaves it out on purpose. `started_earlier` marks an open shift from
+  before this pay week.
+- `scheduled_today` is for that card's role; `upcoming_shifts` is the next 7
+  days in any role. Both are from the published schedule.
+- `version` changes whenever anything else in the answer does. Until the
+  change feed (step 3), ask every 15 seconds, as the web board does, and
+  redraw when it's different.
+
+`GET /api/v1/kiosk/schedule?week=2026-12-27` is the published staff schedule
+for the week holding that date, or this week without it. A week that isn't
+published has `published: false` and no shifts. Department colours come from
+`/reference`.
+
+### Clocking in and out
+
+`POST /api/v1/kiosk/punches`:
+
+```sh
+curl --cacert ca.pem -H "$K" -H "Content-Type: application/json" \
+     -d '{"punch_id": "4b0c1f0e-6a55-4f0e-9d0e-2f1c8a7d3b11", "employee_id": "a1b2c3d4e5f6",
+          "action": "in", "role_id": "0f1e2d3c4b5a", "time": "2026-12-25T15:02:00-05:00",
+          "recorded_offline": false}' \
+     https://main-pc.local:8765/api/v1/kiosk/punches
+```
+
+```json
+{"result": "clocked_in", "duplicate": false, "shift": {"id": "...", "clock_out": null},
+ "message": "Sam P. clocked in at 3:02 pm"}
+```
+
+- **Say `in` or `out`; it's never a toggle.** `role_id` is needed for `in` and
+  ignored for `out`.
+- **Make a new `punch_id` (a UUID) for each tap, and save the punch on the
+  device before sending it.** If the answer is lost, send exactly the same
+  thing again: it's done once, and answers the same with `duplicate: true` and
+  the shift as it is now. Punches don't take an `Idempotency-Key`.
+- `time` is when the person tapped, or the time they picked, corrected by
+  `GET /time`. `recorded_offline` is true when the punch waited on the device
+  because the main PC couldn't be reached.
+- A clock-in answers 201 and every other success 200. Results:
+
+| `result` | What happened |
+|---|---|
+| `clocked_in`, `clocked_out` | Done, at `shift.clock_in` or `shift.clock_out` |
+| `closed_at_closing_time` | The shift ends at closing time. For a clock-out, it had been closed automatically by then: a success. For a late clock-in, closing time has passed since, so the shift is already closed |
+| `undone` | A punch sent again after it was undone. Nothing was done |
+
+`message` is ready to show. A refusal has the usual envelope, with the shift
+that's in the way in `details.shift` when there is one, and
+`details.duplicate: true` when it's an answer given before.
+
+### What to check before sending
+
+The dialog asks these, measured by the main PC's clock. The numbers are in the
+board's `dialog_rules`. An error can't be sent; a warning can, once the person
+confirms it.
+
+| | When | Words |
+|---|---|---|
+| Error | A clock-out before `since` | Clock-out time cannot be before the clock-in time. |
+| Error | More than `max_future_seconds` (2 minutes) ahead | That time is more than 2 minutes from now. Check the date and AM/PM. |
+| Error | More than `max_past_days` (7) ago | That time is more than 7 days ago. Check the date, or ask a manager to add the shift. |
+| Warning | A clock-out more than `long_shift_hours` (24) after `since` | This shift would be 25.5 hours long — more than 24 hours. |
+| Warning | A clock-out less than `short_shift_hours` (3) after `since` | This shift would be only 2.5 hour(s) long. |
+| Warning | More than `past_warning_hours` (24) ago | This time is more than 24 hours in the past — double check the date. |
+
+- The server refuses the three errors too, and never sees the warnings.
+- The web allows a time up to 24 hours ahead, with a warning from 5 minutes.
+  Here the 2-minute error replaces both. Up to 2 minutes ahead is recorded as
+  the main PC's now.
+- The web board highlights a shift running for more than `long_running_hours`
+  (12), as one someone may have forgotten.
+
+### After being offline
+
+Send saved punches **only** through `POST /api/v1/kiosk/punches/batch`,
+`{"punches": [...]}`: oldest first, at most 50 at a time (the server takes
+100), never splitting an employee's `in` from the `out` after it.
+
+- The answer is 200 with `results` in the order sent: `punch_id`, `status` (what
+  `/kiosk/punches` would have answered), `duplicate`, and either `result`,
+  `shift` and `message`, or `error` with the inside of the error envelope. Read
+  each one: a 200 doesn't mean they were all recorded.
+- An `in` followed by that employee's `out` is recorded as one closed shift with
+  its real times, however long ago (up to 7 days), even if they're clocked in
+  now.
+- **One employee's failure doesn't hold up another's.** An item with status 500
+  wasn't done, and neither were that employee's later ones. Keep those and send
+  them again; drop the rest.
+- Send the queue before a new tap by the same person, so an `out` never
+  arrives before its `in`.
+
+### Automatic clock-outs
+
+The main PC checks every minute, and closes a shift at closing time or after
+too many hours, if those settings are on. So a late punch can find its shift
+already closed:
+
+- **An `out` from before the automatic one** replaces it with the real time, if
+  the shift hasn't been edited since: `clocked_out`.
+- **An `out` up to 6 hours after a shift was closed at closing time** changes
+  nothing: `closed_at_closing_time`.
+- **An `out` whose shift was edited since, or that's past the hours limit,**
+  isn't recorded: `needs_review`.
+- **A lone `in` from before a closing time that has passed** makes a shift that's
+  already closed at that time.
+- **The hours limit can't be replayed.** A lone late `in` that's already past it
+  is closed by the next check, at that moment, and flagged like any other
+  automatic clock-out. Someone has to correct when it ended.
+
+### What the app does with each code
+
+**Final** answers are kept, so sending the punch again gets the same one. Drop
+it from the queue and show `message`. A **final** refusal of a punch with
+`recorded_offline: true` is also put on the review list.
+
+| Status | Code | When | What the app does |
+|---|---|---|---|
+| 400 | `role_required` | An `in` without `role_id` | Final |
+| 400 | `time_in_future` | More than 2 minutes ahead | Final |
+| 400 | `too_old` | More than 7 days ago, when it arrived | Final |
+| 400 | `out_before_in` | They clocked in after that | Final |
+| 404 | `employee_not_found` | | Final. Read the board again |
+| 409 | `employee_inactive` | An `in` for someone who isn't active; their `out` still works | Final. Read the board again |
+| 409 | `role_not_held` | They don't have that role any more | Final. Read the board again |
+| 409 | `already_clocked_in` | `details.shift` is the open one | Final. Read the board again |
+| 409 | `already_clocked_out` | Usually the same person on two devices | Final. Read the board again |
+| 409 | `not_clocked_in` | No shift for this `out` | Final. Read the board again |
+| 409 | `overlaps_shift` | It would run into another shift, in `details.shift` | Final |
+| 409 | `needs_review` | See above. Always goes on the review list | Final. Say that a manager will check it |
+| 409 | `punch_id_reused` | That id was sent with another employee, action or time | Not kept. Move it to a "not sent" list the device shows; never send it again |
+| 400 | `too_many_punches` | More than 100 in a batch | Split the batch |
+
+From the table under [Errors](#errors):
+
+- `invalid_request` and `offset_required`: as `punch_id_reused`.
+- 401, 403, 429, 5xx and no answer at all: keep the punch, and send it again
+  later.
+- 408 and 413 for a batch: split it.
+
+### Undoing a tap
+
+`POST /api/v1/kiosk/punches/{punch_id}/undo`, with no body, takes a punch back:
+an `in` removes its shift (`shift: null`), an `out` opens it again. Offer it only
+while `clock_safety.enabled` is true, for `buffer_minutes` after the punch's
+`time`, on the device that sent it. Asking twice is safe.
+
+```sh
+curl --cacert ca.pem -H "$K" -X POST \
+     https://main-pc.local:8765/api/v1/kiosk/punches/4b0c1f0e-6a55-4f0e-9d0e-2f1c8a7d3b11/undo
+```
+
+An undone punch stays undone: sent again, it answers `undone`. To clock in after
+all, make a new punch.
+
+| Status | Code | When | What the app does |
+|---|---|---|---|
+| 409 | `undo_off` | Clock safety is turned off | Stop offering it |
+| 409 | `undo_unavailable` | `details.reason`: `too_late`, `shift_changed`, `other_shift` (they've clocked in again since) or `late_correction` (it replaced an automatic clock-out) | Show `message` |
+| 404 | `punch_not_found` | No such punch, one from over 30 days ago, or one that never arrived | If it's still in the queue, delete it there |
+| 403 | `not_your_punch` | Another device sent it | Show `message` |
+
+### The review list
+
+What a manager should look at: every `needs_review`, every offline punch that
+was refused, and every offline pair longer than the automatic clock-out limit
+(recorded, with its times). It's on the web admin home, and in
+`GET /api/v1/admin/home` as `review`, for a signed-in manager or admin. Each item
+has the employee's `name`, a ready sentence in `text`, and the `shift_id` and
+`week_key` if there's a shift.
+
+`POST /api/v1/admin/review/{id}/dismiss` takes one off and answers with the new
+list in `view`. It changes no shift; those are fixed on the Shifts page. Items
+drop off by themselves after 60 days. For now `/admin/home` has nothing else
+(the rest comes with step 4).
+
+```sh
+curl --cacert ca.pem -H "$K" -b jar https://main-pc.local:8765/api/v1/admin/home
+```
+
 ## Deviations
 
 Where this differs from [CONTRACT.md](CONTRACT.md), and what it left open:
@@ -237,3 +435,15 @@ Where this differs from [CONTRACT.md](CONTRACT.md), and what it left open:
 2. **`validation_failed`** is the code for a 400 with `fields`, which the
    contract asks for without naming one.
 3. **An `Idempotency-Key` that isn't a UUID** gets 422 `invalid_request`.
+4. **The web board's clock-out says the card showed them clocked in** (a hidden
+   `clocked_in` field). The contract's timer can now close a shift while its
+   card is still on the screen; without this, the tap to clock out would have
+   been taken for a new clock-in. They're told about the automatic clock-out
+   instead.
+5. **A clock-in can be undone only while its shift is open.** The contract asks
+   for an unchanged shift; removing one that has a clock-out too would lose it.
+6. **`punches.json` also keeps the first answer to an undo**, to repeat it.
+7. **`text` and `name` on review items**, so the app shows the same sentence as
+   the web page.
+8. **The settings page's note about the hours limit** said there was no
+   background timer, so it was changed.

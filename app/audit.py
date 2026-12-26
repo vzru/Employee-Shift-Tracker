@@ -39,6 +39,11 @@ not their values), pass_cancelled, pass_reinstated, pass_visit_voided,
 pass_settings_saved, pass_export_downloaded (a CSV export, by its "file"
 name: passes.csv has the contact details), and from automatic billing
 (actor "auto"): pass_renewed, pass_auto_renewal_failed.
+The iPad and Mac app: its clock_in and clock_out also have the "punch_id", the
+"device", the time it sent ("punch_time"), when that arrived ("received_at"),
+"recorded_offline" and the "result". One that was refused is punch_refused,
+with its "code"; one taken back is clock_in_cancelled or clock_out_undone, as
+on the web. punch_review_dismissed: taken off the list of ones to check.
 Other PCs on the network: network_settings_saved, network_pc_approved,
 network_pc_permissions_changed (the "old" and "new" permissions),
 network_pc_removed, and wrong_password (a wrong admin or manager password,

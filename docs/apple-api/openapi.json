@@ -1,6 +1,253 @@
 {
   "components": {
     "schemas": {
+      "Batch": {
+        "properties": {
+          "punches": {
+            "items": {
+              "$ref": "#/components/schemas/Punch"
+            },
+            "title": "Punches",
+            "type": "array"
+          }
+        },
+        "required": [
+          "punches"
+        ],
+        "title": "Batch",
+        "type": "object"
+      },
+      "BatchAnswer": {
+        "properties": {
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/BatchItem"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results"
+        ],
+        "title": "BatchAnswer",
+        "type": "object"
+      },
+      "BatchItem": {
+        "description": "One punch's answer. ``result``, ``shift`` and ``message`` are there\nwhen it was done, ``error`` when it wasn't.",
+        "properties": {
+          "duplicate": {
+            "title": "Duplicate",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "punch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Punch Id"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "enum": [
+                  "clocked_in",
+                  "clocked_out",
+                  "closed_at_closing_time",
+                  "undone"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "shift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KioskShift"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "title": "Status",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "punch_id",
+          "status",
+          "duplicate"
+        ],
+        "title": "BatchItem",
+        "type": "object"
+      },
+      "Board": {
+        "properties": {
+          "clock_safety": {
+            "$ref": "#/components/schemas/ClockSafety"
+          },
+          "departments": {
+            "items": {
+              "$ref": "#/components/schemas/Department"
+            },
+            "title": "Departments",
+            "type": "array"
+          },
+          "dialog_rules": {
+            "$ref": "#/components/schemas/DialogRules"
+          },
+          "version": {
+            "default": "",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "departments",
+          "dialog_rules",
+          "clock_safety"
+        ],
+        "title": "Board",
+        "type": "object"
+      },
+      "BoardShift": {
+        "properties": {
+          "auto_clocked_out": {
+            "title": "Auto Clocked Out",
+            "type": "boolean"
+          },
+          "clock_in": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Clock In",
+            "type": "string"
+          },
+          "clock_out": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clock Out"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hours"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "role_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Id"
+          },
+          "role_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Title"
+          },
+          "started_earlier": {
+            "title": "Started Earlier",
+            "type": "boolean"
+          },
+          "week_key": {
+            "format": "date",
+            "title": "Week Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "week_key",
+          "employee_id",
+          "role_id",
+          "role_title",
+          "department",
+          "clock_in",
+          "clock_out",
+          "hours",
+          "auto_clocked_out",
+          "started_earlier"
+        ],
+        "title": "BoardShift",
+        "type": "object"
+      },
       "BreakRule": {
         "properties": {
           "enabled": {
@@ -24,6 +271,145 @@
         "title": "BreakRule",
         "type": "object"
       },
+      "Card": {
+        "description": "One employee in one of their roles.",
+        "properties": {
+          "blocked": {
+            "title": "Blocked",
+            "type": "boolean"
+          },
+          "clocked_in": {
+            "title": "Clocked In",
+            "type": "boolean"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "open_shift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenShift"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role_id": {
+            "title": "Role Id",
+            "type": "string"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          },
+          "scheduled_today": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftTimes"
+            },
+            "title": "Scheduled Today",
+            "type": "array"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "upcoming_shifts": {
+            "items": {
+              "$ref": "#/components/schemas/UpcomingShift"
+            },
+            "title": "Upcoming Shifts",
+            "type": "array"
+          },
+          "week_shifts": {
+            "items": {
+              "$ref": "#/components/schemas/BoardShift"
+            },
+            "title": "Week Shifts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "employee_id",
+          "role_id",
+          "display_name",
+          "role_title",
+          "department",
+          "clocked_in",
+          "blocked",
+          "since",
+          "open_shift",
+          "scheduled_today",
+          "week_shifts",
+          "upcoming_shifts"
+        ],
+        "title": "Card",
+        "type": "object"
+      },
+      "ClockSafety": {
+        "properties": {
+          "buffer_minutes": {
+            "title": "Buffer Minutes",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "buffer_minutes"
+        ],
+        "title": "ClockSafety",
+        "type": "object"
+      },
+      "Department": {
+        "properties": {
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/Card"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "color_index": {
+            "title": "Color Index",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "color_index",
+          "cards"
+        ],
+        "title": "Department",
+        "type": "object"
+      },
       "DeviceRequest": {
         "properties": {
           "name": {
@@ -44,6 +430,78 @@
           "platform"
         ],
         "title": "DeviceRequest",
+        "type": "object"
+      },
+      "DialogRules": {
+        "properties": {
+          "long_running_hours": {
+            "title": "Long Running Hours",
+            "type": "integer"
+          },
+          "long_shift_hours": {
+            "title": "Long Shift Hours",
+            "type": "integer"
+          },
+          "max_future_seconds": {
+            "title": "Max Future Seconds",
+            "type": "integer"
+          },
+          "max_past_days": {
+            "title": "Max Past Days",
+            "type": "integer"
+          },
+          "past_warning_hours": {
+            "title": "Past Warning Hours",
+            "type": "integer"
+          },
+          "short_shift_hours": {
+            "title": "Short Shift Hours",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_future_seconds",
+          "max_past_days",
+          "short_shift_hours",
+          "long_shift_hours",
+          "past_warning_hours",
+          "long_running_hours"
+        ],
+        "title": "DialogRules",
+        "type": "object"
+      },
+      "DismissAnswer": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/Dismissed"
+          },
+          "view": {
+            "$ref": "#/components/schemas/Home"
+          }
+        },
+        "required": [
+          "result",
+          "message",
+          "view"
+        ],
+        "title": "DismissAnswer",
+        "type": "object"
+      },
+      "Dismissed": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "Dismissed",
         "type": "object"
       },
       "ErrorBody": {
@@ -113,6 +571,22 @@
         "title": "ErrorEnvelope",
         "type": "object"
       },
+      "Home": {
+        "properties": {
+          "review": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewItem"
+            },
+            "title": "Review",
+            "type": "array"
+          }
+        },
+        "required": [
+          "review"
+        ],
+        "title": "Home",
+        "type": "object"
+      },
       "Info": {
         "properties": {
           "api_version": {
@@ -141,6 +615,227 @@
           "ca_sha256"
         ],
         "title": "Info",
+        "type": "object"
+      },
+      "KioskShift": {
+        "description": "A recorded shift. ``clock_out`` and ``hours`` are null while it's open.",
+        "properties": {
+          "auto_clocked_out": {
+            "title": "Auto Clocked Out",
+            "type": "boolean"
+          },
+          "clock_in": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Clock In",
+            "type": "string"
+          },
+          "clock_out": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clock Out"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hours"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "role_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Id"
+          },
+          "role_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Title"
+          },
+          "week_key": {
+            "format": "date",
+            "title": "Week Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "week_key",
+          "employee_id",
+          "role_id",
+          "role_title",
+          "department",
+          "clock_in",
+          "clock_out",
+          "hours",
+          "auto_clocked_out"
+        ],
+        "title": "KioskShift",
+        "type": "object"
+      },
+      "OpenShift": {
+        "properties": {
+          "auto_clocked_out": {
+            "title": "Auto Clocked Out",
+            "type": "boolean"
+          },
+          "clock_in": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Clock In",
+            "type": "string"
+          },
+          "clock_out": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clock Out"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hours"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "role_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Id"
+          },
+          "role_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Title"
+          },
+          "scheduled_close": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduled Close"
+          },
+          "week_key": {
+            "format": "date",
+            "title": "Week Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "week_key",
+          "employee_id",
+          "role_id",
+          "role_title",
+          "department",
+          "clock_in",
+          "clock_out",
+          "hours",
+          "auto_clocked_out",
+          "scheduled_close"
+        ],
+        "title": "OpenShift",
         "type": "object"
       },
       "PayWeek": {
@@ -177,6 +872,120 @@
           "cash"
         ],
         "title": "Permissions",
+        "type": "object"
+      },
+      "Person": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "Person",
+        "type": "object"
+      },
+      "Punch": {
+        "description": "A clock-in or a clock-out. ``punch_id`` is made by the device, a new\none for each tap, and is the same when it's sent again.",
+        "properties": {
+          "action": {
+            "enum": [
+              "in",
+              "out"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "employee_id": {
+            "maxLength": 64,
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "punch_id": {
+            "format": "uuid",
+            "title": "Punch Id",
+            "type": "string"
+          },
+          "recorded_offline": {
+            "title": "Recorded Offline",
+            "type": "boolean"
+          },
+          "role_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Id"
+          },
+          "time": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "punch_id",
+          "employee_id",
+          "action",
+          "time",
+          "recorded_offline"
+        ],
+        "title": "Punch",
+        "type": "object"
+      },
+      "PunchAnswer": {
+        "properties": {
+          "duplicate": {
+            "title": "Duplicate",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "clocked_in",
+              "clocked_out",
+              "closed_at_closing_time",
+              "undone"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "shift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KioskShift"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "duplicate",
+          "shift",
+          "message"
+        ],
+        "title": "PunchAnswer",
         "type": "object"
       },
       "Reference": {
@@ -241,6 +1050,111 @@
         "title": "Reference",
         "type": "object"
       },
+      "ReviewItem": {
+        "properties": {
+          "action": {
+            "enum": [
+              "in",
+              "out"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "created": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Created",
+            "type": "string"
+          },
+          "device": {
+            "title": "Device",
+            "type": "string"
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "late_out_after_edit",
+              "offline_punch_refused",
+              "long_offline_pair"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "punch_id": {
+            "title": "Punch Id",
+            "type": "string"
+          },
+          "shift_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shift Id"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "time": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Time",
+            "type": "string"
+          },
+          "week_key": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Week Key"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "punch_id",
+          "employee_id",
+          "name",
+          "shift_id",
+          "week_key",
+          "action",
+          "time",
+          "device",
+          "code",
+          "created",
+          "text"
+        ],
+        "title": "ReviewItem",
+        "type": "object"
+      },
       "RoleOption": {
         "properties": {
           "department": {
@@ -295,6 +1209,64 @@
         "title": "Session",
         "type": "object"
       },
+      "ShiftTimes": {
+        "properties": {
+          "break_end": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break End"
+          },
+          "break_start": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break Start"
+          },
+          "end": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "break_start",
+          "break_end"
+        ],
+        "title": "ShiftTimes",
+        "type": "object"
+      },
       "SignIn": {
         "properties": {
           "password": {
@@ -339,6 +1311,221 @@
           "idle_timeout_seconds"
         ],
         "title": "SignedIn",
+        "type": "object"
+      },
+      "StaffDay": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "open_hours_label": {
+            "title": "Open Hours Label",
+            "type": "string"
+          },
+          "shifts": {
+            "items": {
+              "$ref": "#/components/schemas/StaffShift"
+            },
+            "title": "Shifts",
+            "type": "array"
+          },
+          "special_name": {
+            "title": "Special Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "open_hours_label",
+          "special_name",
+          "shifts"
+        ],
+        "title": "StaffDay",
+        "type": "object"
+      },
+      "StaffSchedule": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/StaffDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "departments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Departments",
+            "type": "array"
+          },
+          "next": {
+            "format": "date",
+            "title": "Next",
+            "type": "string"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            },
+            "title": "People",
+            "type": "array"
+          },
+          "prev": {
+            "format": "date",
+            "title": "Prev",
+            "type": "string"
+          },
+          "published": {
+            "title": "Published",
+            "type": "boolean"
+          },
+          "removed_count": {
+            "title": "Removed Count",
+            "type": "integer"
+          },
+          "this_week": {
+            "format": "date",
+            "title": "This Week",
+            "type": "string"
+          },
+          "week_end": {
+            "format": "date",
+            "title": "Week End",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_start",
+          "week_end",
+          "prev",
+          "next",
+          "this_week",
+          "published",
+          "removed_count",
+          "departments",
+          "people",
+          "days"
+        ],
+        "title": "StaffSchedule",
+        "type": "object"
+      },
+      "StaffShift": {
+        "properties": {
+          "badge": {
+            "anyOf": [
+              {
+                "enum": [
+                  "New",
+                  "Changed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Badge"
+          },
+          "break_end": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break End"
+          },
+          "break_start": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break Start"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "employee_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employee Id"
+          },
+          "end": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "open": {
+            "title": "Open",
+            "type": "boolean"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          },
+          "start": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "break_start",
+          "break_end",
+          "employee_id",
+          "name",
+          "open",
+          "department",
+          "role_title",
+          "note",
+          "badge"
+        ],
+        "title": "StaffShift",
         "type": "object"
       },
       "ThisDevice": {
@@ -415,6 +1602,104 @@
         "title": "Time",
         "type": "object"
       },
+      "UndoAnswer": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "const": "undone",
+            "title": "Result",
+            "type": "string"
+          },
+          "shift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KioskShift"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "shift",
+          "message"
+        ],
+        "title": "UndoAnswer",
+        "type": "object"
+      },
+      "UpcomingShift": {
+        "properties": {
+          "break_end": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break End"
+          },
+          "break_start": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Break Start"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "end": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          },
+          "start": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "break_start",
+          "break_end",
+          "department",
+          "role_title"
+        ],
+        "title": "UpcomingShift",
+        "type": "object"
+      },
       "WaitingCode": {
         "properties": {
           "code": {
@@ -445,6 +1730,112 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/home": {
+      "get": {
+        "operationId": "admin_home",
+        "parameters": [
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Home"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Home"
+      }
+    },
+    "/api/v1/admin/review/{item_id}/dismiss": {
+      "post": {
+        "description": "Take an item off the review list. It changes no shift.",
+        "operationId": "admin_review_dismiss",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DismissAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Dismiss"
+      }
+    },
     "/api/v1/auth/login": {
       "post": {
         "operationId": "auth_login",
@@ -628,6 +2019,214 @@
           }
         },
         "summary": "Info"
+      }
+    },
+    "/api/v1/kiosk/board": {
+      "get": {
+        "description": "Everyone who can clock in or out, and who is in now.",
+        "operationId": "kiosk_board",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Board"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Kiosk Board"
+      }
+    },
+    "/api/v1/kiosk/punches": {
+      "post": {
+        "description": "Clock someone in or out. Safe to send again with the same\n``punch_id``: it's done once, and gets the same answer.",
+        "operationId": "kiosk_punches_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Punch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PunchAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PunchAnswer"
+                }
+              }
+            },
+            "description": "A clock-in: it made a shift."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Kiosk Punch"
+      }
+    },
+    "/api/v1/kiosk/punches/batch": {
+      "post": {
+        "description": "Punches saved while the device was offline, oldest first: an answer\nfor each, in the order sent.",
+        "operationId": "kiosk_punches_batch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Batch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Kiosk Punches"
+      }
+    },
+    "/api/v1/kiosk/punches/{punch_id}/undo": {
+      "post": {
+        "description": "Take back a mistaken tap, within ``clock_safety.buffer_minutes`` of it.",
+        "operationId": "kiosk_punches_undo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "punch_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Punch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Kiosk Punch Undo"
+      }
+    },
+    "/api/v1/kiosk/schedule": {
+      "get": {
+        "description": "The published schedule for a week. A draft week has no shifts here.",
+        "operationId": "kiosk_schedule",
+        "parameters": [
+          {
+            "description": "Any date in the week; this week unless given.",
+            "in": "query",
+            "name": "week",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any date in the week; this week unless given.",
+              "title": "Week"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffSchedule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Kiosk Schedule"
       }
     },
     "/api/v1/reference": {

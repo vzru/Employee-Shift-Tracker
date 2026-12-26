@@ -25,11 +25,10 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
-from .. import audit, hours, payroll, repo, schedule, versions
+from .. import audit, board, punches, repo, versions
 from ..deps import templates
 from ..timeutil import (
-    closest_to, elapsed, elapsed_hours, format_ampm, now_local, parse_hhmm, parse_iso,
-    pay_week_start_for, to_iso, week_start_for,
+    closest_to, elapsed, elapsed_hours, format_ampm, now_local, parse_iso, to_iso,
 )
 
 router = APIRouter()
@@ -39,158 +38,85 @@ router = APIRouter()
 # these bounds would file the shift in a week the open-shift scan
 # (repo._OPEN_SCAN_WEEKS) never looks at, allowing a second "open" shift for
 # the same employee and hiding the stray one from auto-clockout and payroll.
+# The iPad and Mac app's clock may only run 2 minutes ahead (app/punches.py).
 _MAX_FUTURE = timedelta(hours=24)
-_MAX_PAST = timedelta(days=7)
+_MAX_PAST = punches.MAX_PAST
 
 
 def _week_shifts(settings, now: datetime,
                  open_map: dict | None = None) -> tuple[datetime, dict[str, list[dict]]]:
-    """(pay-week start, employee_id -> that employee's non-voided shifts
-    clocked in this pay week, oldest first, pre-formatted for the kiosk).
-    A shift still open (``open_map``: employee_id -> open Shift) is listed
-    even when it began before the pay week, so someone clocking out after an
-    overnight shift sees it rather than "No shifts yet this week"."""
-    pw_time = parse_hhmm(settings.pay_week.start_time)
-    start = pay_week_start_for(now, settings.pay_week.weekday, pw_time)
-    end = start + timedelta(days=7)
-    wsw = settings.overtime.week_start_weekday
-    by_emp: dict[str, list[tuple[datetime, dict]]] = {}
-    # The pay week can straddle two storage weeks.
-    for ws in sorted(payroll._week_keys_for_range(start, end, wsw)):
-        for sh in repo.load_week_shifts(ws):
-            ci = parse_iso(sh.clock_in)
-            if sh.voided or not (start <= ci < end):
-                continue
-            co = parse_iso(sh.clock_out) if sh.clock_out else None
-            out = ""
-            if co is not None:
-                out = format_ampm(co) + (f" ({co:%a})" if co.date() != ci.date() else "")
-            by_emp.setdefault(sh.employee_id, []).append((ci, {
-                "day": f"{ci:%a %b} {ci.day}",
-                "in": format_ampm(ci),
-                "out": out,                       # "" while still clocked in
-                "hours": round(elapsed_hours(ci, co), 2) if co else None,
-                "role": sh.role_title or "",
-            }))
-    for emp_id, sh in (open_map or {}).items():
-        ci = parse_iso(sh.clock_in)
-        if ci < start:
-            by_emp.setdefault(emp_id, []).append((ci, {
-                "day": f"{ci:%a %b} {ci.day}",
-                "in": format_ampm(ci),
-                "out": "",
-                "hours": None,
-                "role": sh.role_title or "",
-                "earlier": True,                  # started in the previous pay week
-            }))
-    return start, {e: [d for _, d in sorted(items, key=lambda t: t[0])]
-                   for e, items in by_emp.items()}
+    """board.week_shifts, pre-formatted for the kiosk."""
+    start, by_emp = board.week_shifts(settings, now, open_map)
+    return start, _week_rows(by_emp)
+
+
+def _week_rows(by_emp: dict[str, list[board.Worked]]) -> dict[str, list[dict]]:
+    def row(w: board.Worked) -> dict:
+        ci = parse_iso(w.shift.clock_in)
+        co = parse_iso(w.shift.clock_out) if w.shift.clock_out else None
+        out = ""
+        if co is not None:
+            out = format_ampm(co) + (f" ({co:%a})" if co.date() != ci.date() else "")
+        return {
+            "day": f"{ci:%a %b} {ci.day}",
+            "in": format_ampm(ci),
+            "out": out,                       # "" while still clocked in
+            "hours": round(elapsed_hours(ci, co), 2) if co else None,
+            "role": w.shift.role_title or "",
+            # Started in the previous pay week.
+            **({"earlier": True} if w.started_earlier else {}),
+        }
+    return {emp_id: [row(w) for w in shifts] for emp_id, shifts in by_emp.items()}
+
+
+def _today_text(p: board.Planned) -> str:
+    """A card's shift today: "4:00 PM – 11:00 PM (break 7:00 PM)"."""
+    return (f"{format_ampm(p.start)} – {format_ampm(p.end)}"
+            + (f" (break {format_ampm(p.break_window[0])})" if p.break_window else ""))
 
 
 def _board(settings) -> dict:
     """Everything the kiosk board shows that comes from the data (the
     fingerprint /kiosk/state compares is taken of this)."""
-    # One pass: auto-close stale shifts AND get the current open map (avoids
-    # scanning the week files twice).
-    _closed, open_map = repo.sweep_and_open_shifts(settings)
-    employees = [e for e in repo.load_employees() if e.active]
-    week_start, week_shifts = _week_shifts(settings, now_local(), open_map)
-    # Only employees with a card on the kiosk (the page embeds this list).
-    active_ids = {e.id for e in employees}
-    week_shifts = {k: v for k, v in week_shifts.items() if k in active_ids}
-
-    # Today's published shifts, by (employee, department, role title).
-    scheduled: dict[tuple[str, str, str], list[str]] = {}
-    for sh in schedule.published_on(now_local().date(), settings.overtime.week_start_weekday):
-        if sh.employee_id:
-            key = (sh.employee_id, sh.department.casefold(), sh.role_title.casefold())
-            b = schedule.break_window(sh)
-            scheduled.setdefault(key, []).append(
-                f"{format_ampm(parse_iso(sh.start))} – {format_ampm(parse_iso(sh.end))}"
-                + (f" (break {format_ampm(b[0])})" if b else ""))
-
-    # Each employee's published shifts for the next 7 days (shown in the
-    # clock dialog: times and roles only, as on the public schedule page).
-    now = now_local()
-    upcoming: dict[str, list[dict]] = {}
-    wsw = settings.overtime.week_start_weekday
-    for ws in sorted({week_start_for(now, wsw), week_start_for(now + timedelta(days=7), wsw)}):
-        for sh in schedule.load_week(ws).published_shifts or []:
-            st, en = parse_iso(sh.start), parse_iso(sh.end)
-            if sh.employee_id in active_ids and en > now and st < now + timedelta(days=7):
-                upcoming.setdefault(sh.employee_id, []).append((st, {
-                    "day": f"{st:%a %b} {st.day}", "time": f"{format_ampm(st)} – {format_ampm(en)}",
-                    "role": sh.role_title,
-                    "break": f"break {format_ampm(b[0])}" if (b := schedule.break_window(sh)) else ""}))
-    upcoming = {k: [d for _, d in sorted(v, key=lambda t: t[0])] for k, v in upcoming.items()}
-
-    cards = []
-    for e in employees:
-        open_shift = open_map.get(e.id)
-        matched_open_role = False
-        for role in e.roles:
-            is_open_role = open_shift is not None and open_shift.role_id == role.id
-            matched_open_role = matched_open_role or is_open_role
-            cards.append({
-                "employee_id": e.id,
-                "role_id": role.id,
-                "name": e.short_name,  # kiosk shows first name + last initial
-                "role_title": role.title,
-                "department": role.department,
-                "clocked_in": is_open_role,
-                # A different role's shift is open, so this card can't clock in.
-                "blocked": open_shift is not None and not is_open_role,
-                "since": open_shift.clock_in if is_open_role else None,
-                "scheduled": ", ".join(scheduled.get(
-                    (e.id, role.department.casefold(), role.title.casefold()), [])),
-            })
-        if open_shift is not None and not matched_open_role:
-            # The open shift's role was since edited/removed from the employee.
-            # Still show a card (from the shift's own snapshot) so they can
-            # clock out — never get stuck with no way to close an open shift.
-            cards.append({
-                "employee_id": e.id,
-                "role_id": open_shift.role_id or "",
-                "name": e.short_name,
-                "role_title": open_shift.role_title or "(role removed)",
-                "department": open_shift.department or "(no department)",
-                "clocked_in": True,
-                "blocked": False,
-                "since": open_shift.clock_in,
-                "scheduled": "",
-            })
-
-    # Section by department (alphabetical), then by name/role. Cards keep their
-    # place when someone clocks in, so staff always find themselves in the
-    # same spot; the card's colour shows who's in.
-    by_department: dict[str, list[dict]] = {}
-    for c in cards:
-        by_department.setdefault(c["department"], []).append(c)
-    for dept_cards in by_department.values():
-        dept_cards.sort(key=lambda c: (c["name"].lower(), c["role_title"].lower()))
-    sections = [
-        {"department": dept, "cards": by_department[dept]}
-        for dept in sorted(by_department.keys(), key=str.lower)
-    ]
-
+    data = board.load(settings, now_local())
     return {
-        "sections": sections,
-        "week_shifts": week_shifts,
-        "upcoming": upcoming,
-        "week_label": f"{week_start:%a %b} {week_start.day}, {format_ampm(week_start)}",
-        "clocked_in_count": sum(1 for e in employees if e.id in open_map),
+        "sections": [{"department": name, "cards": [{
+            "employee_id": c.employee.id,
+            "role_id": c.role_id,
+            "name": c.employee.short_name,  # kiosk shows first name + last initial
+            "role_title": c.role_title,
+            "department": c.department,
+            "clocked_in": c.open is not None,
+            # A different role's shift is open, so this card can't clock in.
+            "blocked": c.blocked,
+            "since": c.open.shift.clock_in if c.open else None,
+            "scheduled": ", ".join(map(_today_text, c.scheduled)),
+        } for c in cards]} for name, cards in data.departments],
+        "week_shifts": _week_rows(data.week_shifts),
+        # Shown in the clock dialog: times and roles only, as on the public
+        # schedule page.
+        "upcoming": {emp_id: [{
+            "day": f"{p.start:%a %b} {p.start.day}",
+            "time": f"{format_ampm(p.start)} – {format_ampm(p.end)}",
+            "role": p.role_title,
+            "break": f"break {format_ampm(p.break_window[0])}" if p.break_window else "",
+        } for p in shifts] for emp_id, shifts in data.upcoming.items()},
+        "week_label": (f"{data.pay_week_start:%a %b} {data.pay_week_start.day}, "
+                       f"{format_ampm(data.pay_week_start)}"),
+        "clocked_in_count": data.clocked_in_count,
     }
 
 
 @router.get("/")
 def dashboard(request: Request, ok: str | None = None, err: str | None = None):
-    board = _board(repo.load_settings())
+    shown = _board(repo.load_settings())
     return templates.TemplateResponse(
         request,
         "dashboard.html",
         {
-            **board,
-            "state": versions.of(board),
+            **shown,
+            "state": versions.of(shown),
+            "rules": board.dialog_rules(),
             # The same bounds clock() enforces, so the dialog can say so first.
             "max_future_hours": _MAX_FUTURE.total_seconds() / 3600,
             "max_past_hours": _MAX_PAST.total_seconds() / 3600,
@@ -200,13 +126,6 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
             "err": err,
         },
     )
-
-
-def _compact_time(dt: datetime) -> str:
-    """"4 PM" / "4:30 PM", short enough for a seven-column week."""
-    h = dt.hour % 12 or 12
-    m = f":{dt.minute:02d}" if dt.minute else ""
-    return f"{h}{m} {'AM' if dt.hour < 12 else 'PM'}"
 
 
 @router.get("/kiosk/state")
@@ -220,62 +139,32 @@ def kiosk_state():
 def staff_schedule(request: Request, week: str | None = None):
     """The published schedule for a week, one column per day (no login, so
     first name + last initial and times only). Draft weeks aren't shown."""
-    settings = repo.load_settings()
-    wsw = settings.overtime.week_start_weekday
     today = now_local().date()
     try:
         ref = date.fromisoformat(week) if week else today
     except ValueError:
         ref = today
-    ws = week_start_for(ref, wsw)
-    week = schedule.load_week(ws)
-    published = week.published_shifts
-    # New or changed since the version published before this one.
-    previous = schedule.previous_published(week)
-    added = changed = set()
-    removed: list = []
-    if published is not None and previous is not None:
-        added, changed, removed = schedule.compare_versions(previous, published)
-    employees = repo.load_employees()
-    names = {e.id: e.short_name for e in employees}
-    week_days = [ws + timedelta(days=i) for i in range(7)]
-    open_hours = hours.days_hours(week_days, settings)
-
-    columns = []
-    for d in week_days:
-        items = []
-        for sh in sorted(published or [], key=lambda s: (s.start, s.department.lower())):
-            st, en = parse_iso(sh.start), parse_iso(sh.end)
-            if st.date() != d:
-                continue
-            items.append({
-                "department": sh.department, "role_title": sh.role_title,
-                "time": f"{_compact_time(st)} – {_compact_time(en)}",
-                "break": (f"Break {_compact_time(b[0])} – {_compact_time(b[1])}"
-                          if (b := schedule.break_window(sh)) else ""),
-                "name": names.get(sh.employee_id, "") if sh.employee_id else "",
-                "employee_id": sh.employee_id or "",
-                "open": sh.employee_id is None, "note": sh.note,
-                "badge": "New" if sh.id in added else ("Changed" if sh.id in changed else ""),
-            })
-        dh = open_hours[d]
-        columns.append({"day": d, "shifts": items,
-                        "hours": (f"{_compact_time(dh.open)} – {_compact_time(dh.close)}" if dh.is_open
-                                  else "" if dh.unset else "Closed"),
-                        "special": dh.source if dh.kind != "regular" else ""})
-
-    departments = sorted({sh.department for sh in published or []}, key=str.lower)
-    people = sorted({(sh.employee_id, names.get(sh.employee_id, "")) for sh in published or []
-                     if sh.employee_id}, key=lambda p: p[1].lower())
+    shown = board.staff_week(ref, today)
+    ws, time = shown.week_start, board.compact_time
+    columns = [{
+        "day": d.day, "hours": d.hours_label, "special": d.special_name,
+        "shifts": [{
+            "department": s.shift.department, "role_title": s.shift.role_title,
+            "time": f"{time(s.planned.start)} – {time(s.planned.end)}",
+            "break": (f"Break {time(b[0])} – {time(b[1])}" if (b := s.planned.break_window) else ""),
+            "name": s.name, "employee_id": s.shift.employee_id or "",
+            "open": s.shift.employee_id is None, "note": s.shift.note, "badge": s.badge,
+        } for s in d.shifts],
+    } for d in shown.days]
     return templates.TemplateResponse(request, "kiosk_schedule.html", {
         "week_start": ws, "week_end": ws + timedelta(days=6),
         "prev_week": ws - timedelta(weeks=1), "next_week": ws + timedelta(weeks=1),
-        "this_week": week_start_for(today, wsw), "today": today,
-        "published": published is not None, "columns": columns,
-        "departments": departments,
-        "people": [{"id": i, "name": n} for i, n in people],
-        "removed_count": len(removed),
-        "dept_color": schedule.department_colors(settings, employees, departments),
+        "this_week": shown.this_week, "today": today,
+        "published": shown.published, "columns": columns,
+        "departments": shown.departments,
+        "people": [{"id": i, "name": n} for i, n in shown.people],
+        "removed_count": shown.removed_count,
+        "dept_color": shown.colors,
     })
 
 
@@ -285,19 +174,22 @@ def clock(
     employee_id: str = Form(...),
     timestamp: str = Form(...),
     role_id: str | None = Form(None),
+    clocked_in: str = Form(""),
 ):
     """
     Toggle the employee's clock state. The SERVER decides the action from the
     current state (authoritative — avoids races if two kiosks act at once).
     ``role_id`` is required to clock IN (which role is being worked); it's
     ignored when clocking out, since that just closes whatever shift is open.
+    ``clocked_in`` says the card tapped showed them clocked in.
     """
-    # NB: the auto-clockout sweep is intentionally NOT run up front. It runs on
-    # the kiosk main page and admin pages; a successful clock in/out redirects
-    # to the main page, which sweeps there. Running it before the clock action
-    # could close a stale shift mid-request and flip the in-vs-out decision.
-    # The one exception is handled explicitly below: an open shift whose
-    # scheduled closing time has passed is closed at that time instead.
+    # NB: the auto-clockout sweep is intentionally NOT run up front. It runs
+    # every minute and on the kiosk main page and admin pages. Running it
+    # before the clock action could close a stale shift mid-request and flip
+    # the in-vs-out decision. Two cases are handled explicitly below: an open
+    # shift whose scheduled closing time has passed is closed at that time
+    # instead, and one that was closed automatically while its card was still
+    # on the screen isn't taken for a clock-in.
 
     # Cross-site POST guard: /clock is unauthenticated (kiosk), so a malicious
     # website open in a browser on this PC could otherwise POST here silently
@@ -351,8 +243,7 @@ def clock(
             due = repo.scheduled_close(open_shift, settings)
             if due is not None and due <= now:
                 repo.sweep_and_open_shifts(settings)
-                note = (f"{employee.short_name} was automatically clocked out at closing "
-                        f"time, {due:%a} {format_ampm(due)}. Ask a manager if that's wrong.")
+                note = punches.closing_note(employee.short_name, due)
                 return RedirectResponse(f"/?err={quote_plus(note)}", status_code=303)
             # CRITICAL: measure how long the shift has ACTUALLY been open using
             # real wall-clock time (now - clock_in), NOT the employee-editable
@@ -382,6 +273,12 @@ def clock(
                 )
                 msg = f"{employee.short_name} clocked out"
         else:
+            ended = repo.last_shift(employee_id, wsw) if clocked_in else None
+            if ended is not None and ended.auto_clocked_out and not ended.edited:
+                note = punches.closing_note(
+                    employee.short_name, parse_iso(ended.clock_out),
+                    at_closing=repo.closed_at_closing_time(ended, settings))
+                return RedirectResponse(f"/?err={quote_plus(note)}", status_code=303)
             if not role_id:
                 return RedirectResponse("/?err=Choose+a+role", status_code=303)
             # Undo an accidental clock-out: if this same-role shift was clocked

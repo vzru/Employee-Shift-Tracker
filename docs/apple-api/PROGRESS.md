@@ -6,8 +6,8 @@ One step of the contract's "Order of work" per session. The spec is
 | Step | | |
 |---|---|---|
 | 1 | Foundations | **Done** (2026-12-25) |
-| 2 | The kiosk: board, staff schedule, punches, batch, undo, review list, sweep lock and timer | Next |
-| 3 | The change feed and Bonjour | |
+| 2 | The kiosk: board, staff schedule, punches, batch, undo, review list, sweep lock and timer | **Done** (2026-12-26) |
+| 3 | The change feed and Bonjour | Next |
 | 4 | ENDPOINTS.md; employees, shifts, CSV import, settings, home | |
 | 5 | Schedule editing and templates | Question 1 first |
 | 6 | Schedule setup and attendance | |
@@ -44,6 +44,23 @@ One step of the contract's "Order of work" per session. The spec is
 - Tests: `tests/api_client.py` (`approved()`, `sign_in()`, `add_routes()`,
   `error()`).
 - After any change to an endpoint: `tools/export_api_schema.py`.
+
+## What step 2 left ready
+
+- `app/punches.py` has the rules for punches and `app/review.py` the review
+  list; `app/api/kiosk.py` only translates. `app/board.py` is the data behind
+  the board and the staff schedule, for the web pages and the API alike.
+- `repo.sweeping()` is the sweep lock. Take it before `storage.locked()`, never
+  inside it.
+- `timeutil.instant()` turns a local time into one that sorts and compares
+  correctly on the night the clocks go back.
+- `app/autoclose.py` is the timer, started in `main._serve`'s `serve_all()`.
+  Bonjour (step 3) starts beside it.
+- For step 3's areas: `punches.json` never bumps; `review.json` bumps `review`.
+- `GET /admin/home` has only `review`; step 4 adds the rest to `Home` in
+  `app/api/home.py`.
+- Tests: `tests/test_api_punches.py` has the fixtures `ipad` and `clock` and
+  the helpers `make`, `later`, `send` and `batch`.
 
 ## Things to know
 

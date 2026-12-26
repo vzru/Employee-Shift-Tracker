@@ -61,6 +61,16 @@ def elapsed(start: datetime, end: datetime) -> timedelta:
         return end - start      # datetime.min/max sentinels, far-off dates
 
 
+def instant(dt: datetime) -> datetime:
+    """A local wall time as the moment it was (naive, in UTC), to sort and
+    compare by: Python ignores ``fold`` when it compares naive datetimes, so
+    the two 1:30s of a repeated hour would be equal."""
+    try:
+        return dt - utc_offset(dt)
+    except (OverflowError, OSError, ValueError):
+        return dt               # as in elapsed
+
+
 def elapsed_hours(start: datetime, end: datetime) -> float:
     return elapsed(start, end).total_seconds() / 3600.0
 

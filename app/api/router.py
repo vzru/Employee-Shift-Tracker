@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from . import device, reference, signin
+from . import device, home, kiosk, reference, signin
 from .access import V1
 from .auth import begin
 from .errors import ErrorEnvelope
@@ -16,3 +16,5 @@ router = APIRouter(prefix=V1, dependencies=[Depends(begin)],
 router.include_router(device.router)
 router.include_router(signin.router)
 router.include_router(reference.router)
+router.include_router(kiosk.router)
+router.include_router(home.router)

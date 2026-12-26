@@ -6,6 +6,7 @@ are atomic and serialized.
 
 from __future__ import annotations
 
+import threading
 import uuid
 from datetime import date, datetime, timedelta
 from typing import Optional
@@ -13,8 +14,8 @@ from typing import Optional
 from . import audit, paths, storage
 from .models import AdminData, Employee, Settings, Shift
 from .timeutil import (
-    elapsed, elapsed_hours, hours_between, now_local, parse_iso, scheduled_clockout_after,
-    to_iso, week_start_for,
+    elapsed, elapsed_hours, hours_between, instant, now_local, parse_iso,
+    scheduled_clockout_after, to_iso, week_start_for,
 )
 
 # How many work weeks back the open-shift scan looks (clock actions, kiosk/admin
@@ -140,6 +141,23 @@ def update_admin(change) -> AdminData:
 
 # --- Shifts ------------------------------------------------------------------
 
+# Held while shifts are swept (closed automatically), and by a whole batch of
+# punches from the app (app/punches.py), so no shift is closed between two of
+# them. Always taken before storage.locked(), never while holding it: a sweep
+# in another thread takes them in that order.
+_SWEEPING = threading.RLock()
+
+
+def sweeping():
+    """The sweep lock, to keep shifts from being closed automatically while a
+    clock action is worked out::
+
+        with repo.sweeping():
+            ...
+    """
+    return _SWEEPING
+
+
 def _load_week_shifts_raw(week_start: date) -> list[dict]:
     return storage.read_json(paths.shifts_file(week_start), default=[])
 
@@ -179,6 +197,14 @@ def find_open_shift(employee_id: str, wsw: int | None = None) -> Optional[tuple[
             if s.employee_id == employee_id and s.clock_out is None and not s.voided:
                 return (week_start, s)
     return None
+
+
+def last_shift(employee_id: str, wsw: int | None = None) -> Optional[Shift]:
+    """The employee's latest shift by clock-in, voided ones left out, from the
+    recent weeks."""
+    theirs = [Shift(**s) for _week, s in recent_shifts(wsw)
+              if s["employee_id"] == employee_id and not s.get("voided")]
+    return max(theirs, key=lambda s: instant(parse_iso(s.clock_in)), default=None)
 
 
 def find_recent_closed_shift(
@@ -314,6 +340,10 @@ def find_misaligned_week_folders() -> list[str]:
     return sorted(misaligned)
 
 
+def _still_open(s: dict) -> bool:
+    return s.get("clock_out") is None and not s.get("voided")
+
+
 def scheduled_close(shift: Shift | dict, settings: Settings) -> Optional[datetime]:
     """When the clock-out schedule closes this open shift: the first scheduled
     closing time after it became open (the later of clock-in and opened_at —
@@ -345,28 +375,41 @@ def scheduled_close(shift: Shift | dict, settings: Settings) -> Optional[datetim
 def sweep_and_open_shifts(
     settings: Optional[Settings] = None,
 ) -> tuple[list[Shift], dict[str, Shift]]:
+    """Close shifts left open too long; returns (closed_shifts,
+    open_by_employee). See sweep."""
+    closed, open_map = sweep(settings)
+    return closed, {emp_id: shift for emp_id, (_week, shift) in open_map.items()}
+
+
+def sweep(
+    settings: Optional[Settings] = None, now: Optional[datetime] = None,
+) -> tuple[list[Shift], dict[str, tuple[date, Shift]]]:
     """
     In ONE pass over the recent weeks: auto-close any shift left open past
     its scheduled clock-out time (Settings.auto_clockout.schedule — recorded
     AT the scheduled time) or past Settings.auto_clockout.threshold_hours
     (recorded at "now", when the app noticed), and return
-    (closed_shifts, open_by_employee) for the remaining state — so a page can
-    sweep and read the current open shifts without scanning the files twice.
+    (closed_shifts, employee_id -> (week, open Shift)) for the remaining state
+    — so a page can sweep and read the current open shifts without scanning
+    the files twice.
 
     Only weeks that actually have a stale shift are rewritten, and each such
     write goes through storage.update_json (atomic, re-checked under the lock)
-    so a concurrent clock action can't be clobbered. There's no background
-    timer; callers invoke this opportunistically on page load. Closed shifts
-    are logged to the audit trail as actor "system".
+    so a concurrent clock action can't be clobbered. Runs every minute
+    (app/autoclose.py) and whenever a page that shows open shifts loads, one
+    sweep at a time. Closed shifts are logged to the audit trail as actor
+    "system".
     """
-    if settings is None:
-        settings = load_settings()
+    with _SWEEPING:
+        return _sweep(settings or load_settings(), now or now_local())
+
+
+def _sweep(settings: Settings, now: datetime) -> tuple[list[Shift], dict[str, tuple[date, Shift]]]:
     ac = settings.auto_clockout
     wsw = settings.overtime.week_start_weekday
-    now = now_local()
     now_iso = to_iso(now)
     closed: list[Shift] = []
-    open_map: dict[str, Shift] = {}
+    open_map: dict[str, tuple[date, Shift]] = {}
 
     for week_start in _recent_week_keys(wsw=wsw):
         raw = _load_week_shifts_raw(week_start)  # single read per week
@@ -389,7 +432,7 @@ def sweep_and_open_shifts(
                 for s in current:
                     # Re-check clock_out under the lock so a clock-out that
                     # landed between our read and this write isn't overwritten.
-                    if s["id"] in _stale and s.get("clock_out") is None:
+                    if s["id"] in _stale and _still_open(s):
                         s["clock_out"] = _stale[s["id"]]
                         s["hours"] = round(hours_between(s["clock_in"], s["clock_out"]), 2)
                         s["auto_clocked_out"] = True
@@ -401,7 +444,7 @@ def sweep_and_open_shifts(
             if s.get("voided"):
                 continue
             if s.get("clock_out") is None:
-                open_map.setdefault(s["employee_id"], Shift(**s))
+                open_map.setdefault(s["employee_id"], (week_start, Shift(**s)))
             elif s["id"] in stale_ids and s.get("auto_clocked_out"):
                 closed.append(Shift(**s))
 
@@ -414,6 +457,15 @@ def sweep_and_open_shifts(
     return closed, open_map
 
 
+def closed_at_closing_time(shift: Shift, settings: Settings) -> bool:
+    """The shift was closed by the clock-out schedule, at its closing time,
+    and nobody has changed it since."""
+    if not (shift.auto_clocked_out and shift.clock_out) or shift.edited or shift.voided:
+        return False
+    close = scheduled_close(shift, settings)
+    return close is not None and instant(parse_iso(shift.clock_out)) == instant(close)
+
+
 def auto_close_stale_shifts(settings: Optional[Settings] = None) -> list[Shift]:
     """Close stale open shifts and return them (see sweep_and_open_shifts).
     Kept for callers that only need the sweep, not the open map."""
@@ -424,6 +476,8 @@ def auto_close_stale_shifts(settings: Optional[Settings] = None) -> list[Shift]:
 def clock_in(
     employee_id: str, timestamp_iso: str, role_id: str,
     wsw: int | None = None, employee: Optional[Employee] = None,
+    opened_at: Optional[str] = None, punch_id: Optional[str] = None,
+    close_if_due: Optional[tuple[Settings, datetime]] = None,
 ) -> Shift:
     """
     Open a new shift for the employee, working ``role_id``, at
@@ -436,6 +490,11 @@ def clock_in(
 
     ``wsw`` and ``employee`` may be passed by a caller that already loaded
     them (e.g. the kiosk /clock handler) to avoid re-reading settings/employees.
+
+    ``opened_at`` is when the shift became open (see Shift.opened_at), now
+    unless given. ``punch_id`` is the app's punch it came from. With
+    ``close_if_due`` (settings, now), for a clock-in sent late, a shift whose
+    scheduled closing time has passed by then is filed already closed at it.
     """
     if wsw is None:
         wsw = _week_start_weekday()
@@ -461,8 +520,16 @@ def clock_in(
         role_title=role.title,
         department=role.department,
         hourly_rate=role.hourly_rate,
-        opened_at=to_iso(now_local()),
+        opened_at=opened_at or to_iso(now_local()),
+        in_punch_id=punch_id,
     )
+    if close_if_due is not None:
+        settings, now = close_if_due
+        close = scheduled_close(shift, settings)
+        if close is not None and instant(close) <= instant(now):
+            shift.clock_out = to_iso(close)
+            shift.hours = round(hours_between(shift.clock_in, shift.clock_out), 2)
+            shift.auto_clocked_out = True
 
     def mutator(current: list[dict]) -> list[dict]:
         current.append(shift.model_dump())
@@ -475,6 +542,8 @@ def clock_in(
 def add_shift(
     employee_id: str, clock_in_iso: str, clock_out_iso: str, role_id: str,
     wsw: int | None = None, employee: Optional[Employee] = None,
+    opened_at: Optional[str] = None, punch_ids: tuple[Optional[str], Optional[str]] = (None, None),
+    auto_clocked_out: bool = False,
 ) -> Shift:
     """
     Admin manual entry of a COMPLETED historical shift (both times required).
@@ -482,6 +551,10 @@ def add_shift(
     shift in the work week of its clock-in time, and computes the raw "hours".
     Unlike the kiosk this has no past-date bound — the admin is entering
     corrected history. Atomic under the storage lock.
+
+    Also a clock-in and clock-out the app saved while offline, filed as the
+    one closed shift they are: ``punch_ids`` names the two, ``opened_at`` is
+    the clock-in, and ``auto_clocked_out`` says it ends at closing time.
     """
     if wsw is None:
         wsw = _week_start_weekday()
@@ -507,6 +580,10 @@ def add_shift(
         department=role.department,
         hourly_rate=role.hourly_rate,
         hours=round(hours_between(clock_in_iso, clock_out_iso), 2),
+        auto_clocked_out=auto_clocked_out,
+        opened_at=opened_at,
+        in_punch_id=punch_ids[0],
+        out_punch_id=punch_ids[1],
     )
 
     def mutator(current: list[dict]) -> list[dict]:
@@ -554,11 +631,15 @@ def clock_out(
     employee_id: str, timestamp_iso: str,
     wsw: int | None = None,
     located: Optional[tuple[date, Shift]] = None,
+    punch_id: Optional[str] = None,
 ) -> Shift:
     """
     Close the employee's open shift at ``timestamp_iso``. Validates that the
     clock-out is not before the clock-in, and fills in the shift's raw "hours"
-    (clock_out - clock_in, not break-adjusted). Atomic under the storage lock.
+    (clock_out - clock_in, not break-adjusted). Atomic under the storage lock,
+    where the shift is checked to be still open: one closed in the meantime
+    (automatically, say) keeps the time it was closed at. ``punch_id`` is the
+    app's punch it came from.
 
     ``located`` may be passed by a caller that already found the open shift
     (the kiosk /clock handler) to skip re-scanning for it.
@@ -575,15 +656,49 @@ def clock_out(
 
     def mutator(current: list[dict]) -> list[dict]:
         for s in current:
-            if s["id"] == shift.id:
+            if s["id"] == shift.id and _still_open(s):
                 s["clock_out"] = timestamp_iso
                 s["hours"] = hours
-        return current
+                if punch_id:
+                    s["out_punch_id"] = punch_id
+                return current
+        raise ValueError("Employee is not clocked in.")
 
     storage.update_json(paths.shifts_file(week_start), default=[], mutator=mutator)
     shift.clock_out = timestamp_iso
     shift.hours = hours
+    if punch_id:
+        shift.out_punch_id = punch_id
     return shift
+
+
+def correct_auto_clock_out(week_start: date, shift_id: str, timestamp_iso: str,
+                           punch_id: str) -> Shift:
+    """The real clock-out of a shift that was closed automatically, sent late
+    by the app: the shift ends at that time instead, as if it had arrived on
+    time (so it isn't marked as edited). Only while the shift is still as it
+    was closed: re-checked under the storage lock."""
+    fixed: list[Shift] = []
+
+    def mutator(current: list[dict]) -> list[dict]:
+        for s in current:
+            if (s["id"] == shift_id and s.get("auto_clocked_out")
+                    and not s.get("edited") and not s.get("voided")):
+                s.update(clock_out=timestamp_iso, auto_clocked_out=False, out_punch_id=punch_id,
+                         hours=round(hours_between(s["clock_in"], timestamp_iso), 2))
+                fixed.append(Shift(**s))
+                return current
+        raise ValueError("That shift was changed since it was closed.")
+
+    storage.update_json(paths.shifts_file(week_start), default=[], mutator=mutator)
+    return fixed[0]
+
+
+def recent_shifts(wsw: int | None = None) -> list[tuple[date, dict]]:
+    """Every shift in the recent weeks (those the open-shift scan covers), as
+    stored, each with the week whose file holds it."""
+    return [(week_start, s) for week_start in _recent_week_keys(wsw=wsw)
+            for s in _load_week_shifts_raw(week_start)]
 
 
 def update_shift(

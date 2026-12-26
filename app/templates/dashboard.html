@@ -138,6 +138,7 @@
         <input type="hidden" name="employee_id" :value="emp.employee_id">
         <input type="hidden" name="role_id" :value="emp.role_id">
         <input type="hidden" name="timestamp" :value="timestamp">
+        <input type="hidden" name="clocked_in" :value="emp.clocked_in ? '1' : ''">
 
         <div>
           <span class="text-sm font-medium text-slate-700"
@@ -196,6 +197,9 @@
   const MAX_FUTURE_HOURS = {{ max_future_hours | tojson }};
   const MAX_PAST_HOURS = {{ max_past_hours | tojson }};
   const FUTURE_GRACE_MINUTES = 5;
+  // What the dialog asks about, and when a running shift is highlighted
+  // (board.dialog_rules; the app for iPad and Mac uses the same).
+  const RULES = {{ rules | tojson }};
   // The kiosk can be open on another PC whose clock is off, so times come
   // from the main PC's clock: the difference is measured when the page loads.
   const CLOCK_OFFSET = new Date({{ server_now | tojson }}).getTime() - Date.now();
@@ -283,7 +287,7 @@
         if (!since) return false;
         const started = new Date(since).getTime();
         if (isNaN(started)) return false;
-        return (this.now - started) / 3600000 > 12;
+        return (this.now - started) / 3600000 > RULES.long_running_hours;
       },
 
       select(e) {
@@ -349,12 +353,12 @@
         const warnings = [];
         const d = this.durationHours;
         if (d !== null && d >= 0) {
-          if (d > 24) warnings.push(`This shift would be ${d.toFixed(1)} hours long — more than 24 hours.`);
-          else if (d < 3) warnings.push(`This shift would be only ${d.toFixed(1)} hour(s) long.`);
+          if (d > RULES.long_shift_hours) warnings.push(`This shift would be ${d.toFixed(1)} hours long — more than ${RULES.long_shift_hours} hours.`);
+          else if (d < RULES.short_shift_hours) warnings.push(`This shift would be only ${d.toFixed(1)} hour(s) long.`);
         }
         const ahead = this.hoursFromNow;
-        if (ahead !== null && -ahead > 24) {
-          warnings.push('This time is more than 24 hours in the past — double check the date.');
+        if (ahead !== null && -ahead > RULES.past_warning_hours) {
+          warnings.push(`This time is more than ${RULES.past_warning_hours} hours in the past — double check the date.`);
         } else if (ahead !== null && ahead > FUTURE_GRACE_MINUTES / 60) {
           // Usually AM/PM or the date set wrong: 10 PM picked for 10 AM.
           const when = ahead < 1 ? `${Math.round(ahead * 60)} minutes` : `${ahead.toFixed(1)} hours`;

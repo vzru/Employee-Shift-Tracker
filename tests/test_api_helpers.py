@@ -299,7 +299,8 @@ class TestPayIsLeftOut:
                                   hourly_rate=23.45).model_dump()])
         manager = sign_in(approved(admin=True, cash=True), "manager")
         for client in (approved(), manager):
-            for path in ("info", "device/me", "time", "reference", "auth/session"):
+            for path in ("info", "device/me", "time", "reference", "auth/session",
+                         "kiosk/board", "kiosk/schedule", "admin/home"):
                 text = client.get(f"{V1}/{path}").text
                 assert "23.45" not in text and "$" not in text and "rate" not in text, path
 

@@ -138,6 +138,11 @@ class Shift(BaseModel):
     # so a backdated clock-in or a re-open never gets closed at a closing time
     # that had already passed. None (older shifts) means the clock-in time.
     opened_at: Optional[str] = None
+    # The iPad and Mac app's punches this shift was clocked in and out by (see
+    # app/punches.py), so one sent twice is never applied twice. None for a
+    # clock-in or clock-out made any other way.
+    in_punch_id: Optional[str] = None
+    out_punch_id: Optional[str] = None
 
 
 # --- Payroll settings (Ontario) ----------------------------------------------
@@ -273,10 +278,11 @@ class MinWageSettings(BaseModel):
 class AutoClockoutSettings(BaseModel):
     enabled: bool = True
     # Safety net for a forgotten clock-out: a shift still open past this many
-    # hours gets closed automatically. There is no background timer — this is
-    # checked opportunistically whenever the kiosk or admin panel is next
-    # loaded (see repo.auto_close_stale_shifts), so the recorded clock-out is
-    # whenever the app happened to notice, not exactly the threshold.
+    # hours gets closed automatically. Checked every minute (app/autoclose.py)
+    # and whenever the kiosk or admin panel is loaded (see
+    # repo.sweep_and_open_shifts). The recorded clock-out is when the app
+    # noticed: within about a minute of the threshold, or later if the app
+    # wasn't running then.
     threshold_hours: float = 24.0
     # Scheduled clock-out: per weekday (Monday=0 .. Sunday=6) the time any
     # still-open shift is closed, as "HH:MM" (24h) or "" for none. A time

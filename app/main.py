@@ -25,7 +25,7 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import backup, cash_backup, datainfo, network, paths, repo, security, singleton, storage, tls
+from . import autoclose, backup, cash_backup, datainfo, network, paths, repo, security, singleton, storage, tls
 from .api import errors as api_errors
 from .api.auth import QuietSessionCookie
 from .api.router import router as api_router
@@ -290,12 +290,17 @@ def _lan_certificate(cfg: network.NetworkConfig):
 def _serve(configs: list[uvicorn.Config]) -> None:
     """Run a uvicorn server for each config in one event loop until the
     window is closed. Each server catches Ctrl+C in turn and passes it on,
-    so one press stops them all."""
+    so one press stops them all. Shifts due to be clocked out automatically
+    are closed from the same loop meanwhile."""
     servers = [uvicorn.Server(c) for c in configs]
     configs[0].setup_event_loop()
 
     async def serve_all():
-        await asyncio.gather(*(s.serve() for s in servers))
+        closing = asyncio.create_task(autoclose.run())
+        try:
+            await asyncio.gather(*(s.serve() for s in servers))
+        finally:
+            closing.cancel()
 
     asyncio.run(serve_all())
 

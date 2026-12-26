@@ -80,6 +80,20 @@ the answers given in the last 24 hours to requests that aren't safe to repeat,
 so one sent twice (its answer was lost) isn't done twice: by device, sign-in,
 address and key, a SHA-256 of what was sent, and the answer, which can include
 pay when the admin asked. Safe to delete.
+api/punches.json holds every clock-in and clock-out the app sent in the last 30
+days, by the id the device gave it: when it was received ("received_at") and
+from which device ("device_id"), who, "in" or "out", the time, whether it was
+saved while the device was offline ("recorded_offline"), and what it was
+answered ("status", "code", "result", "message"). "shift_id" and "week_key" say
+which shift it's about, "wrote" is the clock-in or clock-out it stored there
+(null if it changed nothing), "late_correction" is true when it replaced an
+automatic clock-out, and "undo" is the answer to undoing it. If it's deleted,
+clock-ins and clock-outs can't be undone in the app, and one that was refused
+is looked at afresh if it's sent again. The shifts themselves aren't affected.
+api/review.json is the list "Clock-ins and clock-outs to check" on the admin
+home: ones that couldn't be recorded, or that look wrong ("kind", "code"), with
+the employee, the time, the device and the shift if there is one. Items go when
+someone dismisses them, or after 60 days.
 
 ### https/  (optional)
 The certificates other PCs connect with over HTTPS: ca.pem / ca-key.pem (this
@@ -113,6 +127,9 @@ raw "hours" (clock_out - clock_in, not break-adjusted) once clocked out:
         "hourly_rate": 17.6,
         "hours": 8.5,
         "auto_clocked_out": false,
+        "opened_at": "2026-07-06T09:00:05",
+        "in_punch_id": null,
+        "out_punch_id": null,
         "edited": false,
         "voided": false
       }
@@ -124,9 +141,14 @@ the March/November changeover night is off by one real hour; correct it in
 Admin > Shifts if it matters. Shifts recorded before roles existed have null role_id/
 role_title/department/hourly_rate. "auto_clocked_out": true means the shift
 was closed by the automatic-clock-out safety net (Admin > Settings), not a
-real clock-out — the recorded clock_out is whenever the app happened to
-notice it was left open past the configured threshold (default 24h), not
-necessarily the true end time. "edited": true means someone changed the
+real clock-out — the recorded clock_out is the scheduled closing time, or, for
+a shift left open past the configured threshold (default 24h), when the app
+noticed (it checks every minute while it runs), not necessarily the true end
+time. "opened_at" is when the clock-in was made, which can be later than the
+time picked for it: only closing times after both count (null in older shifts
+and ones entered by hand). "in_punch_id" and
+"out_punch_id" are the ids of the iPad and Mac app's clock-in and clock-out
+(see api/), null for any other. "edited": true means someone changed the
 shift's times or break by hand after it was recorded (the audit log keeps
 what they were); it is never cleared. "voided": true is a SOFT DELETE — the shift is
 kept here for the record but excluded from payroll, the Shifts summary, and

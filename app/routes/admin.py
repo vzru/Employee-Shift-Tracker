@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
 from .. import (
-    attendance, audit, coming_up, employment, payroll, repo, schedule_changes,
+    attendance, audit, coming_up, employment, payroll, repo, review, schedule_changes,
     schedule_undo, security, shift_import,
 )
 from ..deps import can_see_pay, redirect, require_admin, require_staff, templates
@@ -215,6 +215,8 @@ def admin_home(request: Request, ok: str | None = None, err: str | None = None,
             "misaligned_weeks": repo.find_misaligned_week_folders(),
             "long_open_shifts": long_open,
             "long_open_hours": repo.LONG_OPEN_HOURS,
+            # Clock-ins and clock-outs from the iPad and Mac app to look at.
+            "review": review.rows(names),
             "overdue": overdue,
             "published_conflicts": schedule_changes.published_conflicts(settings, employees),
             "employment_reminders": [r for r in employment.reminders(employees, today)
@@ -224,6 +226,14 @@ def admin_home(request: Request, ok: str | None = None, err: str | None = None,
             "coming": coming_up.coming_up(now, settings, employees),
         },
     )
+
+
+@router.post("/review/dismiss")
+def review_dismiss(request: Request, item: str = Form(...), _: str = Depends(require_staff)):
+    """Take an item off the home page's review list. It changes no shift."""
+    if not review.dismiss(item):
+        return redirect("/admin?err=" + quote_plus(review.GONE))
+    return redirect("/admin?ok=" + quote_plus(review.DISMISSED))
 
 
 # --- Employees ---------------------------------------------------------------

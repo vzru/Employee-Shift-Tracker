@@ -201,10 +201,9 @@
   <section class="rounded-xl border border-slate-200 bg-white p-5">
     <h2 class="font-semibold text-slate-900">Automatic clock-out</h2>
     <p class="text-sm text-slate-500">
-      Safety net for a forgotten clock-out. There's no background timer — a stale shift is closed
-      the next time the kiosk or admin panel happens to be viewed after the threshold passes, using
-      that moment as the recorded clock-out time. Auto-closed shifts are flagged on the Shifts page
-      so you can correct the real end time.
+      Safety net for a forgotten clock-out. The app checks every minute while it's running, and
+      closes a stale shift once the threshold passes, using that moment as the recorded clock-out
+      time. Auto-closed shifts are flagged on the Shifts page so you can correct the real end time.
     </p>
     <div class="mt-4 grid gap-4 sm:grid-cols-3">
       <label class="flex items-center gap-2">

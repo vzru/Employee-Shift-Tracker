@@ -126,6 +126,16 @@ def idempotency_file() -> Path:
     return api_dir() / "idempotency.json"
 
 
+def punches_file() -> Path:
+    """Clock-ins and clock-outs sent by the app, and what each was answered."""
+    return api_dir() / "punches.json"
+
+
+def review_file() -> Path:
+    """Clock-ins and clock-outs a manager should look at (app/review.py)."""
+    return api_dir() / "review.json"
+
+
 def demo_file() -> Path:
     """Only in a made-up data folder from tools/make_demo_data.py."""
     return data_dir() / "DEMO.txt"
