@@ -32,7 +32,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
-from . import audit, cash_calc as cc, paths, repo, storage
+from . import audit, cash_calc as cc, changes, paths, repo, storage
 from .cash_models import (
     BILL, COIN, DENOM_KINDS, DRAFT, ENTERED, FINAL, FROM_DEFAULT, FROM_FLOAT_SHEET, ROLL,
     CashDay, CashierCount, CashSettings, CountSheet, CountSnapshot, Denomination, Drawer, FloatSheet,
@@ -134,6 +134,7 @@ def _write_day(d: date, day: CashDay) -> None:
     if not day.floats and not day.counts and not day.shifts:
         if f.exists():
             f.unlink()
+            changes.saved(f)
         return
     storage.write_json(f, day.model_dump())
     _ensure_readme()

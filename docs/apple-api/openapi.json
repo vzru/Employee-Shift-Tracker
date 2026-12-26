@@ -366,6 +366,37 @@
         "title": "Card",
         "type": "object"
       },
+      "Changes": {
+        "properties": {
+          "areas": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "epoch": {
+            "title": "Epoch",
+            "type": "string"
+          },
+          "reset": {
+            "default": false,
+            "title": "Reset",
+            "type": "boolean"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "epoch",
+          "seq"
+        ],
+        "title": "Changes",
+        "type": "object"
+      },
       "ClockSafety": {
         "properties": {
           "buffer_minutes": {
@@ -1922,6 +1953,88 @@
           }
         },
         "summary": "Session"
+      }
+    },
+    "/api/v1/changes": {
+      "get": {
+        "description": "What changed after ``since``. The first call sends neither ``epoch``\nnor ``since`` and gets where the count is now.",
+        "operationId": "changes",
+        "parameters": [
+          {
+            "description": "The epoch that came with since.",
+            "in": "query",
+            "name": "epoch",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The epoch that came with since.",
+              "title": "Epoch"
+            }
+          },
+          {
+            "description": "The seq of the last answer.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The seq of the last answer.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "Seconds to hold the request while nothing has changed.",
+            "in": "query",
+            "name": "wait",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Seconds to hold the request while nothing has changed.",
+              "maximum": 25,
+              "minimum": 0,
+              "title": "Wait",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Feed"
       }
     },
     "/api/v1/device/me": {

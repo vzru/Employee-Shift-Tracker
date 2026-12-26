@@ -182,10 +182,10 @@ class TestPermissions:
     @pytest.mark.parametrize("admin, cash", [(False, False), (False, True), (True, False), (True, True)])
     def test_the_allowlist(self, lan, admin, cash):
         client = _with_test_areas(approved(admin=admin, cash=cash))
-        for path in ("info", "device/me", "time", "reference", "auth/session"):
+        for path in ("info", "device/me", "time", "reference", "auth/session", "changes"):
             assert client.get(f"{V1}/{path}").status_code == 200, path
         # Allowed through the gate, though nothing is there yet.
-        for path in ("kiosk/later", "device/later", "changes"):
+        for path in ("kiosk/later", "device/later"):
             error(client.get(f"{V1}/{path}"), 404, "not_found")
         assert client.post(f"{V1}/auth/logout").status_code == 204
 

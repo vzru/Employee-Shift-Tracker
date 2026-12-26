@@ -7,8 +7,8 @@ One step of the contract's "Order of work" per session. The spec is
 |---|---|---|
 | 1 | Foundations | **Done** (2026-12-25) |
 | 2 | The kiosk: board, staff schedule, punches, batch, undo, review list, sweep lock and timer | **Done** (2026-12-26) |
-| 3 | The change feed and Bonjour | Next |
-| 4 | ENDPOINTS.md; employees, shifts, CSV import, settings, home | |
+| 3 | The change feed and Bonjour | **Done** (2026-12-26). The app can test the kiosk now |
+| 4 | ENDPOINTS.md; employees, shifts, CSV import, settings, home | Next |
 | 5 | Schedule editing and templates | Question 1 first |
 | 6 | Schedule setup and attendance | |
 | 7 | Payroll and holiday pay | |
@@ -55,12 +55,28 @@ One step of the contract's "Order of work" per session. The spec is
 - `timeutil.instant()` turns a local time into one that sorts and compares
   correctly on the night the clocks go back.
 - `app/autoclose.py` is the timer, started in `main._serve`'s `serve_all()`.
-  Bonjour (step 3) starts beside it.
-- For step 3's areas: `punches.json` never bumps; `review.json` bumps `review`.
 - `GET /admin/home` has only `review`; step 4 adds the rest to `Home` in
   `app/api/home.py`.
 - Tests: `tests/test_api_punches.py` has the fixtures `ipad` and `clock` and
   the helpers `make`, `later`, `send` and `batch`.
+
+## What step 3 left ready
+
+- `app/changes.py` counts saves and maps each data file to its areas.
+  `storage.write_json` calls it, so new endpoints need nothing. A new data file
+  needs a line there or in `NO_AREAS` in `tests/test_api_changes.py`, which
+  fails until it has one. Anything that writes or removes a data file without
+  `write_json` calls `changes.saved(file)` itself.
+- `app/api/changes.py` is the endpoint. `schedule_undo.json` bumps nothing: it's
+  saved after the week's `schedule.json`, so if step 5 shows whether there's
+  something to undo, it needs an area of its own (ask the user: the contract's
+  table has none).
+- `app/bonjour.py` announces the service, started beside the timer. Tests never
+  send anything: they replace `AsyncZeroconf`.
+- Tests: `running()` in `tests/test_api_changes.py` serves the app on a real
+  port, through `main._serve`.
+- The README's area table names screens from steps 4 to 8 in words. Put in their
+  paths as they're built.
 
 ## Things to know
 
@@ -68,9 +84,7 @@ One step of the contract's "Order of work" per session. The spec is
 - `tests/test_session_timeout.py` fails when it's run on its own (it did
   before this work too): one test imports `tests.conftest` halfway, which
   moves the data folder. It passes in a full run.
-- `network.mdns_firewall_command()` and its place on the Other PCs page come
-  with Bonjour in step 3.
-- Signing out while a request is held is tested with a stand-in endpoint; add
-  the same test on `changes` in step 3.
+- To run a built `.exe` as a test, put it in a folder of its own with a
+  `data/DEMO.txt`: without that file it writes to this PC's real backup folders.
 - The full pay walk (every GET, as a manager and as a kiosk) starts in
   `test_api_helpers.py::TestPayIsLeftOut`; add each step's endpoints to it.

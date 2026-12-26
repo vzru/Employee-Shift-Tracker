@@ -458,3 +458,11 @@ def firewall_command(port: int) -> str:
     return (f'netsh advfirewall firewall add rule name="Employee Shift Tracker" '
             f'dir=in action=allow protocol=TCP localport={port} profile=private '
             f'remoteip=localsubnet')
+
+
+def mdns_firewall_command() -> str:
+    """Lets the iPad and Mac app on the same network (only) find this PC by
+    itself (app/bonjour.py)."""
+    return ('netsh advfirewall firewall add rule name="Employee Shift Tracker (Bonjour)" '
+            'dir=in action=allow protocol=UDP localport=5353 profile=private '
+            'remoteip=localsubnet')

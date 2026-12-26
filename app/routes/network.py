@@ -391,6 +391,7 @@ def network_page(request: Request, ok: str | None = None, err: str | None = None
         "sha256": tls.sha256_fingerprint(ca) if ca else "",
         "cert_err": cert_err,
         "firewall": network.firewall_command(cfg.port),
+        "mdns_firewall": network.mdns_firewall_command(),
         "requests": [{"code": r.code, "shown": network.show_code(r.code), "ip": r.ip,
                       "when": _when(r.created), "name": r.name,
                       "platform": _PLATFORMS.get(r.platform, "")}

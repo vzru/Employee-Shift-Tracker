@@ -25,7 +25,11 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import autoclose, backup, cash_backup, datainfo, network, paths, repo, security, singleton, storage, tls
+from . import (
+    autoclose, backup, bonjour, cash_backup, datainfo, network, paths, repo, security, singleton,
+    storage, tls,
+)
+from .api import changes as api_changes
 from .api import errors as api_errors
 from .api.auth import QuietSessionCookie
 from .api.router import router as api_router
@@ -290,17 +294,26 @@ def _lan_certificate(cfg: network.NetworkConfig):
 def _serve(configs: list[uvicorn.Config]) -> None:
     """Run a uvicorn server for each config in one event loop until the
     window is closed. Each server catches Ctrl+C in turn and passes it on,
-    so one press stops them all. Shifts due to be clocked out automatically
-    are closed from the same loop meanwhile."""
+    so one press stops them all. Two more things run in the same loop
+    meanwhile: shifts due to be clocked out automatically are closed, and
+    while other PCs can connect, the iPad and Mac app can find this one."""
     servers = [uvicorn.Server(c) for c in configs]
     configs[0].setup_event_loop()
 
     async def serve_all():
-        closing = asyncio.create_task(autoclose.run())
+        # The app's held change-feed requests are answered once the servers
+        # are stopping, instead of keeping them from stopping for that long.
+        api_changes.closing = lambda: any(s.should_exit for s in servers)
+        meanwhile = [asyncio.create_task(autoclose.run())]
+        if network.running is not None and network.running.lan:
+            meanwhile.append(asyncio.create_task(bonjour.run(network.running.lan_port)))
         try:
             await asyncio.gather(*(s.serve() for s in servers))
         finally:
-            closing.cancel()
+            api_changes.closing = lambda: False
+            for task in meanwhile:
+                task.cancel()
+            await asyncio.wait(meanwhile, timeout=5)    # Bonjour says goodbye
 
     asyncio.run(serve_all())
 

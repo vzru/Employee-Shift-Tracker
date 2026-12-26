@@ -32,7 +32,7 @@ from typing import Optional
 
 from pydantic import ValidationError
 
-from . import audit, cash, paths, storage
+from . import audit, cash, changes, paths, storage
 from .cash_models import CashDay, CashSettings
 from .timeutil import now_local, to_iso
 
@@ -330,6 +330,7 @@ def restore_bytes(data: bytes, label: str) -> None:
     with storage.locked():
         create_backup("before-restore")
         _replace_cash_folder(files)
+        changes.start_over()     # the iPad and Mac app reloads everything
     audit.log("cash_backup_restored", "admin", source=label)
 
 

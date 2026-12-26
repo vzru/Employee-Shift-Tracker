@@ -11,7 +11,8 @@ Key points:
   payroll data persists.
 * hiddenimports: uvicorn/anyio load their implementation submodules dynamically,
   and passlib loads its bcrypt backend dynamically, so PyInstaller can't see them
-  by static analysis — we collect them explicitly.
+  by static analysis — we collect them explicitly. zeroconf's modules are
+  compiled, so what they import can't be seen either.
 """
 
 from PyInstaller.utils.hooks import collect_submodules
@@ -19,6 +20,7 @@ from PyInstaller.utils.hooks import collect_submodules
 hiddenimports = (
     collect_submodules("uvicorn")
     + collect_submodules("anyio")
+    + collect_submodules("zeroconf")
     + [
         "passlib.handlers.bcrypt",
         "bcrypt",

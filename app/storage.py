@@ -19,6 +19,8 @@ Everything is stored as plain, human-readable JSON (indent=2) so the files are
 usable without the app. A large file only the app reads (the schedule's
 Undo and Redo lists) can be written ``compact``: on one line, which is much
 smaller and quicker to write.
+
+Every save is noted for the API's change feed (app/changes.py).
 """
 
 from __future__ import annotations
@@ -30,6 +32,8 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+
+from . import changes
 
 # One global lock for all data-file access. Re-entrant so a write helper can call
 # a read helper while holding it. The app is a single small local server, so a
@@ -91,6 +95,7 @@ def write_json(path: Path, data: Any, compact: bool = False) -> None:
             except OSError:
                 pass
             raise
+        changes.saved(path)
 
 
 def replace_file(src: str, dst: Path) -> None:

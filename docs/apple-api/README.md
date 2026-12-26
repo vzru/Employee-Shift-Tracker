@@ -10,8 +10,8 @@ changed it), and only while **Admin > Settings > Other PCs** is on.
 
 ## Setting a device up
 
-1. **Find the PC.** Finding it by Bonjour comes with step 3. Typing its
-   address (`https://<name or number>:8765`) always works.
+1. **Find the PC** by [Bonjour](#finding-the-main-pc), or let the person type
+   its address (`https://<name or number>:8765`), which always works.
 2. **Fetch the certificate, sending no device key:** `GET /device/certificate`
    (DER). `GET /api/v1/info` answers too.
 3. **Have the person compare fingerprints.** Compute the SHA-256 of the DER
@@ -49,6 +49,33 @@ curl --cacert ca.pem -H "$K" https://main-pc.local:8765/api/v1/device/me
 A new request from the same address replaces that address's older one. Limits:
 5 requests in 10 minutes from one address, and none while 20 codes wait. Both answer 429 `too_many_requests`; the first gives
 `details.retry_after_seconds`.
+
+### Finding the main PC
+
+While Other PCs is on, the main PC announces the Bonjour service
+`_shifttracker._tcp`:
+
+| | |
+|---|---|
+| Name | `Shift Tracker on MAIN-PC` |
+| Host (SRV) | `main-pc.local.`, or see below |
+| Port | The HTTPS port |
+| Addresses | IPv4 on private networks only |
+| TXT `api` | `1` |
+| TXT `ca` | The first 16 hex digits of the CA's SHA-256: `ca_sha256` from `/info` without its spaces |
+
+- **Connect by the host when it's one name and `.local`.** After the PC is
+  renamed its certificate can't carry the new name, and then the host is the
+  service's own name, ending in `._shifttracker._tcp.local.`: connect by the
+  resolved IPv4 address instead.
+- **Anyone on the network can announce anything.** `ca` is only for showing a
+  known PC as known, or noticing that its CA was remade. It never replaces
+  comparing the whole fingerprint in step 3.
+- When the PC's window is just closed, it can go on being listed for over an
+  hour. Judge whether it's there by connecting.
+- If it isn't found: Local Network access is off for the app on the device, the
+  main PC's firewall is blocking UDP 5353 (its Other PCs page has the command),
+  or the Wi-Fi keeps devices from seeing each other. Offer typing the address.
 
 ### Certificates
 
@@ -116,8 +143,8 @@ sets the `session` cookie. `GET /api/v1/auth/session` says who is signed in
   refresh after a change-feed event, a timer, prefetching. Those don't keep
   the sign-in alive. Forgetting it leaves people signed in forever.
 - When the user signs out, cancel the requests still running, and send
-  `changes` (step 3) from a `URLSession` with no cookie storage, so a late
-  answer can't bring the sign-in back.
+  `changes` from a `URLSession` with no cookie storage, so a late answer can't
+  bring the sign-in back.
 - 401 `signed_out`: ask for the password. 403 `admin_only`: a manager is
   signed in, and that's for the admin.
 
@@ -227,6 +254,68 @@ the week and pay week, the break rule, every department and role, each
 department's colour index, and whether manager sign-in is on.
 `cash_day_cutoff` is there only for a device with `cash`.
 
+## Staying up to date
+
+`GET /api/v1/changes` says which areas of the data changed, so the app reloads
+only the screens that show them. Any approved device may call it, and it never
+keeps anyone signed in.
+
+```sh
+curl --cacert ca.pem -H "$K" https://main-pc.local:8765/api/v1/changes
+# {"epoch": "5f0c...", "seq": 41, "areas": []}
+curl --cacert ca.pem -H "$K" \
+     "https://main-pc.local:8765/api/v1/changes?epoch=5f0c...&since=41&wait=25"
+# {"epoch": "5f0c...", "seq": 43, "areas": ["board", "shifts:2026-12-20"]}
+```
+
+1. **Call it with neither `epoch` nor `since` before loading anything else.**
+   Keep the `epoch` and `seq` it gives. Called after loading, it can miss a
+   change made in between.
+2. Then keep calling it with the last `epoch` and `seq` (as `since`), and
+   `wait=25`. It answers at once if something changed, and otherwise when
+   something does, or after `wait` seconds with no areas. Give the request a
+   timeout longer than that, like 40 seconds.
+3. Reload what the areas name, with `X-Background: 1` on requests that need the
+   sign-in, and call again with the new `seq`.
+4. **`reset: true`** comes instead of `areas` when the server can't say what
+   changed: it restarted, a cash backup was restored, or the app was away for
+   more than 1000 saves. Reload everything, and carry on from the new `epoch`
+   and `seq`.
+
+- **Answered early with no areas? Wait 2 seconds before calling again.** A
+  device can have 2 requests held at a time; more are answered at once, and so
+  are held ones when the main PC's program is closing.
+- After an error or no answer, wait a little longer each time, and call with the
+  same `epoch` and `seq`.
+- One thing a person does can come as two answers, a moment apart.
+- An area only says that something in it may have changed. Reloading is always
+  safe.
+
+| Area | What was saved | Reload |
+|---|---|---|
+| `board` | Employees, settings, a shift, a schedule, or special hours | `/kiosk/board` |
+| `reference` | Employees or settings | `/reference` |
+| `employees` | An employee | Employee lists; any screen with their names or roles: the staff schedule, `/admin/home`, schedule, shifts, payroll |
+| `settings` | Settings or a password | Settings; the staff schedule; `/auth/session` while someone is signed in (a changed password signs people out); payroll |
+| `shifts:<week_start>` | A recorded shift, or its break | That week's shifts and attendance; payroll with a day in it |
+| `schedule:<week_start>` | A planned shift, publishing, or an absence | The staff schedule for that week; the schedule editor and attendance for it |
+| `schedule_setup` | Special hours, staffing needs, availability, or time off | The staff schedule; the schedule editor; those setup screens |
+| `templates` | Schedule templates | The template list |
+| `holidays` | Who gets holiday pay | Holiday pay; payroll |
+| `cash:<date>` | A cash sheet of that business date | That day's cash; the summary and history |
+| `cash_settings` | Cash settings, or a new name for the suggestions | Cash settings; `/reference` and `/time` (the cutoff); an open day's drawers |
+| `review` | The review list | `/admin/home` |
+
+`<week_start>` is the week whose file holds it: a shift's `week_key`.
+
+Not in the feed:
+
+- **The clock.** Nothing is saved at midnight, or when a new pay week or cash
+  day starts. Reload the board every minute and at those times yourself.
+- **The device's own permissions, name, or removal.** Read `/device/me` when
+  the app opens, and after a `device_not_allowed`.
+- **Passes**, which the app doesn't have.
+
 ## The kiosk
 
 Every approved device may use these, and none needs a sign-in or keeps one
@@ -247,9 +336,9 @@ by department.
   before this pay week.
 - `scheduled_today` is for that card's role; `upcoming_shifts` is the next 7
   days in any role. Both are from the published schedule.
-- `version` changes whenever anything else in the answer does. Until the
-  change feed (step 3), ask every 15 seconds, as the web board does, and
-  redraw when it's different.
+- Reload it when [the change feed](#staying-up-to-date) says `board`, and every
+  minute. `version` changes whenever anything else in the answer does, so
+  there's nothing to redraw while it's the same.
 
 `GET /api/v1/kiosk/schedule?week=2026-12-27` is the published staff schedule
 for the week holding that date, or this week without it. A week that isn't
@@ -447,3 +536,11 @@ Where this differs from [CONTRACT.md](CONTRACT.md), and what it left open:
    the web page.
 8. **The settings page's note about the hours limit** said there was no
    background timer, so it was changed.
+9. **`changes` with `epoch` but no `since`** answers `reset: true`: there's no
+   telling what that app has seen.
+10. **Held `changes` requests also end when the device hangs up or the main PC's
+    program is closing.** Otherwise a request the app gave up on would take one
+    of its two places, and closing the program could take 25 seconds.
+11. **The Bonjour service is announced again when the main PC's addresses
+    change,** checked every minute, so it's found after joining the network late
+    or getting a new address.
