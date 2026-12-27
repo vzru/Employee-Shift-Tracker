@@ -757,3 +757,7 @@ Alpine.js (vendored, offline) · bcrypt via passlib · packaged with PyInstaller
   rest periods and the schedule alike). In the hour that happens twice in
   November, the kiosk records which one it was; on the Shifts page those
   times say "before" or "after clocks went back".
+Only that file is replaced: `dist\data` and `dist\demo` are left as they are.
+If the app is running from `dist`, close it first; the build stops without
+changing anything until you do.
+

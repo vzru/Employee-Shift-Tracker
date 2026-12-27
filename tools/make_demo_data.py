@@ -11,10 +11,9 @@ double-clicking <folder>\\EmployeeShiftTracker.exe opens the demo. An older exe
 isn't copied (and an older copy already in <folder> is removed): it wouldn't
 have the latest changes, and one from before the demo marker would back the
 demo up into this PC's own backup folders. So build first (.\\build.ps1, which
-empties dist, dist\\demo included), then make the demo. Admin password:
-demo1234; manager password (hours only, no pay): manager1234. Dates are
-relative to today, so re-running it later gives the same picture around the
-new date.
+leaves dist\\demo as it is), then make the demo. Admin password: demo1234;
+manager password (hours only, no pay): manager1234. Dates are relative to
+today, so re-running it later gives the same picture around the new date.
 
 The data folder gets a DEMO.txt, so every page says "Demo" and the app keeps
 its daily backups in <folder>\\demo-backups. In this PC's own backup folders,
@@ -556,8 +555,7 @@ def place_exe(out: Path, root: Path = ROOT) -> tuple[Path | None, list[str]]:
         notes.append(f"{exe} was NOT copied: it was built {_when(exe.stat().st_mtime)}, but "
                      f"{changed}, so it doesn't have the latest changes, and an exe that "
                      "predates the demo marker would back this demo up into this PC's own backup "
-                     "folders. Build it again with .\\build.ps1 (which empties dist, dist\\demo "
-                     "included), then run this script again.")
+                     "folders. Build it again with .\\build.ps1, then run this script again.")
     if copy.exists() and copy.stat().st_mtime < newest:
         built = _when(copy.stat().st_mtime)
         copy.unlink()
