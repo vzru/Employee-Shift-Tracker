@@ -149,3 +149,126 @@ class TestHolidayRoutes:
         assert (hp.enabled, hp.premium_multiplier) == (True, 2.0)
         admin_client.post("/admin/settings", data={})
         assert repo.load_settings().holiday_pay.enabled is False
+
+
+class TestPrintSummary:
+    """The printed sheet: the holiday part of a shift, and the stat pay page."""
+
+    def _summary(self, start=RANGE[0], end=RANGE[1], **kw):
+        return payroll.build_summary(payroll.compute_payroll(start, end), start, end, **kw)
+
+    def _html(self, client, start="2026-06-28T00:00", end="2026-07-05T00:00"):
+        return client.get(f"/admin/payroll/summary?start={start}&end={end}").text
+
+    def _policy_on(self):
+        s = repo.load_settings()
+        s.holiday_pay.enabled = True
+        repo.save_settings(s)
+
+    def test_holiday_part_shown_under_the_shift(self, admin_client, make_employee, make_shift):
+        self._policy_on()
+        make_employee()
+        make_shift("2026-07-01T16:30:00", "2026-07-02T00:16:00")    # 7.50 on Canada Day, 0.27 after
+        make_shift("2026-07-03T09:00:00", "2026-07-03T13:00:00")
+        days = self._summary().grid[0].positions[0].weeks[0].days
+        assert [(sh.hours, sh.holiday_hours) for d in days for sh in d] == [(7.77, 7.5), (4.0, 0.0)]
+        html = self._html(admin_client)
+        assert '7.77<span class="hol">7.50 H</span></span>' in html
+        assert html.count(" H</span></span>") == 1
+
+    def test_stat_pay_page(self, admin_client, make_employee, make_shift):
+        self._policy_on()
+        make_employee(rate=20.0, vacation_pay_percent=4.0)
+        make_employee(emp_id="e2", first="Sam", last="Lee", rate=10.0)
+        make_shift("2026-06-22T09:00:00", "2026-06-22T17:00:00")                  # 8 h: 0.40
+        make_shift("2026-06-23T09:00:00", "2026-06-23T13:00:00", emp_id="e2", rate=10.0)
+        make_shift("2026-06-29T09:00:00", "2026-06-29T13:00:00")
+        s = self._summary()
+        sp = s.stat_pay
+        assert (sp.holidays, sp.windows) == ([("Canada Day", "Wed Jul 1")], ["May 31 – Jun 27"])
+        assert [(ln.name, ln.window_hours, ln.hours, ln.hours_with_vacation, ln.pay) for ln in sp.lines] == [
+            ("Jane Doe", [8.0], [0.4], 0.42, 8.32), ("Sam Lee", [4.0], [0.2], 0.21, 2.08)]
+        # The same money payroll adds.
+        assert sp.total.pay == s.holiday_pay == 10.4 and sp.total.hours == [0.6]
+        html = self._html(admin_client)
+        page = html[html.index('id="stat-pay"'):]
+        assert "Public Holiday (Stat) Pay" in page and "$8.32" in page and "$10.40" in page
+        assert "Canada Day stat hrs" in page and "listed on the next page" in html
+
+    def test_hours_show_without_pay_rates(self, admin_client, make_employee, make_shift):
+        self._policy_on()
+        make_employee(rate=0.0)
+        make_shift("2026-06-22T09:00:00", "2026-06-22T17:00:00", rate=0.0)
+        [line] = self._summary().stat_pay.lines
+        assert (line.hours, line.pay) == ([0.4], 0.0)
+        html = self._html(admin_client)
+        page = html[html.index('id="stat-pay"'):html.index("<script>")]
+        assert ">0.40</td>" in page and "$" not in page
+        assert "recorded without a pay rate" in page
+
+    def test_some_hours_without_a_rate(self, settings_writer, make_employee, make_shift):
+        settings_writer(holiday_enabled=True)
+        make_employee()
+        make_shift("2026-06-22T09:00:00", "2026-06-22T17:00:00")
+        make_shift("2026-06-23T09:00:00", "2026-06-23T17:00:00", rate=0.0)
+        make_shift("2026-06-24T09:00:00", None)
+        sp = self._summary().stat_pay
+        assert (sp.no_rate, sp.open_shifts) == (["Jane Doe"], ["Jane Doe"])
+
+    def test_two_holidays_with_one_not_eligible(self, settings_writer, make_employee, make_shift):
+        settings_writer(holiday_enabled=True)
+        make_employee()
+        make_employee(emp_id="e2", first="Sam", last="Lee")
+        for emp in ("e1", "e2"):
+            make_shift("2026-12-14T09:00:00", "2026-12-14T17:00:00", emp_id=emp)
+        repo.set_holiday_ineligible(date(2026, 12, 26), {"e2"})
+        s = self._summary(date(2026, 12, 20), date(2026, 12, 26))
+        sp = s.stat_pay
+        assert [n for n, _d in sp.holidays] == ["Christmas Day", "Boxing Day"] and len(sp.windows) == 1
+        assert [(ln.name, ln.hours, ln.total_hours) for ln in sp.lines] == [
+            ("Jane Doe", [0.4, 0.4], 0.8), ("Sam Lee", [0.4, 0.0], 0.4)]
+        assert sp.not_eligible == ["Sam Lee (Boxing Day)"]
+        assert sp.total.pay == s.holiday_pay
+
+    def test_split_by_position(self, admin_client, make_employee, make_shift):
+        # Two positions at different rates: each has its share, and they add up.
+        self._policy_on()
+        make_employee(rate=20.0, vacation_pay_percent=4.0)
+        make_shift("2026-06-22T09:00:00", "2026-06-22T17:00:00")
+        make_shift("2026-06-23T09:00:00", "2026-06-23T13:10:00", rate=30.0, role_id="r2",
+                   role_title="Technician", department="Lanes")
+        s = self._summary()
+        [line] = s.stat_pay.lines
+        assert [(p.name, p.window_hours, p.hours, p.pay) for p in line.positions] == [
+            ("Technician", [4.17], [0.21], 6.5), ("Cook", [8.0], [0.4], 8.32)]
+        assert (line.hours, line.pay) == ([0.61], 14.82) and line.pay == s.holiday_pay
+        page = self._html(admin_client).split('id="stat-pay"')[1]
+        assert ">Technician</td>" in page and ">Cook</td>" in page and "All positions" in page
+
+    def test_shares_add_up(self):
+        assert payroll._shares(1.0, [1, 1, 1]) == [0.33, 0.34, 0.33]
+        assert payroll._shares(5.0, [0, 0]) == [5.0, 0.0]
+        assert sum(payroll._shares(8.33, [3.1, 0.2, 7.7])) == 8.33
+
+    def test_no_page_without_any(self, admin_client, make_employee, make_shift):
+        make_employee()
+        make_shift("2026-06-22T09:00:00", "2026-06-22T17:00:00")
+        make_shift("2026-07-01T09:00:00", "2026-07-01T17:00:00")
+        assert 'id="stat-pay"' not in self._html(admin_client)          # policy off
+        self._policy_on()
+        assert 'id="stat-pay"' in self._html(admin_client)
+        # A week with no holiday; and one with nobody in the 4 weeks before it.
+        assert 'id="stat-pay"' not in self._html(admin_client, "2026-07-05T00:00", "2026-07-12T00:00")
+        assert self._summary(date(2026, 5, 17), date(2026, 5, 23)).stat_pay is None
+
+    def test_manager_gets_the_hours_only(self, admin_client, make_employee, make_shift):
+        self._policy_on()
+        make_employee(rate=20.0)
+        make_shift("2026-06-22T09:00:00", "2026-06-22T17:00:00")
+        s = self._summary(show_pay=False)
+        from app.deps import templates
+        html = templates.env.get_template("admin_payroll_summary.html").render(
+            s=s, show_pay=False, start="", end="")
+        page = html[html.index('id="stat-pay"'):html.index("<script>")]
+        assert "Public Holiday (Stat) Hours" in page and ">0.40</td>" in page
+        assert "$" not in page and "pay rate" not in page

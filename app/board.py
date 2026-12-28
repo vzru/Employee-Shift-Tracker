@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Optional
 
-from . import hours, payroll, punches, repo, schedule
+from . import hours, payroll, punches, repo, salaried, schedule
 from .models import Employee, ScheduledShift, Settings, Shift
 from .timeutil import (
     instant, now_local, parse_hhmm, parse_iso, pay_week_start_for, week_start_for,
@@ -109,11 +109,15 @@ def _upcoming(settings: Settings, now: datetime) -> dict[str, list[Planned]]:
 
 
 def _cards(employee: Employee, open_shift: Optional[Worked],
-           today: dict[tuple[str, str, str], list[Planned]]) -> list[Card]:
-    """A card for each role the employee holds."""
+           today: dict[tuple[str, str, str], list[Planned]], salaried_roles: set[str]) -> list[Card]:
+    """A card for each role the employee holds, except ones they're paid fixed
+    weekly hours for (``salaried_roles``), which nobody clocks in to. They can
+    still clock out of a shift in one."""
     cards = []
     for role in employee.roles:
         here = open_shift is not None and open_shift.shift.role_id == role.id
+        if role.id in salaried_roles and not here:
+            continue
         cards.append(Card(
             employee=employee, role_id=role.id, role_title=role.title, department=role.department,
             open=open_shift if here else None, blocked=open_shift is not None and not here,
@@ -154,7 +158,8 @@ def load(settings: Settings, now: Optional[datetime] = None) -> Board:
     sections: dict[str, list[Card]] = {}
     for e in employees:
         open_shift = Worked(*open_map[e.id]) if e.id in open_map else None
-        for card in _cards(e, open_shift, today):
+        paid_anyway = {f.role_id for f in salaried.in_effect(e, pay_week_start.date())}
+        for card in _cards(e, open_shift, today, paid_anyway):
             sections.setdefault(card.department, []).append(card)
     for cards in sections.values():
         cards.sort(key=lambda c: (c.employee.short_name.lower(), c.role_title.lower()))

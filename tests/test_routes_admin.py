@@ -340,6 +340,39 @@ class TestPayroll:
         assert r.status_code == 200
         assert "Vacation pay" in r.text
 
+    def test_preview_breaks_employees_down_by_position(self, admin_client, make_employee,
+                                                       make_shift, settings_writer):
+        settings_writer(holiday_enabled=True)
+        make_employee(rate=20.0)
+        desk = dict(rate=18.0, role_id="r2", role_title="Desk", department="Lanes")
+        make_shift("2026-06-29T12:00:00", "2026-06-29T14:30:00")
+        make_shift("2026-06-29T14:30:00", "2026-06-29T15:30:00", **desk)   # same day, other role
+        make_shift("2026-07-01T09:00:00", "2026-07-01T13:00:00", **desk)   # Canada Day
+        make_shift("2026-07-02T09:00:00", None, role_id="r3", role_title="Host", department="Party")
+        html = admin_client.get("/admin/payroll?start=2026-06-28&end=2026-07-04").text
+        data = json.loads(html.split("payrollTables(", 1)[1].split(")'>", 1)[0])
+        (jane,) = data["main"]
+        assert (jane["regular_hours"], jane["premium_hours"], jane["total_hours"]) == (3.5, 4.0, 7.5)
+        assert [(p["role_title"], p["regular_hours"], p["premium_hours"], p["hours"],
+                 p["rates"], p["regular_pay"], p["premium_pay"], p["pay"])
+                for p in jane["positions"]] == [
+            ("Desk", 1.0, 4.0, 5.0, [18.0], 18.0, 108.0, 126.0),
+            ("Host", 0.0, 0.0, 0.0, [], 0.0, 0.0, 0.0),            # open: nothing paid yet
+            ("Cook", 2.5, 0.0, 2.5, [20.0], 50.0, 0.0, 50.0)]
+        assert [(p["role_title"], p["hours"]) for p in data["role"]] == [("Desk", 5.0), ("Cook", 2.5)]
+        assert "Position<" in html and "Holiday hrs<" in html
+
+    def test_holiday_hours_show_without_pay_rates(self, admin_client, make_employee,
+                                                  make_shift, settings_writer):
+        settings_writer(holiday_enabled=True)
+        make_employee(rate=0.0)                                             # rates not entered
+        make_shift("2026-07-01T09:00:00", "2026-07-01T13:00:00", rate=0.0)
+        html = admin_client.get("/admin/payroll?start=2026-06-28&end=2026-07-04").text
+        assert "Holiday hrs<" in html and "Holiday pay<span" not in html   # no $ to show
+        data = json.loads(html.split("payrollTables(", 1)[1].split(")'>", 1)[0])
+        assert data["main"][0]["premium_hours"] == 4.0
+        assert data["main"][0]["positions"][0]["rates"] == []
+
     def test_export_csv(self, admin_client, make_employee, make_shift):
         make_employee(rate=20.0)
         make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
@@ -369,6 +402,18 @@ class TestPayroll:
         assert "Jun 28, 2026 – Jul 4, 2026" in r.text
         assert "Mon Jun 29" in r.text and "Total hrs" in r.text   # hours-by-day grid
         assert "Reg pay" not in r.text and "Week of" not in r.text
+        for heading in ("Position", "Reg hrs", "Holiday hrs", "OT hrs"):
+            assert f">{heading}</th>" in r.text
+        assert ">Cook</td>" in r.text and "All positions" not in r.text   # one position: no subtotal
+
+    def test_print_summary_several_positions(self, admin_client, make_employee, make_shift):
+        make_employee(rate=20.0)
+        make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
+        make_shift("2026-06-30T09:00:00", "2026-06-30T13:00:00",
+                   role_id="r2", role_title="Desk", department="Lanes")
+        html = admin_client.get("/admin/payroll/summary?start=2026-06-28&end=2026-07-04").text
+        assert html.count(">Jane Doe</td>") == 1 and 'rowspan="3"' in html
+        assert ">Cook</td>" in html and ">Desk</td>" in html and "All positions" in html
 
     def test_print_summary_two_weeks(self, admin_client, make_employee, make_shift):
         make_employee(rate=20.0)

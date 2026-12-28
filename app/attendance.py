@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from typing import Optional
 
-from . import repo, schedule
+from . import breaks, repo, schedule
 from .models import Employee, ScheduledShift, Settings, Shift
 from .timeutil import elapsed_hours, now_local, parse_iso, week_start_for
 
@@ -60,10 +60,12 @@ class AttendanceItem:
 
     @property
     def worked_hours(self) -> float:
-        """Raw clocked hours (like the Shifts page), 0 while still open."""
+        """Clocked hours less the breaks taken at the kiosk (the scheduled
+        hours are without breaks too), 0 while still open."""
         if not (self.clock_in and self.clock_out):
             return 0.0
-        return elapsed_hours(self.clock_in, self.clock_out)
+        taken = breaks.taken_minutes(self.worked) if self.worked else 0
+        return elapsed_hours(self.clock_in, self.clock_out) - taken / 60.0
 
     @property
     def can_add_worked(self) -> bool:

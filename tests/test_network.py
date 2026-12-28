@@ -266,6 +266,17 @@ class TestApprovedPC:
         entry = _audit(data_dir)[-1]
         assert entry["action"] == "clock_in" and entry["pc"] == "Bar PC"
 
+    def test_break_from_the_kiosk(self, bar_pc, make_employee, data_dir):
+        make_employee()
+        now, own = to_iso(now_local())[:16], {"sec-fetch-site": "same-origin"}
+        bar_pc.post("/clock", data={"employee_id": "e1", "role_id": "r1", "timestamp": now},
+                    headers=own)
+        r = bar_pc.post("/break", data={"employee_id": "e1", "minutes": 30, "timestamp": now},
+                        headers=own)
+        assert "ok=" in r.headers["location"]
+        entry = _audit(data_dir)[-1]
+        assert entry["action"] == "break_added" and entry["pc"] == "Bar PC"
+
     def test_main_pc_actions_have_no_pc(self, client, make_employee, data_dir):
         make_employee()
         client.post("/clock", data={"employee_id": "e1", "role_id": "r1",

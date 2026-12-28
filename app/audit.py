@@ -8,8 +8,10 @@ the whole-file atomic rewrite used for payroll data. Open it directly in a
 text editor if you need to review it.
 
 Logged actions: employee_added, employee_modified, employee_deactivated,
-employee_activated, shift_added, shift_edited, shift_voided, shift_unvoided,
-shift_auto_clocked_out, clock_in, clock_out, and for the schedule:
+employee_activated, fixed_hours_changed (a salaried employee's fixed weekly
+hours, "old" and "new"), shift_added, shift_edited, shift_voided, shift_unvoided,
+shift_auto_clocked_out, clock_in, clock_out, break_added, break_changed (with
+the old start and minutes), break_removed, and for the schedule:
 schedule_shift_added, schedule_shift_edited, schedule_shift_deleted,
 schedule_published, schedule_unpublished, schedule_copied,
 schedule_template_saved, schedule_template_applied, schedule_template_deleted,

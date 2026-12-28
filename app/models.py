@@ -38,6 +38,27 @@ class Role(BaseModel):
     hourly_rate: float = 0.0      # dollars/hour
 
 
+class FixedHours(BaseModel):
+    """
+    Hours paid every pay week to someone who doesn't clock in (a salaried
+    employee), from the pay week starting on ``start`` until the same
+    position's next entry; 0 hours stops them. The position's name and rate
+    are a snapshot, like a shift's. See app/salaried.py.
+    """
+    id: str
+    start: str                    # "YYYY-MM-DD", the first day of a pay week
+    hours: float                  # a week
+    role_id: str
+    role_title: str
+    department: str
+    hourly_rate: float = 0.0
+
+    @field_validator("start")
+    @classmethod
+    def _check_start(cls, v: str) -> str:
+        return date.fromisoformat(v).isoformat()
+
+
 class Employee(BaseModel):
     id: str                       # stable opaque id (uuid4 hex, short)
     first_name: str                # stored ONLY in employees.json
@@ -69,6 +90,8 @@ class Employee(BaseModel):
     # A signed agreement to work over 48 hours in a work week (ESA excess
     # hours). Without one, weeks over 48 h are flagged.
     excess_hours_agreement: bool = False
+    # Salaried: hours paid each pay week without clocking in (app/salaried.py).
+    fixed_hours: list[FixedHours] = Field(default_factory=list)
 
     @field_validator("hire_date", "end_date", "birth_date")
     @classmethod
@@ -98,6 +121,13 @@ class Employee(BaseModel):
         if given and last:
             return f"{given} {last[0].upper()}."
         return given or last
+
+
+class ShiftBreak(BaseModel):
+    """An unpaid break taken during a shift (see app/breaks.py)."""
+    id: str
+    start: str                    # ISO 8601 local timestamp string
+    minutes: int                  # in steps of 15
 
 
 class Shift(BaseModel):
@@ -143,6 +173,9 @@ class Shift(BaseModel):
     # clock-in or clock-out made any other way.
     in_punch_id: Optional[str] = None
     out_punch_id: Optional[str] = None
+    # Breaks taken from the kiosk instead of clocking out. A break can run past
+    # the clock-out (clocked out during it): only the part inside counts.
+    breaks: list[ShiftBreak] = Field(default_factory=list)
 
 
 # --- Payroll settings (Ontario) ----------------------------------------------

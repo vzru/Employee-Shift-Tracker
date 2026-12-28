@@ -27,6 +27,12 @@ shift that itself straddles the threshold is split between the two). Shifts
 recorded before roles existed have no rate snapshot and are priced at $0 —
 see the migration note in repo.py.
 
+SALARIED EMPLOYEES (app/salaried.py) are paid fixed hours for each pay week
+that starts in the period, without clocking in. They're regular hours, never
+overtime themselves, but come first in their week: hours clocked on top of
+them count toward the threshold. A public holiday in such a week is covered by
+them, so there's no public holiday pay on top.
+
 MONEY: pay is accumulated in Decimal and rounded to cents (half-up) only at
 the end, so float drift can never leak into a dollar figure. Hours stay float
 (they're durations, and 2-decimal rounding there matches the Shifts page).
@@ -40,10 +46,10 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
-from . import repo
-from .models import Settings
+from . import breaks, repo, salaried
+from .models import FixedHours, Settings, Shift
 from .timeutil import (
-    elapsed, elapsed_hours, format_ampm, hours_between, now_local, parse_iso, parse_hhmm,
+    elapsed, elapsed_hours, format_ampm, hours_between, instant, now_local, parse_iso, parse_hhmm,
     pay_week_start_for, week_start_for,
 )
 
@@ -98,6 +104,15 @@ class WeeklyHours:
         return ws.date().isoformat() if ws.time() == time(0) else ws.strftime("%Y-%m-%d %H:%M")
 
 
+def _weekly_hours(hours: dict[datetime, float]) -> list[WeeklyHours]:
+    """Hours by pay-week start, as a list sorted by week."""
+    return [WeeklyHours(week_start=ws, hours=round(h, 2)) for ws, h in sorted(hours.items())]
+
+
+def _new_role_acc() -> list:
+    return [0.0, 0.0, 0.0, Decimal(0), Decimal(0), Decimal(0), set()]
+
+
 def period_bounds(start: date, end: date) -> tuple[datetime, datetime]:
     """
     Normalize a payroll range to [start, end) datetimes. A plain date start
@@ -132,8 +147,18 @@ def pay_week_preset(settings: Settings, weeks_back: int = 0, count: int = 1) -> 
 class RolePay:
     role_title: str
     department: str
-    hours: float
+    hours: float                       # all paid hours: the rounded parts below, summed
     pay: float
+    regular_hours: float = 0.0
+    overtime_hours: float = 0.0
+    premium_hours: float = 0.0         # worked on a public holiday
+    regular_pay: float = 0.0           # ``pay`` by the same split
+    overtime_pay: float = 0.0
+    premium_pay: float = 0.0
+    rates: list[float] = field(default_factory=list)   # hourly rates worked at, lowest first
+    fixed_hours: float = 0.0           # the part of ``regular_hours`` that's salaried
+    # Hours of this role's shifts per work-week, sorted by week_start.
+    weekly_hours: list[WeeklyHours] = field(default_factory=list)
 
 
 @dataclass
@@ -164,6 +189,24 @@ class ShiftDetail:
     rate: float                  # snapshotted hourly rate
     flags: str                   # "; ".join of any per-shift flags
     holiday_hours: float = 0.0   # paid hours falling on a public holiday (premium pay)
+    # The same for every piece of a shift split for a break (_split_shift_ids).
+    part_of: str = ""
+
+
+@dataclass
+class FixedWeek:
+    """One pay week of a salaried employee's fixed hours in one position."""
+    week_start: datetime
+    role_title: str
+    department: str
+    hours: float
+    rate: float
+    pay: float
+
+    @property
+    def label(self) -> str:
+        """e.g. "Dec 13"."""
+        return f"{self.week_start:%b} {self.week_start.day}"
 
 
 @dataclass
@@ -194,7 +237,13 @@ class PayrollRow:
     student_over_hours_weeks: list[str] = field(default_factory=list)
     # Pay weeks (labels) worked over 48 h with no excess hours agreement.
     excess_hours_weeks: list[str] = field(default_factory=list)
-    # Total worked hours per work-week, sorted by week_start ascending.
+    # Salaried: the fixed hours in the range, by week, then position. They're
+    # part of ``regular_hours`` and ``regular_pay``.
+    fixed_weeks: list[FixedWeek] = field(default_factory=list)
+    # (week label, hours) of shifts in a week that also has fixed hours: extra
+    # work, or the same hours counted twice.
+    fixed_and_shifts: list[tuple[str, float]] = field(default_factory=list)
+    # Total paid hours per work-week, sorted by week_start ascending.
     weekly_hours: list[WeeklyHours] = field(default_factory=list)
     # Hours/pay broken out by role, sorted by (department, role_title).
     role_pay: list[RolePay] = field(default_factory=list)
@@ -207,30 +256,109 @@ class PayrollRow:
     _week_shifts: dict[datetime, list[tuple]] = field(default_factory=dict)
     # pay-week-start -> all paid hours (incl. holiday hours), for weekly_hours
     _week_hours: dict[datetime, float] = field(default_factory=dict)
+    # (role_title, department) -> the same, for that role's shifts only
+    _role_week_hours: dict[tuple[str, str], dict[datetime, float]] = field(default_factory=dict)
     # pay-week starts with a shift paid below the GENERAL minimum wage (a
     # student at the student rate), for the 28 h/week check
     _student_rate_weeks: set[datetime] = field(default_factory=set)
+    # pay-week-start -> the fixed hours it's paid (salaried)
+    _fixed: dict[datetime, list[FixedHours]] = field(default_factory=dict)
     # [(holiday paid hours, rate, role_title, department), ...]
     _premium_items: list[tuple] = field(default_factory=list)
 
     @property
     def has_activity(self) -> bool:
-        """Worked (or has an open shift) in the range, or is owed holiday pay."""
-        return bool(self.shift_details or self.holiday_details)
+        """Worked (or has an open shift) in the range, is salaried, or is owed
+        holiday pay."""
+        return bool(self.shift_details or self.fixed_weeks or self.holiday_details)
+
+    @property
+    def fixed_hours(self) -> float:
+        return round(sum(w.hours for w in self.fixed_weeks), 2)
+
+    @property
+    def positions(self) -> list[RolePay]:
+        """``role_pay``, plus a zero line for a role with only an open shift
+        in the range (nothing paid yet), in the same order."""
+        paid = {(rp.role_title, rp.department) for rp in self.role_pay}
+        open_only = {(d.role_title, d.department) for d in self.shift_details} - paid
+        return sorted(self.role_pay + [RolePay(t, dept, 0.0, 0.0) for t, dept in open_only],
+                      key=lambda rp: (rp.department.lower(), rp.role_title.lower()))
+
+
+def _shift_groups(shifts: list[Shift]) -> list[list[Shift]]:
+    """
+    Recorded shifts put together into the shifts people actually worked, each
+    oldest piece first: those of one person no further apart than the longest
+    break are one shift. Someone clocked out for a break, or changed roles.
+    Voided ones are left out.
+    """
+    by_emp: dict[str, list[Shift]] = {}
+    for s in shifts:
+        if not s.voided:
+            by_emp.setdefault(s.employee_id, []).append(s)
+    groups: list[list[Shift]] = []
+    for mine in by_emp.values():
+        mine.sort(key=lambda s: instant(parse_iso(s.clock_in)))
+        group: list[Shift] = []
+        for s in mine:
+            # One never clocked out says nothing about the next.
+            if not group or group[-1].clock_out is None or elapsed(
+                    parse_iso(group[-1].clock_out),
+                    parse_iso(s.clock_in)) > timedelta(minutes=breaks.MAX_MINUTES):
+                group = []
+                groups.append(group)
+            group.append(s)
+    return groups
+
+
+def short_shift_ids(shifts: list[Shift]) -> set[str]:
+    """Ids of the closed shifts under SHORT_SHIFT_HOURS, the pieces of a split
+    one counted together. Unless one of them is still open: how long it will
+    be isn't known yet."""
+    short: set[str] = set()
+    for group in _shift_groups(shifts):
+        if any(s.clock_out is None for s in group):
+            continue
+        worked = sum(hours_between(s.clock_in, s.clock_out) - breaks.taken_minutes(s) / 60
+                     for s in group)
+        if worked < SHORT_SHIFT_HOURS:
+            short.update(s.id for s in group)
+    return short
+
+
+def _split_shift_ids(shifts: list[Shift]) -> dict[str, str]:
+    """Shift id -> id of the first piece of the shift it's part of (its own
+    when it isn't split). A piece that began before the one ahead of it ended
+    stands alone: that's a mistake in the records, its hours counted twice,
+    and adding them up would hide it."""
+    part_of: dict[str, str] = {}
+    for group in _shift_groups(shifts):
+        end: datetime | None = None
+        for s in group:
+            overlaps = end is not None and elapsed(parse_iso(s.clock_in), end) >= timedelta(minutes=1)
+            part_of[s.id] = s.id if overlaps else group[0].id
+            if s.clock_out:
+                out = parse_iso(s.clock_out)
+                end = out if end is None or instant(out) > instant(end) else end
+    return part_of
 
 
 def _break_minutes_for_shift(
     duration_hours: float, shift_id: str, overrides: dict[str, dict],
-    settings: Settings,
+    settings: Settings, taken: int = 0,
 ) -> int:
     """
     Unpaid break minutes to deduct from a shift. A manual per-shift override (from
-    adjustments.json) always wins; otherwise the automatic rule applies: deduct
-    the configured duration only when break rules are on AND the shift exceeds the
-    trigger hours.
+    adjustments.json) always wins, then the breaks recorded at the kiosk
+    (``taken``, see breaks.taken_minutes); otherwise the automatic rule applies:
+    deduct the configured duration only when break rules are on AND the shift
+    exceeds the trigger hours.
     """
     if shift_id in overrides:
         return int(overrides[shift_id].get("minutes", 0))
+    if taken:
+        return taken
     b = settings.break_rules
     if b.enabled and duration_hours > b.trigger_hours:
         return int(b.duration_minutes)
@@ -410,7 +538,8 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
     With the public holiday policy on (Settings.holiday_pay): hours worked on
     a public holiday are paid at premium pay and kept out of the overtime
     count, and every eligible employee gets public holiday pay for each
-    holiday whose pay week starts in the range.
+    holiday whose pay week starts in the range (salaried ones don't: see
+    _holiday_in_salary).
     """
     start, end = period_bounds(start, end)
     settings = repo.load_settings()
@@ -434,9 +563,12 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
     rest_reasons = _rest_period_reasons(start, end, settings) if _depth == 0 else {}
 
     wsw = settings.overtime.week_start_weekday
-    for week_start in _week_keys_for_range(start, end, wsw):
+    weeks = {ws: repo.load_week_shifts(ws) for ws in _week_keys_for_range(start, end, wsw)}
+    everything = [s for shifts in weeks.values() for s in shifts] if _depth == 0 else []
+    short_ids, part_of = short_shift_ids(everything), _split_shift_ids(everything)
+    for week_start, week_shifts in weeks.items():
         overrides = repo.load_adjustments(week_start)
-        for shift in repo.load_week_shifts(week_start):
+        for shift in week_shifts:
             if shift.voided:
                 continue  # soft-deleted: kept on disk, excluded from payroll
             ci = parse_iso(shift.clock_in)
@@ -476,7 +608,7 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
             duration = hours_between(shift.clock_in, shift.clock_out)
 
             deduct = _break_minutes_for_shift(
-                duration, shift.id, overrides, settings
+                duration, shift.id, overrides, settings, breaks.taken_minutes(shift)
             )
             adjusted = max(0.0, duration - deduct / 60.0)
 
@@ -492,7 +624,7 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
             if shift.auto_clocked_out:
                 row.auto_clocked_out_count += 1
                 reasons.append("Auto clock-out")
-            if duration < SHORT_SHIFT_HOURS:
+            if shift.id in short_ids:
                 row.short_shift_count += 1
                 reasons.append("Under 3h")
             # A $0 rate means "not entered yet", not underpaid — don't flag it.
@@ -531,22 +663,35 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
                 paid_hours=round(adjusted, 2), rate=rate,
                 flags="; ".join(reasons),
                 holiday_hours=round(holiday_paid, 2),
+                part_of=part_of.get(shift.id, shift.id),
             ))
 
             row._week_hours[ws] = row._week_hours.get(ws, 0.0) + adjusted
+            role_weeks = row._role_week_hours.setdefault((role_title, department), {})
+            role_weeks[ws] = role_weeks.get(ws, 0.0) + adjusted
             row._week_shifts.setdefault(ws, []).append(
                 (ci, regular_paid, rate, role_title, department)
             )
             if holiday_paid > 0:
                 row._premium_items.append((holiday_paid, rate, role_title, department))
 
+    # Fixed hours of salaried employees, for each pay week starting in the range.
+    week = pay_week_start_for(start, pw_day, pw_time)
+    if week < start:
+        week += timedelta(days=7)
+    while week < end:
+        for e in employees.values():
+            for f in salaried.in_effect(e, week.date()):
+                rows[e.id]._fixed.setdefault(week, []).append(f)
+                rows[e.id]._week_shifts.setdefault(week, [])
+        week += timedelta(days=7)
+
     # Public holiday pay for each holiday whose pay week starts in the range
     # (same anchor as compute_holiday_pay), for every eligible employee.
     if hp.enabled and _depth < _MAX_HOLIDAY_DEPTH:
         for hday, hname in holidays_in_period(start, end, settings):
-            ineligible = repo.load_holiday_ineligible(hday)
-            for h in compute_holiday_pay(hday, _depth + 1)[0]:
-                if h.employee_id in ineligible or h.holiday_pay <= 0:
+            for h in _holiday_pay_due(hday, _depth + 1)[0]:
+                if h.holiday_pay <= 0:
                     continue
                 row = rows.get(h.employee_id)
                 if row is None:
@@ -557,10 +702,12 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
     ot = settings.overtime
     ot_multiplier = _dec(ot.multiplier)
     for row in rows.values():
-        row.weekly_hours = sorted(
-            (WeeklyHours(week_start=ws, hours=round(h, 2)) for ws, h in row._week_hours.items()),
-            key=lambda wh: wh.week_start,
-        )
+        for ws, fixed in row._fixed.items():     # in week order
+            worked = row._week_hours.get(ws, 0.0)
+            if worked:
+                row.fixed_and_shifts.append((f"{ws:%b} {ws.day}", round(worked, 2)))
+            row._week_hours[ws] = worked + sum(f.hours for f in fixed)
+        row.weekly_hours = _weekly_hours(row._week_hours)
         # Weeks iterate as an unordered set; sort the timesheet chronologically.
         row.shift_details.sort(key=lambda d: (d.date, d.clock_in))
         row.flagged_shifts.sort(key=lambda fs: fs.clock_in)
@@ -576,11 +723,29 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
         # Money accumulates in Decimal; only the final row fields are floats.
         reg_pay = Decimal(0)
         ot_pay = Decimal(0)
-        # (role_title, department) -> [hours_float, pay_Decimal]
+        # (role_title, department) -> [regular, overtime, holiday hours,
+        #                              regular, overtime, holiday pay (Decimal), rates]
         role_acc: dict[tuple[str, str], list] = {}
+        fixed_by_role: dict[tuple[str, str], float] = {}
 
-        for items in row._week_shifts.values():
+        for ws, items in row._week_shifts.items():
             running = 0.0
+            for f in row._fixed.get(ws, []):
+                running += f.hours
+                key, pay = (f.role_title, f.department), _dec(f.hours) * _dec(f.hourly_rate)
+                row.regular_hours += f.hours
+                reg_pay += pay
+                acc = role_acc.setdefault(key, _new_role_acc())
+                acc[0] += f.hours
+                acc[3] += pay
+                acc[6].add(f.hourly_rate)
+                fixed_by_role[key] = fixed_by_role.get(key, 0.0) + f.hours
+                row.fixed_weeks.append(FixedWeek(
+                    week_start=ws, role_title=f.role_title, department=f.department,
+                    hours=f.hours, rate=f.hourly_rate, pay=_money(pay)))
+                if 0 < f.hourly_rate < settings.min_wage.rate_on(ws.date(), student=row.student):
+                    row.below_min_wage = True
+                    row.below_min_wage_count += 1
             # Chronological allocation: hours accrue regular-then-overtime in
             # the order they were actually worked, each priced at that
             # shift's own rate.
@@ -600,9 +765,14 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
                 reg_pay += shift_reg_pay
                 ot_pay += shift_ot_pay
 
-                acc = role_acc.setdefault((role_title, department), [0.0, Decimal(0)])
-                acc[0] += hrs
-                acc[1] += shift_reg_pay + shift_ot_pay
+                acc = role_acc.setdefault((role_title, department), _new_role_acc())
+                acc[0] += reg_h
+                acc[1] += ot_h
+                acc[3] += shift_reg_pay
+                acc[4] += shift_ot_pay
+                acc[6].add(rate)
+
+        row.fixed_weeks.sort(key=lambda w: (w.week_start, w.department.lower(), w.role_title.lower()))
 
         premium_mult = _dec(hp.premium_multiplier)
         premium_pay = Decimal(0)
@@ -610,15 +780,22 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
             pay = _dec(hrs) * _dec(rate) * premium_mult
             row.premium_hours += hrs
             premium_pay += pay
-            acc = role_acc.setdefault((role_title, department), [0.0, Decimal(0)])
-            acc[0] += hrs
-            acc[1] += pay
+            acc = role_acc.setdefault((role_title, department), _new_role_acc())
+            acc[2] += hrs
+            acc[5] += pay
         holiday_pay = sum((_dec(a) for _, _, a in row.holiday_details), Decimal(0))
 
         row.role_pay = sorted(
             (
+                # Total from the rounded parts, so every report adds across.
                 RolePay(role_title=k[0], department=k[1],
-                        hours=round(v[0], 2), pay=_money(v[1]))
+                        hours=round(sum(round(h, 2) for h in v[:3]), 2), pay=_money(v[3] + v[4] + v[5]),
+                        regular_hours=round(v[0], 2), overtime_hours=round(v[1], 2),
+                        premium_hours=round(v[2], 2),
+                        regular_pay=_money(v[3]), overtime_pay=_money(v[4]),
+                        premium_pay=_money(v[5]), rates=sorted(v[6]),
+                        fixed_hours=round(fixed_by_role.get(k, 0.0), 2),
+                        weekly_hours=_weekly_hours(row._role_week_hours.get(k, {})))
                 for k, v in role_acc.items()
             ),
             key=lambda rp: (rp.department.lower(), rp.role_title.lower()),
@@ -707,6 +884,7 @@ class HolidayPayRow:
     # (holiday name, date, hours, wages). If those hours were paid at premium
     # pay (1.5x), the ESA excludes them from regular wages.
     worked_holidays: list[tuple[str, date, float, float]] = field(default_factory=list)
+    role_pay: list[RolePay] = field(default_factory=list)   # the window's, by position
 
 
 def compute_holiday_pay(holiday: date, _depth: int = 0) -> tuple[list[HolidayPayRow], datetime, datetime]:
@@ -727,7 +905,8 @@ def compute_holiday_pay(holiday: date, _depth: int = 0) -> tuple[list[HolidayPay
     the window were paid at premium pay, so compute_payroll already keeps them
     (and that holiday's pay) out of regular wages. With it off they're flagged
     instead. Eligibility (the "last and first" rule) isn't computed — the
-    operator marks exceptions on the Holiday pay page.
+    operator marks exceptions on the Holiday pay page. Salaried employees
+    aren't listed: see holiday_in_salary.
 
     Returns (rows, window_start, window_end) — a [start, end) range — so the
     UI can show the window.
@@ -747,9 +926,10 @@ def compute_holiday_pay(holiday: date, _depth: int = 0) -> tuple[list[HolidayPay
         if start.date() <= d < end.date() and d != holiday
     }
 
+    in_salary = _holiday_in_salary(holiday_week_start.date())
     rows = []
     for r in compute_payroll(start, end, _depth):
-        if not r.shift_details:
+        if r.employee_id in in_salary or not (r.shift_details or r.fixed_weeks):
             continue  # didn't work in the window (listed even at $0, so a missing rate shows)
         reg = _dec(r.regular_pay)
         # Vacation pay on all wages (regular + overtime), as compute_payroll
@@ -779,15 +959,79 @@ def compute_holiday_pay(holiday: date, _depth: int = 0) -> tuple[list[HolidayPay
             open_shift_count=r.open_shift_count,
             auto_closed_count=r.auto_clocked_out_count,
             zero_rate_hours=round(sum(d.paid_hours for d in r.shift_details
-                                      if d.paid_hours is not None and d.rate == 0), 2),
+                                      if d.paid_hours is not None and d.rate == 0)
+                                  + sum(w.hours for w in r.fixed_weeks if w.rate == 0), 2),
             worked_holidays=[(in_window[day], day, round(h, 2), _money(_dec(w)))
                              for day, (h, w) in sorted(worked.items())],
+            role_pay=r.role_pay,
         ))
     return rows, start, end
 
 
+def _holiday_in_salary(week: date) -> dict[str, str]:
+    """Employee id -> name of the salaried ones whose fixed hours pay the pay
+    week starting on ``week``: they get those hours whether they work a public
+    holiday in it or not, so it's paid already."""
+    employees = repo.load_employees()
+    labels = repo.display_names(employees)
+    return {e.id: labels[e.id] for e in employees if salaried.in_effect(e, week)}
+
+
+def holiday_in_salary(holiday: date) -> list[str]:
+    """Names of the salaried employees whose fixed hours cover ``holiday``."""
+    pw = repo.load_settings().pay_week
+    t = parse_hhmm(pw.start_time)
+    week = pay_week_start_for(datetime.combine(holiday, t), pw.weekday, t).date()
+    return sorted(_holiday_in_salary(week).values(), key=str.lower)
+
+
+def _holiday_pay_due(holiday: date, _depth: int) -> tuple[
+        list[HolidayPayRow], list[HolidayPayRow], datetime, datetime]:
+    """compute_holiday_pay as payroll pays it: (eligible, marked not eligible
+    on the Holiday pay page, window start, window end)."""
+    found, start, end = compute_holiday_pay(holiday, _depth)
+    out = repo.load_holiday_ineligible(holiday)
+    return ([h for h in found if h.employee_id not in out],
+            [h for h in found if h.employee_id in out], start, end)
+
+
 # Flag reasons that give away pay (a rate below the minimum wage).
 _PAY_REASON_PREFIX = "Below min wage"
+
+
+def position_to_dict(rp: RolePay, show_pay: bool = True) -> dict:
+    """One role's line for the interactive preview. ``show_pay`` False (a
+    manager) leaves out the rates and dollar amounts."""
+    out = {
+        "role_title": rp.role_title,
+        "department": rp.department,
+        "regular_hours": rp.regular_hours,
+        "premium_hours": rp.premium_hours,
+        "overtime_hours": rp.overtime_hours,
+        "hours": rp.hours,
+        "fixed_hours": rp.fixed_hours,
+    }
+    if show_pay:
+        out |= {
+            "regular_pay": rp.regular_pay, "overtime_pay": rp.overtime_pay,
+            "premium_pay": rp.premium_pay, "pay": rp.pay,
+            "rates": [x for x in rp.rates if x > 0],   # $0 means "not entered yet"
+        }
+    return out
+
+
+def _positions_dict(r: PayrollRow, show_pay: bool) -> dict:
+    """The preview's per-position lines for one employee, and what goes with
+    them on the employee's own line."""
+    positions = r.positions
+    return {
+        "positions": [position_to_dict(rp, show_pay) for rp in positions],
+        "position": ", ".join(rp.role_title for rp in positions),   # for sorting
+        "total_hours": round(r.regular_hours + r.overtime_hours + r.premium_hours, 2),
+        "fixed_hours": r.fixed_hours,
+        "fixed_and_shifts": [f"{h:.2f} h of shifts in the week of {wk} on top of their fixed hours"
+                             for wk, h in r.fixed_and_shifts],
+    }
 
 
 def row_to_dict(r: PayrollRow, show_pay: bool = True) -> dict:
@@ -808,6 +1052,7 @@ def row_to_dict(r: PayrollRow, show_pay: bool = True) -> dict:
         return {
             "employee_id": r.employee_id,
             "name": r.name,
+            **_positions_dict(r, show_pay),
             "regular_hours": r.regular_hours,
             "overtime_hours": r.overtime_hours,
             "premium_hours": r.premium_hours,
@@ -817,12 +1062,14 @@ def row_to_dict(r: PayrollRow, show_pay: bool = True) -> dict:
             "short_shift_count": r.short_shift_count,
             "rest_period_count": r.rest_period_count,
             "flag_count": (r.open_shift_count + r.auto_clocked_out_count
-                           + r.short_shift_count + r.rest_period_count),
+                           + r.short_shift_count + r.rest_period_count
+                           + len(r.fixed_and_shifts)),
             "flagged_shifts": flagged,
         }
     return {
         "employee_id": r.employee_id,
         "name": r.name,
+        **_positions_dict(r, show_pay),
         "regular_hours": r.regular_hours,
         "overtime_hours": r.overtime_hours,
         "regular_pay": r.regular_pay,
@@ -847,7 +1094,7 @@ def row_to_dict(r: PayrollRow, show_pay: bool = True) -> dict:
         # Total issues, for sorting the Flags column.
         "flag_count": (r.open_shift_count + r.auto_clocked_out_count
                        + r.short_shift_count + r.below_min_wage_count
-                       + r.rest_period_count
+                       + r.rest_period_count + len(r.fixed_and_shifts)
                        + len(r.student_over_hours_weeks) + len(r.excess_hours_weeks)),
         "flagged_shifts": [
             {
@@ -885,6 +1132,9 @@ def _row_flags(r: PayrollRow) -> str:
     for wk in r.excess_hours_weeks:
         flags.append(f"OVER {ESA_WEEKLY_HOURS:g}H IN WEEK OF {wk.upper()} - "
                      "NEEDS A WRITTEN EXCESS HOURS AGREEMENT")
+    for wk, hours in r.fixed_and_shifts:
+        flags.append(f"{hours:.2f}H OF SHIFTS IN WEEK OF {wk.upper()} ON TOP OF FIXED HOURS - "
+                     "CHECK THEY AREN'T COUNTED TWICE")
     for name, _, amount in r.holiday_details:
         flags.append(f"INCLUDES {name.upper()} HOLIDAY PAY ${amount:.2f}")
     return "; ".join(flags)
@@ -910,9 +1160,9 @@ def _rules_text(settings: Settings, on: date) -> str:
         f"pay week starts {pay_week_text(settings)}; overtime "
         + (f"{ot.multiplier:g}x after {ot.weekly_threshold:g} h/week"
            if ot.enabled else "off")
-        + "; unpaid break "
-        + (f"{br.duration_minutes:g} min over {br.trigger_hours:g} h"
-           if br.enabled else "off")
+        + "; unpaid breaks as recorded"
+        + (f", otherwise {br.duration_minutes:g} min over {br.trigger_hours:g} h"
+           if br.enabled else "")
         + f"; minimum wage ${mw.general:.2f} (student ${mw.student:.2f})"
         + (f"; public holidays: holiday pay to eligible staff + "
            f"{settings.holiday_pay.premium_multiplier:g}x for hours worked on the day"
@@ -952,18 +1202,20 @@ class DepartmentTotal:
 
 @dataclass
 class DayShift:
-    """One shift in a summary day cell."""
+    """One shift in a summary day cell, its pieces (clocked out for a break)
+    added up."""
     hours: float | None               # paid hours; None if still open
-    holiday: bool = False             # some of those hours fell on a public holiday
+    holiday_hours: float = 0.0        # the part of them on a public holiday
+    part_of: str = ""                 # see ShiftDetail
 
 
 @dataclass
 class WeekGrid:
-    """One employee's pay week on the summary: shifts under the pay-week day
-    of their clock-in (an overnight shift stays on the day it started)."""
+    """One pay week of one position on the summary: shifts under the pay-week
+    day of their clock-in (an overnight shift stays on the day it started)."""
     week_start: datetime | None       # None for a holiday-pay-only row (no shifts)
     days: list[list[DayShift]]        # 7 cells, day 0 = the pay week's first day
-    hours: float                      # paid hours that week (matches WeeklyHours)
+    hours: float                      # paid hours in this position that week
 
     @property
     def label(self) -> str:
@@ -974,24 +1226,263 @@ class WeekGrid:
 
 
 @dataclass
-class EmployeeGrid:
-    name: str
-    weeks: list[WeekGrid]             # chronological; at least one row
-    total_hours: float                # regular + overtime + holiday hours
+class HoursSplit:
+    """Paid hours over the whole range, by how they're paid."""
+    regular_hours: float = 0.0
+    premium_hours: float = 0.0        # worked on a public holiday
+    overtime_hours: float = 0.0
+
+    @property
+    def total_hours(self) -> float:
+        # From the rounded parts, so the printed columns add across.
+        return round(self.regular_hours + self.premium_hours + self.overtime_hours, 2)
 
 
-def _week_grids(row: PayrollRow, pw_day: int, pw_time: time) -> list[WeekGrid]:
-    week_hours = {wh.week_start: wh.hours for wh in row.weekly_hours}
-    weeks: dict[datetime, list[list[DayShift]]] = {}
+@dataclass
+class PositionGrid(HoursSplit):
+    """One position (role) an employee worked in the range."""
+    label: str = "—"                  # "—" for a holiday-pay-only row (no shifts)
+    weeks: list[WeekGrid] = field(default_factory=list)   # chronological; at least one
+
+
+@dataclass
+class EmployeeGrid(HoursSplit):
+    """One employee on the summary. The split is the employee's own (same
+    figures as the CSV), rounded apart from the positions' splits, so it can
+    differ from their sum by 0.01."""
+    name: str = ""
+    positions: list[PositionGrid] = field(default_factory=list)   # by department, title; at least one
+
+    @property
+    def line_count(self) -> int:
+        """Table rows this employee takes: one per position and week, plus an
+        "All positions" line for someone with several."""
+        return sum(len(p.weeks) for p in self.positions) + (len(self.positions) > 1)
+
+
+def _position_grids(row: PayrollRow, pw_day: int, pw_time: time,
+                    shared_titles: set[str]) -> list[PositionGrid]:
+    """``shared_titles``: position titles used in more than one department,
+    which are labelled with theirs to tell them apart."""
+    by_role: dict[tuple[str, str], dict[datetime, list[list[DayShift]]]] = {}
     for d in row.shift_details:   # already chronological
         ci = datetime.fromisoformat(f"{d.date}T{d.clock_in}")
         ws = pay_week_start_for(ci, pw_day, pw_time)
-        days = weeks.setdefault(ws, [[] for _ in range(7)])
-        days[(ci - ws).days].append(DayShift(hours=d.paid_hours, holiday=d.holiday_hours > 0))
+        days = by_role.setdefault((d.role_title, d.department), {}).setdefault(
+            ws, [[] for _ in range(7)])
+        cell = days[(ci - ws).days]
+        same = next((sh for sh in cell if d.part_of and sh.part_of == d.part_of
+                     and sh.hours is not None), None)
+        if same and d.paid_hours is not None:
+            same.hours = round(same.hours + d.paid_hours, 2)
+            same.holiday_hours = round(same.holiday_hours + d.holiday_hours, 2)
+        else:
+            cell.append(DayShift(hours=d.paid_hours, holiday_hours=d.holiday_hours,
+                                 part_of=d.part_of))
+    if not by_role:
+        return [PositionGrid(weeks=[WeekGrid(week_start=None, days=[[] for _ in range(7)], hours=0.0)])]
+
+    out = []
+    for rp in row.positions:
+        title, dept = rp.role_title, rp.department
+        if (title, dept) not in by_role:
+            continue                      # only fixed hours: see SalariedLine
+        weeks = by_role[(title, dept)]
+        week_hours = {wh.week_start: wh.hours for wh in rp.weekly_hours}
+        out.append(PositionGrid(
+            label=f"{title} ({dept})" if title in shared_titles else title,
+            weeks=[WeekGrid(week_start=ws, days=days, hours=week_hours.get(ws, 0.0))
+                   for ws, days in sorted(weeks.items())],
+            regular_hours=round(rp.regular_hours - rp.fixed_hours, 2),
+            premium_hours=rp.premium_hours, overtime_hours=rp.overtime_hours,
+        ))
+    return out
+
+
+@dataclass
+class SalariedLine:
+    """A salaried employee's fixed hours on the summary, or one position's."""
+    name: str                         # the employee, or the position
+    hours: list[float]                # for each of Salaried.weeks
+    positions: list["SalariedLine"] = field(default_factory=list)
+
+    @property
+    def total_hours(self) -> float:
+        return round(sum(self.hours), 2)
+
+
+@dataclass
+class Salaried:
+    """The summary's table of fixed weekly hours. Its hours aren't in the
+    table of shifts above it."""
+    weeks: list[str]                  # the pay weeks in the range: "Dec 13"
+    lines: list[SalariedLine]         # by name; at least one
+    also_worked: list[str]            # "Jane Doe (8.00 h, week of Dec 13)"
+
+    @property
+    def total(self) -> SalariedLine:
+        return SalariedLine("Total", [round(sum(c), 2) for c in zip(*(ln.hours for ln in self.lines))])
+
+
+def _salaried(rows: list[PayrollRow]) -> Salaried | None:
+    """None when nobody has fixed hours in the range."""
+    weeks = sorted({w.week_start: w.label for r in rows for w in r.fixed_weeks}.items())
     if not weeks:
-        return [WeekGrid(week_start=None, days=[[] for _ in range(7)], hours=0.0)]
-    return [WeekGrid(week_start=ws, days=days, hours=week_hours.get(ws, 0.0))
-            for ws, days in sorted(weeks.items())]
+        return None
+    column = {ws: i for i, (ws, _label) in enumerate(weeks)}
+    title_depts: dict[str, set[str]] = {}
+    for r in rows:
+        for w in r.fixed_weeks:
+            title_depts.setdefault(w.role_title, set()).add(w.department)
+    lines = []
+    for r in rows:
+        by_role: dict[tuple[str, str], SalariedLine] = {}
+        for w in r.fixed_weeks:
+            title, dept = w.role_title, w.department
+            line = by_role.setdefault((dept.lower(), title.lower()), SalariedLine(
+                name=f"{title} ({dept})" if len(title_depts[title]) > 1 else title,
+                hours=[0.0] * len(weeks)))
+            line.hours[column[w.week_start]] += w.hours
+        if by_role:
+            positions = [by_role[k] for k in sorted(by_role)]
+            lines.append(SalariedLine(
+                name=r.name, positions=positions,
+                hours=[round(sum(c), 2) for c in zip(*(p.hours for p in positions))]))
+    return Salaried(
+        weeks=[label for _ws, label in weeks], lines=lines,
+        also_worked=[f"{r.name} ({hours:.2f} h, week of {wk})"
+                     for r in rows for wk, hours in r.fixed_and_shifts])
+
+
+@dataclass
+class StatPayLine:
+    """Public holiday (stat) pay in the range: an employee's, or one of their
+    positions' share of it."""
+    name: str                         # the employee, or the position
+    window_hours: list[float]         # regular hours in each of StatPay.windows
+    hours: list[float]                # stat hours for each of StatPay.holidays; 0 = none
+    hours_with_vacation: float        # all the holidays' (see HolidayPayRow)
+    pay: float
+    # For an employee: by position, adding up to the figures above exactly.
+    positions: list["StatPayLine"] = field(default_factory=list)
+
+    @property
+    def total_hours(self) -> float:
+        return round(sum(self.hours), 2)
+
+
+@dataclass
+class StatPay:
+    """The summary's last page: public holiday pay for people who are owed it,
+    worked that day or not. In hours as well as dollars, so it still says
+    something where no pay rates are entered, and by position, since those can
+    have different rates."""
+    holidays: list[tuple[str, str]]   # ("Christmas Day", "Fri Dec 25")
+    windows: list[str]                # the 4 weeks counted: "Nov 22 – Dec 19"
+    lines: list[StatPayLine]          # by name; at least one
+    not_eligible: list[str]           # "Jane Doe (Christmas Day)"
+    in_salary: list[str]              # names whose fixed weekly hours cover it
+    no_rate: list[str]                # names with hours in the 4 weeks at $0/h
+    open_shifts: list[str]            # names with a shift there not clocked out
+
+    @property
+    def total(self) -> StatPayLine:
+        return _stat_sum("Total", self.lines)
+
+    @property
+    def line_count(self) -> int:
+        return sum(len(ln.positions) + (len(ln.positions) > 1) for ln in self.lines)
+
+
+def _stat_sum(name: str, lines: list[StatPayLine]) -> StatPayLine:
+    def sums(columns) -> list[float]:
+        return [round(sum(c), 2) for c in zip(*columns)]
+    return StatPayLine(
+        name=name, window_hours=sums(ln.window_hours for ln in lines),
+        hours=sums(ln.hours for ln in lines),
+        hours_with_vacation=round(sum(ln.hours_with_vacation for ln in lines), 2),
+        pay=_money(sum((_dec(ln.pay) for ln in lines), Decimal(0))))
+
+
+def _shares(total: float, weights: list[float]) -> list[float]:
+    """``total`` split in proportion to ``weights``, to the cent (or 0.01 h),
+    the parts adding up to it exactly."""
+    whole = sum(weights)
+    if not whole:
+        return [total] + [0.0] * (len(weights) - 1)
+    out, running, given = [], 0.0, 0.0
+    for w in weights:
+        running += w
+        upto = round(total * running / whole, 2)
+        out.append(round(upto - given, 2))
+        given = upto
+    return out
+
+
+def _stat_pay(start: date, end: date, settings: Settings) -> StatPay | None:
+    """None when the holiday policy is off or nobody is owed any. The amounts
+    are the ones compute_payroll adds."""
+    if not settings.holiday_pay.enabled:
+        return None
+    holidays, windows, not_eligible, entries = [], [], [], []
+    in_salary: set[str] = set()
+    for hday, hname in holidays_in_period(start, end, settings):
+        due, marked_out, w_start, w_end = _holiday_pay_due(hday, 1)
+        not_eligible += [f"{h.name} ({hname})" for h in marked_out]
+        in_salary |= set(holiday_in_salary(hday))
+        due = [h for h in due if h.holiday_hours_with_vacation or h.holiday_pay]
+        if not due:
+            continue
+        last = w_end - timedelta(days=1)
+        window = f"{w_start:%b} {w_start.day} – {last:%b} {last.day}"
+        if window not in windows:
+            windows.append(window)
+        holidays.append((hname, f"{hday:%a %b} {hday.day}"))
+        entries += [(len(holidays) - 1, windows.index(window), h) for h in due]
+    if not entries:
+        return None
+
+    title_depts: dict[str, set[str]] = {}
+    for _i, _w, h in entries:
+        for rp in h.role_pay:
+            title_depts.setdefault(rp.role_title, set()).add(rp.department)
+
+    # employee id -> (name, {(department, position): that position's line})
+    people: dict[str, tuple[str, dict[tuple[str, str], StatPayLine]]] = {}
+    for i, w, h in entries:
+        _name, lines = people.setdefault(h.employee_id, (h.name, {}))
+        vacation = h.vacation_pay_percent / 100
+        # Only what counts toward it: not a position with just overtime, say.
+        roles = [rp for rp in h.role_pay if rp.regular_hours] or h.role_pay[:1]
+        by_hours = [rp.regular_hours for rp in roles]
+        worked, hours, with_vacation = (_shares(v, by_hours) for v in (
+            h.regular_hours, h.holiday_hours, h.holiday_hours_with_vacation))
+        pay = _shares(h.holiday_pay, [rp.regular_pay + rp.pay * vacation for rp in roles])
+        for k, rp in enumerate(roles):
+            title, dept = rp.role_title, rp.department
+            line = lines.setdefault((dept.lower(), title.lower()), StatPayLine(
+                name=f"{title} ({dept})" if len(title_depts[title]) > 1 else title,
+                window_hours=[0.0] * len(windows), hours=[0.0] * len(holidays),
+                hours_with_vacation=0.0, pay=0.0))
+            line.window_hours[w] = worked[k]    # the same for each holiday with that window
+            line.hours[i] = hours[k]
+            line.hours_with_vacation = round(line.hours_with_vacation + with_vacation[k], 2)
+            line.pay = _money(_dec(line.pay) + _dec(pay[k]))
+    out = []
+    for name, lines in people.values():
+        positions = [lines[key] for key in sorted(lines)]
+        line = _stat_sum(name, positions)
+        line.positions = positions
+        out.append(line)
+
+    def names(pred) -> list[str]:
+        return sorted({h.name for _i, _w, h in entries if pred(h)}, key=str.lower)
+
+    return StatPay(
+        holidays=holidays, windows=windows, lines=sorted(out, key=lambda ln: ln.name.lower()),
+        not_eligible=not_eligible, in_salary=sorted(in_salary, key=str.lower),
+        no_rate=names(lambda h: h.zero_rate_hours),
+        open_shifts=names(lambda h: h.open_shift_count))
 
 
 @dataclass
@@ -1004,12 +1495,14 @@ class PayrollSummary:
     generated: str                    # "YYYY-MM-DD HH:MM"
     rules: str
     alignment_note: str | None
-    rows: list[PayrollRow]            # employees with any shift in range
-    grid: list[EmployeeGrid]          # same employees, hours by pay-week day
+    rows: list[PayrollRow]            # employees with anything to pay in range
+    grid: list[EmployeeGrid]          # their shifts, by position and pay-week day
+    salaried: Salaried | None         # fixed weekly hours; None if there aren't any
+    salaried_hours: float
     day_labels: list[str]             # 7 column headers, from the pay week's first day
     multi_week: bool                  # shifts span more than one pay week
     shift_count: int                  # closed (paid) shifts
-    regular_hours: float
+    regular_hours: float              # of the shifts: not ``salaried_hours``
     overtime_hours: float
     regular_pay: float
     overtime_pay: float
@@ -1023,6 +1516,7 @@ class PayrollSummary:
     departments: list[DepartmentTotal]
     department_pay_total: float       # can differ from total_wages by cents (per-role rounding)
     attention: list[str]              # human-readable review items, with names
+    stat_pay: StatPay | None          # its own page; None if there isn't any
 
 
 def build_summary(rows: list[PayrollRow], start: date, end: date,
@@ -1086,12 +1580,21 @@ def build_summary(rows: list[PayrollRow], start: date, end: date,
                 "during the school year")
 
     pw_day, pw_time = settings.pay_week.weekday, parse_hhmm(settings.pay_week.start_time)
+    title_depts: dict[str, set[str]] = {}
+    for r in active:
+        for d in r.shift_details:
+            title_depts.setdefault(d.role_title, set()).add(d.department)
+    shared_titles = {t for t, depts in title_depts.items() if len(depts) > 1}
     grid = [
-        EmployeeGrid(name=r.name, weeks=_week_grids(r, pw_day, pw_time),
-                     total_hours=round(r.regular_hours + r.overtime_hours + r.premium_hours, 2))
-        for r in active
+        EmployeeGrid(name=r.name, positions=_position_grids(r, pw_day, pw_time, shared_titles),
+                     regular_hours=round(r.regular_hours - r.fixed_hours, 2),
+                     premium_hours=r.premium_hours, overtime_hours=r.overtime_hours)
+        for r in active if r.shift_details or r.holiday_details
     ]
-    week_starts = sorted({w.week_start for g in grid for w in g.weeks if w.week_start})
+    fixed = _salaried(active)
+    salaried_hours = fixed.total.total_hours if fixed else 0.0
+    week_starts = sorted({w.week_start for g in grid for p in g.positions
+                          for w in p.weeks if w.week_start})
     weekday_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     if len(week_starts) == 1:
         # One week: date the headers ("Sun Jun 28") so no Week column is needed.
@@ -1109,11 +1612,13 @@ def build_summary(rows: list[PayrollRow], start: date, end: date,
         alignment_note=range_alignment_note(start, end, settings),
         rows=active,
         grid=grid,
+        salaried=fixed,
+        salaried_hours=salaried_hours,
         day_labels=day_labels,
         multi_week=len(week_starts) > 1,
         shift_count=sum(1 for r in active for d in r.shift_details
                         if d.paid_hours is not None),
-        regular_hours=round(sum(r.regular_hours for r in active), 2),
+        regular_hours=round(sum(r.regular_hours for r in active) - salaried_hours, 2),
         overtime_hours=round(sum(r.overtime_hours for r in active), 2),
         regular_pay=_money(dsum(r.regular_pay for r in active)),
         overtime_pay=_money(dsum(r.overtime_pay for r in active)),
@@ -1128,6 +1633,7 @@ def build_summary(rows: list[PayrollRow], start: date, end: date,
         departments=departments,
         department_pay_total=_money(dsum(d.pay for d in departments)),
         attention=attention,
+        stat_pay=_stat_pay(start, end, settings),
     )
 
 
@@ -1215,10 +1721,27 @@ def to_csv(rows: list[PayrollRow], start: date, end: date) -> str:
 
     writer.writerow([])
     writer.writerow(["Pay by role"])
-    writer.writerow(["Employee", "Department", "Role", "Hours", "Pay"])
+    writer.writerow(["Employee", "Department", "Role", "Regular Hours", "Overtime Hours",
+                     "Holiday Hours", "Total Hours", "Pay"])
     for r in rows:
         for rp in r.role_pay:
-            writer.writerow([r.name, rp.department, rp.role_title, f"{rp.hours:.2f}", f"{rp.pay:.2f}"])
+            writer.writerow([
+                r.name, rp.department, rp.role_title,
+                f"{rp.regular_hours:.2f}", f"{rp.overtime_hours:.2f}",
+                f"{rp.premium_hours:.2f}", f"{rp.hours:.2f}", f"{rp.pay:.2f}",
+            ])
+
+    if any(r.fixed_weeks for r in rows):
+        writer.writerow([])
+        writer.writerow(["Salaried employees (fixed weekly hours, included in the regular hours above)"])
+        writer.writerow(["Employee", "Department", "Role", "Pay week starting", "Hours", "Rate", "Pay"])
+        for r in rows:
+            for w in r.fixed_weeks:
+                writer.writerow([
+                    r.name, w.department, w.role_title,
+                    WeeklyHours(w.week_start, w.hours).label, f"{w.hours:.2f}",
+                    f"{w.rate:.2f}", f"{w.pay:.2f}",
+                ])
 
     # --- Itemized timesheet: every shift, to verify the totals ---------------
     writer.writerow([])

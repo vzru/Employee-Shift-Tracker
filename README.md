@@ -47,6 +47,16 @@ payroll export.
   who turned 18, and a last day coming up or passed (final pay is due within 7
   days or on the next pay day). No shift can be scheduled or assigned after
   someone's last day; ones already there show as conflicts.
+- **Salaried employees** (Employees > Salaried employees): people who don't
+  clock in are paid a fixed number of hours every pay week, per position, from
+  the pay week you choose until you stop them. Payroll adds them as regular
+  hours for each pay week that starts in the period; the print summary and the
+  CSV list them in a section of their own. Changes never touch the weeks before
+  them. A new pay rate applies from the current pay week (one entered for the
+  first time also fills in the weeks before). They have no kiosk card for that
+  position. If they also have shifts in the same week, payroll flags it in case
+  the hours are counted twice. A public holiday is covered by their fixed hours,
+  so they get no holiday pay on top.
 - **Soft deletes (nothing is lost):** employees are *deactivated* (hidden from
   the kiosk, kept for history) rather than deleted; shifts are *voided* (kept
   on disk, excluded from payroll, restorable) rather than removed. Both are
@@ -56,6 +66,13 @@ payroll export.
   running), and flagged on the Shifts page so the real end time can be
   corrected. Shifts whose times or break were changed by hand are flagged
   there too ("edited").
+- **Breaks without clocking out:** someone clocked in taps their name on the
+  kiosk, then "Take a break", and picks 15 to 90 minutes in steps of 15. The
+  card shows when they're back; the break ends by itself, with nothing to tap.
+  Until they clock out it can be changed or removed the same way, and a
+  forgotten one added. Breaks are unpaid: payroll, the Shifts page and
+  Attendance take them off the shift's hours, in place of the automatic break
+  deduction.
 - **Ontario payroll settings (all editable):** unpaid break deduction, weekly
   overtime (>44h at 1.5×), and minimum wage.
 - **Minimum wage history** (Settings): general and student rates, each with the
@@ -82,6 +99,9 @@ payroll export.
   check also warns on the schedule and in "who can work it".
 - **CSV payroll export** for any period, down to the minute (e.g. Saturday
   6:00 AM to Saturday 6:00 AM), with quick picks for this / last pay week.
+  Hours are split into regular, overtime and holiday, per employee and again
+  per position (each position keeps its own pay rate). The payroll page shows
+  the same breakdown under anyone who worked more than one position.
 - **Business name** (Settings): shown in the page header, the payroll summary
   and the printed schedule. Saved in the local data, not in the code.
 - **Pay week** (Settings): the weekday and time each pay week starts. Payroll
@@ -336,9 +356,16 @@ payroll export.
   is safe. Shows a preview; nothing is saved until you confirm. Pay rate,
   role, break deduction, and auto-clock-out flag are carried over as exported.
 - **Printable one-page payroll summary** (Payroll → Print summary) for the
-  records: totals, each employee's shift hours by day of the week (one row per
-  pay week), per-department pay, items to review, and sign-off lines. Prints
-  portrait or landscape and scales itself to fit a single Letter page.
+  records: totals, each employee's shift hours by position and day of the week
+  (one row per position and pay week) with regular, holiday and overtime hours
+  in their own columns, per-department pay, items to review, and sign-off
+  lines. Prints portrait or landscape and scales itself to fit a single Letter
+  page; if that would take less than half size, it uses more pages instead. A
+  shift split by clocking out for a break (up to 90 minutes) is shown as one
+  total. A shift on a public holiday has its holiday part under it ("7.50 H").
+  When the period has public holiday (stat) pay, it's listed on a page of its
+  own after the hours: stat hours by employee and position for each holiday,
+  with the dollars for the admin once pay rates are entered.
 - **Local-only admin password reset** — no network backdoor.
 - **Automatic daily backups:** while the app is running, a dated copy of the
   entire `/data` folder is written once per calendar day to BOTH
@@ -625,7 +652,7 @@ described in [docs/apple-api](docs/apple-api/README.md).
 ```
 data/
 ├─ README.md            # written on first run; documents the schema
-├─ employees.json       # [{ id, first_name, last_name, active, roles: [{id, title, department, hourly_rate}] }]  <- names ONLY here
+├─ employees.json       # [{ id, first_name, last_name, active, roles: [{id, title, department, hourly_rate}], fixed_hours: [...] }]  <- names ONLY here
 ├─ admin.json           # { password_hash, manager_password_hash (bcrypt), settings {...} }
 ├─ secret.json          # per-machine session-cookie signing key
 ├─ network.json         # other PCs: on/off, port, approved PCs (key hashes only), codes waiting
@@ -733,6 +760,10 @@ A forgotten manager password is simply set again by the admin in Settings.
 ## Tech
 
 FastAPI + uvicorn · Jinja2 templates · Tailwind CSS (standalone CLI, no Node) ·
+Only that file is replaced: `dist\data` and `dist\demo` are left as they are.
+If the app is running from `dist`, close it first; the build stops without
+changing anything until you do.
+
 Alpine.js (vendored, offline) · bcrypt via passlib · packaged with PyInstaller.
 
 ## Notes on the payroll math
@@ -743,7 +774,9 @@ Alpine.js (vendored, offline) · bcrypt via passlib · packaged with PyInstaller
   work weeks. Genuine managers/supervisors may be **exempt** from overtime.
 - **Break deduction** subtracts the configured minutes (default 30) only when a
   shift exceeds the trigger hours (default 5, matching the ESA meal-break
-  trigger). A per-shift override on the Shifts page handles exceptions — an
+  trigger). Breaks taken on the kiosk are deducted as recorded instead, at any
+  length of shift, with this off or on. A per-shift override on the Shifts page
+  handles exceptions and wins over both — an
   unpaid break is only lawful if the employee actually took it and was free of
   duties.
 - **Open shifts** (no clock-out) are flagged and **excluded** from totals.
@@ -757,7 +790,7 @@ Alpine.js (vendored, offline) · bcrypt via passlib · packaged with PyInstaller
   rest periods and the schedule alike). In the hour that happens twice in
   November, the kiosk records which one it was; on the Shifts page those
   times say "before" or "after clocks went back".
-Only that file is replaced: `dist\data` and `dist\demo` are left as they are.
-If the app is running from `dist`, close it first; the build stops without
-changing anything until you do.
-
+- **Salaried employees' fixed hours** are never overtime themselves, but come
+  first in their pay week, so shifts on top of them count toward the weekly
+  threshold. Whoever leaves partway through a week is paid the whole week:
+  to pay only part of it, stop them from that week and add a shift for those days.

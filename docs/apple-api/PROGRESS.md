@@ -27,6 +27,17 @@ One step of the contract's "Order of work" per session. The spec is
    chosen weeks (month view), quick fill, and the "Coming up" card on the admin
    home. Section 6 says every web feature needs an equivalent. Suggested: cover
    them.
+3. **Breaks on the kiosk.** Since 2026-12-28 the web kiosk has "Take a break"
+   (`app/breaks.py`, `POST /break`, `Shift.breaks`), which the contract doesn't
+   have: the app can't start a break, and its shapes don't show one. Payroll
+   figures from the API do take breaks off. Suggested: `breaks` on the board's
+   shifts and endpoints to add, change and remove one.
+4. **Salaried employees (step 4).** Since 2026-12-28 an employee can have fixed
+   weekly hours (`Employee.fixed_hours`, `app/salaried.py`), which the contract
+   doesn't have. Payroll figures from the API include them, and the board leaves
+   out the card for that position. Saving an employee through the API must do
+   what the web form does: `salaried.follow_roles` after a role edit and
+   `salaried.stop` when deactivating. Suggested: show them read-only at first.
 
 ## What step 1 left ready
 

@@ -1,8 +1,10 @@
 <!doctype html>
 {# One-page printable payroll summary for the records. Standalone (does not
    extend base.html) with its own inline print CSS, so it prints cleanly on a
-   single Letter page without the app chrome or a Tailwind rebuild. Portrait
-   or landscape is picked in the toolbar (remembered per browser). #}
+   single Letter page without the app chrome or a Tailwind rebuild (more pages
+   only when it wouldn't fit at half size), and public holiday (stat) pay, if
+   there is any, on a page of its own after it. Portrait or landscape is picked
+   in the toolbar (remembered per browser). #}
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -43,8 +45,9 @@
       .toolbar { display: none; }
       .sheet { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
       .fit-note { display: none; }
+      .sheet + .sheet { break-before: page; }
     }
-    /* Shrink-to-fit so the summary always prints on ONE sheet; --fit is
+    /* Shrink-to-fit so the summary prints on ONE sheet if it can; --fit is
        measured by the script at the bottom (1 when it already fits). Applied
        on screen too, so the preview sheet shows exactly what will print. */
     .content { zoom: var(--fit, 1); }
@@ -68,7 +71,8 @@
     .stat:first-child { border-left: 0; }
     .stat .label { font-size: 7.5pt; text-transform: uppercase; letter-spacing: .05em; color: #64748b; }
     .stat .value { font-size: 12.5pt; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .stat .sub { font-size: 8pt; color: #64748b; }
+    .stat .split { display: flex; justify-content: space-between; font-size: 8pt; color: #475569;
+                   font-variant-numeric: tabular-nums; }
     .stat.key { background: #f1f5f9; }
 
     h2 { font-size: 10pt; text-transform: uppercase; letter-spacing: .06em;
@@ -81,25 +85,40 @@
     td.name { white-space: nowrap; }
     td.note { font-size: 8pt; color: #92400e; }
     tfoot td { font-weight: 700; border-top: 1.5px solid #0f172a; border-bottom: 0; }
-    tr { break-inside: avoid; }
+    tr, .cols, .sign { break-inside: avoid; }
+    .grid tfoot { display: table-row-group; }   /* over several pages: totals once, at the end */
 
     .grid td { vertical-align: top; }
-    /* Same-day shifts sit on one line ("4.50 + 3.08") and wrap only when
+    .grid th { vertical-align: bottom; }
+    .grid th.num { white-space: normal; }   /* "Holiday / hrs" over two lines */
+    .grid th.num, .grid td.num { padding-left: 4px; padding-right: 4px; }
+    /* Separate shifts on a day sit on one line ("4.50 + 3.08") and wrap only when
        the column is too narrow, so double shifts don't double the row. */
-    .grid td.day { min-width: 0.55in; white-space: normal; }
-    .grid td.day .sh { white-space: nowrap; }
+    .grid td.day { white-space: normal; }
+    .grid td.day .sh { display: inline-block; vertical-align: top; white-space: nowrap; }
+    .grid td.day .hol { display: block; font-size: 7.5pt; line-height: 1.1; color: #b45309; }
     .grid td.day .plus { color: #94a3b8; }
     .grid td.week { white-space: nowrap; color: #475569; }
-    .grid td.total { font-weight: 700; }
+    .grid .split { background: #f8fafc; }
+    .grid .total { font-weight: 700; background: #f1f5f9; }
     .grid tbody.emp { break-inside: avoid; }
-    .grid tbody.emp tr:last-child td, .grid td[rowspan] { border-bottom: 1px solid #94a3b8; }
-    .grid tbody.emp tr:not(:last-child) td:not([rowspan]) { border-bottom: 1px dashed #e2e8f0; }
-    .grid sup { font-size: 6.5pt; color: #b45309; }
+    /* Lines between rows are drawn along the top of each row: solid above an
+       employee, light above their next position, dashed above its next week. */
+    .grid tbody.emp td { border-bottom: 0; border-top: 1px dashed #e2e8f0; }
+    .grid tbody.emp tr.pos td { border-top: 1px solid #cbd5e1; }
+    .grid tbody.emp tr:first-child td { border-top: 1px solid #94a3b8; }
+    .grid tr.all td { font-weight: 700; }
+    .grid tr.all td.what { text-align: right; font-weight: 600; color: #475569; }
     .grid .open { font-style: italic; color: #92400e; font-size: 8pt; }
     .legend { margin-top: 3px; }
+    .legend .hol { color: #b45309; }
+    .stat-pay { margin-top: 14px; }
+    .stat-pay th small { display: block; font-size: 7.5pt; font-weight: 400; color: #64748b; white-space: nowrap; }
+    .stat-pay .key { background: #f1f5f9; font-weight: 700; }
+    .notes { margin-top: 10px; }
 
     /* Many employees: tighten rows so the page still fits on one sheet. */
-    .dense { font-size: 8.5pt; }
+    .dense { font-size: 8.5pt; line-height: 1.2; }
     .dense th, .dense td { padding: 1.5px 5px; }
 
     .cols { display: grid; grid-template-columns: 1fr 1.25fr; gap: 20px; }
@@ -123,8 +142,10 @@
     <button type="button" class="print" onclick="window.print()">Print</button>
     <a href="/admin/payroll?start={{ start }}&end={{ end }}">Back to payroll</a>
   </div>
-  <div class="fit-note" hidden>Department totals, items to review and the footer are left off so the
+  <div class="fit-note" id="note-trimmed" hidden>Department totals, items to review and the footer are left off so the
     page fits on one sheet. Try the other orientation, or see the payroll page / CSV for them.</div>
+  <div class="fit-note" id="note-pages" hidden>Too many lines to read on one sheet, so this prints on
+    about <span id="page-count"></span> pages. Try the other orientation or a shorter period for one page.</div>
 
   <div class="sheet"><div class="content">
     <header>
@@ -139,19 +160,23 @@
     </header>
 
     {% if s.holidays %}
-    <div class="warn"><strong>Public holiday:</strong> {{ s.holidays | join(', ') }} — holiday pay for eligible staff;
+    <div class="warn"><strong>Public holiday:</strong> {{ s.holidays | join(', ') }} — holiday pay for eligible staff{% if s.stat_pay %} (listed on the next page){% endif %};
       hours worked that day at premium pay (not counted toward overtime).</div>
     {% endif %}
     {% if s.alignment_note %}
     <div class="warn"><strong>Note:</strong> {{ s.alignment_note }}</div>
     {% endif %}
 
+    {% set all_hours = s.regular_hours + s.premium_hours + s.overtime_hours + s.salaried_hours %}
     <div class="stats"{% if not show_pay %} style="grid-template-columns: repeat(3, 1fr)"{% endif %}>
       <div class="stat"><div class="label">Employees</div><div class="value">{{ s.rows|length }}</div></div>
       <div class="stat"><div class="label">Shifts</div><div class="value">{{ s.shift_count }}</div></div>
       <div class="stat"><div class="label">Total hours</div>
-        <div class="value">{{ '{:,.2f}'.format(s.regular_hours + s.overtime_hours + s.premium_hours) }}</div>
-        {% if s.overtime_hours %}<div class="sub">incl. {{ '{:,.2f}'.format(s.overtime_hours) }} OT</div>{% endif %}</div>
+        <div class="value">{{ '{:,.2f}'.format(all_hours) }}</div>
+        <div class="split"><span>Regular</span><span>{{ '{:,.2f}'.format(s.regular_hours) }}</span></div>
+        <div class="split"><span>Holiday</span><span>{{ '{:,.2f}'.format(s.premium_hours) }}</span></div>
+        <div class="split"><span>Overtime</span><span>{{ '{:,.2f}'.format(s.overtime_hours) }}</span></div>
+        {% if s.salaried %}<div class="split"><span>Salaried</span><span>{{ '{:,.2f}'.format(s.salaried_hours) }}</span></div>{% endif %}</div>
       {% if show_pay %}
       <div class="stat"><div class="label">Total wages</div><div class="value">${{ '{:,.2f}'.format(s.total_wages) }}</div></div>
       <div class="stat"><div class="label">Vacation pay</div><div class="value">${{ '{:,.2f}'.format(s.vacation_pay) }}</div></div>
@@ -159,52 +184,114 @@
       {% endif %}
     </div>
 
-    <h2>Hours by day</h2>
-    {% set week_rows = s.grid | sum(attribute='weeks', start=[]) | length %}
-    <table class="grid {{ 'dense' if week_rows > 24 else '' }}">
+    {# Regular / holiday / overtime / total cells; ``h`` has the split. #}
+    {% macro split_cells(h, rows=1) %}
+      {% for v in (h.regular_hours, h.premium_hours, h.overtime_hours) %}
+          <td class="num split"{% if rows > 1 %} rowspan="{{ rows }}"{% endif %}>{% if v %}{{ '{:,.2f}'.format(v) }}{% else %}<span class="muted">–</span>{% endif %}</td>
+      {% endfor %}
+          <td class="num total"{% if rows > 1 %} rowspan="{{ rows }}"{% endif %}>{{ '{:,.2f}'.format(h.total_hours) }}</td>
+    {% endmacro %}
+    <h2>Hours by position and day</h2>
+    {% set line_count = s.grid | sum(attribute='line_count') %}
+    <table class="grid {{ 'dense' if line_count > 24 else '' }}">
       <thead>
         <tr>
           <th>Employee</th>
+          <th>Position</th>
           {% if s.multi_week %}<th>Week of</th>{% endif %}
           {% for label in s.day_labels %}<th class="num">{{ label }}</th>{% endfor %}
           {% if s.multi_week %}<th class="num">Week hrs</th>{% endif %}
-          <th class="num">Total hrs</th>
+          <th class="num split">Reg hrs</th>
+          <th class="num split">Holiday hrs</th>
+          <th class="num split">OT hrs</th>
+          <th class="num total">Total hrs</th>
         </tr>
       </thead>
       {% for g in s.grid %}
       <tbody class="emp">
-        {% for w in g.weeks %}
-        <tr>
-          {% if loop.first %}<td class="name" rowspan="{{ g.weeks|length }}">{{ g.name }}</td>{% endif %}
+        {% for p in g.positions %}
+        {% set first_position = loop.first %}
+        {% for w in p.weeks %}
+        <tr{% if loop.first %} class="pos"{% endif %}>
+          {% if first_position and loop.first %}<td class="name" rowspan="{{ g.line_count }}">{{ g.name }}</td>{% endif %}
+          {% if loop.first %}<td rowspan="{{ p.weeks|length }}">{{ p.label }}</td>{% endif %}
           {% if s.multi_week %}<td class="week">{{ w.label }}</td>{% endif %}
           {% for cell in w.days %}
           <td class="num day">
             {%- for sh in cell -%}
             {% if not loop.first %} <span class="plus">+</span> {% endif -%}
-            <span class="sh">{% if sh.hours is none %}<span class="open">open</span>{% else %}{{ '{:,.2f}'.format(sh.hours) }}{% if sh.holiday %}<sup>H</sup>{% endif %}{% endif %}</span>
+            <span class="sh">{% if sh.hours is none %}<span class="open">open</span>{% else %}{{ '{:,.2f}'.format(sh.hours) }}{% if sh.holiday_hours %}<span class="hol">{{ '{:,.2f}'.format(sh.holiday_hours) }} H</span>{% endif %}{% endif %}</span>
             {%- else -%}<span class="muted">–</span>{%- endfor -%}
           </td>
           {% endfor %}
           {% if s.multi_week %}<td class="num">{{ '{:,.2f}'.format(w.hours) }}</td>{% endif %}
-          {% if loop.first %}<td class="num total" rowspan="{{ g.weeks|length }}">{{ '{:,.2f}'.format(g.total_hours) }}</td>{% endif %}
+          {% if loop.first %}{{ split_cells(p, p.weeks|length) }}{% endif %}
         </tr>
         {% endfor %}
+        {% endfor %}
+        {% if g.positions|length > 1 %}
+        <tr class="pos all">
+          <td class="what" colspan="{{ 10 if s.multi_week else 8 }}">All positions</td>
+          {{ split_cells(g) }}
+        </tr>
+        {% endif %}
       </tbody>
       {% else %}
       <tbody>
-        <tr><td colspan="{{ 11 if s.multi_week else 9 }}" class="muted" style="text-align:center;padding:12px">No shifts in this range.</td></tr>
+        <tr><td colspan="{{ 15 if s.multi_week else 13 }}" class="muted" style="text-align:center;padding:12px">No shifts in this range.</td></tr>
       </tbody>
       {% endfor %}
       <tfoot>
         <tr>
-          <td colspan="{{ 10 if s.multi_week else 8 }}">Total</td>
-          <td class="num">{{ '{:,.2f}'.format(s.regular_hours + s.overtime_hours + s.premium_hours) }}</td>
+          <td colspan="{{ 11 if s.multi_week else 9 }}">Total{% if s.salaried %} (without salaried){% endif %}</td>
+          <td class="num split">{{ '{:,.2f}'.format(s.regular_hours) }}</td>
+          <td class="num split">{{ '{:,.2f}'.format(s.premium_hours) }}</td>
+          <td class="num split">{{ '{:,.2f}'.format(s.overtime_hours) }}</td>
+          <td class="num total">{{ '{:,.2f}'.format(s.regular_hours + s.overtime_hours + s.premium_hours) }}</td>
         </tr>
       </tfoot>
     </table>
     <div class="muted legend">Each shift is listed under the day it started (an overnight shift stays on its start day); hours are after unpaid breaks.
-      {%- if s.holidays %} <sup>H</sup> includes public-holiday hours.{% endif %}
+      A shift split by clocking out for up to 90 minutes is one total; &ldquo;+&rdquo; is between shifts further apart, or that overlap.
+      Figures are rounded one by one, so a sum can be off by 0.01 or so.
+      {%- if s.holidays or s.premium_hours %} <span class="hol">H</span> = the part of the shift worked on the public holiday (midnight to midnight). Those are the Holiday hrs; they don't count toward overtime.{% endif %}
       {%- if s.rows | selectattr('open_shift_count') | list %} “open” = no clock-out yet, not paid.{% endif %}</div>
+
+    {% if s.salaried %}
+    {% set sal = s.salaried %}
+    {% set by_week = 1 < sal.weeks|length <= 6 %}   {# a long range has no room for them #}
+    {% macro fixed_cells(ln) %}
+      {% if by_week %}{% for v in ln.hours %}<td class="num">{% if v %}{{ '{:,.2f}'.format(v) }}{% else %}<span class="muted">–</span>{% endif %}</td>{% endfor %}{% endif %}
+          <td class="num total">{{ '{:,.2f}'.format(ln.total_hours) }}</td>
+    {% endmacro %}
+    <h2>Salaried employees (fixed weekly hours)</h2>
+    <table class="grid salaried {{ 'dense' if line_count > 24 else '' }}">
+      <thead>
+        <tr>
+          <th>Employee</th>
+          <th>Position</th>
+          {% if by_week %}{% for w in sal.weeks %}<th class="num">Week of {{ w }}</th>{% endfor %}{% endif %}
+          <th class="num total">Total hrs</th>
+        </tr>
+      </thead>
+      {% for ln in sal.lines %}
+      <tbody class="emp">
+        {% for p in ln.positions %}
+        <tr class="pos">
+          {% if loop.first %}<td class="name" rowspan="{{ ln.positions|length }}">{{ ln.name }}</td>{% endif %}
+          <td>{{ p.name }}</td>{{ fixed_cells(p) }}
+        </tr>
+        {% endfor %}
+        {% if ln.positions|length > 1 %}<tr class="pos all"><td></td><td class="what">All positions</td>{{ fixed_cells(ln) }}</tr>{% endif %}
+      </tbody>
+      {% endfor %}
+      <tfoot><tr><td colspan="2">Total</td>{{ fixed_cells(sal.total) }}</tr></tfoot>
+    </table>
+    <div class="muted legend">Paid without clocking in, as regular hours.{% if not by_week %} {{ 'Week' if sal.weeks|length == 1 else 'Weeks' }} of {{ sal.weeks | join(', ') }}.{% endif %}</div>
+    {% if sal.also_worked %}
+    <div class="warn"><strong>Counted twice?</strong> These salaried employees also have shifts above, paid on top of their fixed hours: {{ sal.also_worked | join('; ') }}.</div>
+    {% endif %}
+    {% endif %}
 
     <div class="cols extra">
       <div>
@@ -246,6 +333,67 @@
     </footer>
   </div></div>
 
+  {% if s.stat_pay %}
+  {% set sp = s.stat_pay %}
+  {% set several = sp.holidays|length > 1 %}
+  {% set with_windows = sp.windows|length <= 2 %}   {# a long range has no room for them #}
+  {% set with_pay = show_pay and sp.total.pay %}
+  {% macro hrs(v) %}{% if v %}{{ '{:,.2f}'.format(v) }}{% else %}<span class="muted">–</span>{% endif %}{% endmacro %}
+  <div class="sheet" id="stat-pay"><div class="content">
+    <header>
+      <div>
+        <div class="biz">{{ business_name or "Employee Shift Tracker" }}{% include "_demo_print.html" %}</div>
+        <h1>Public Holiday (Stat) {{ 'Pay' if show_pay else 'Hours' }}</h1>
+      </div>
+      <div class="period">
+        <strong>{{ s.period_label }}</strong>
+        <span class="muted">generated {{ s.generated }}</span>
+      </div>
+    </header>
+    <table class="grid stat-pay {{ 'dense' if sp.line_count > 30 else '' }}">
+      <thead>
+        <tr>
+          <th>Employee</th>
+          <th>Position</th>
+          {% if with_windows %}{% for w in sp.windows %}<th class="num">Regular hrs worked<small>{{ w }}</small></th>{% endfor %}{% endif %}
+          {% for name, day in sp.holidays %}<th class="num">{{ name }}{% if not several %} stat hrs{% endif %}<small>{{ day }}</small></th>{% endfor %}
+          {% if several %}<th class="num key">Total stat hrs</th>{% endif %}
+          <th class="num{{ ' key' if not several }}">Incl. vacation</th>
+          {% if with_pay %}<th class="num key">Stat pay</th>{% endif %}
+        </tr>
+      </thead>
+        {% macro stat_cells(ln) %}
+          {% if with_windows %}{% for v in ln.window_hours %}<td class="num">{{ hrs(v) }}</td>{% endfor %}{% endif %}
+          {% for v in ln.hours %}<td class="num">{{ hrs(v) }}</td>{% endfor %}
+          {% if several %}<td class="num key">{{ hrs(ln.total_hours) }}</td>{% endif %}
+          <td class="num{{ ' key' if not several }}">{{ hrs(ln.hours_with_vacation) }}</td>
+          {% if with_pay %}<td class="num key">${{ '{:,.2f}'.format(ln.pay) }}</td>{% endif %}
+        {% endmacro %}
+      {% for ln in sp.lines %}
+      <tbody class="emp">
+        {% for p in ln.positions %}
+        <tr class="pos">
+          {% if loop.first %}<td class="name" rowspan="{{ ln.positions|length }}">{{ ln.name }}</td>{% endif %}
+          <td>{{ p.name }}</td>{{ stat_cells(p) }}
+        </tr>
+        {% endfor %}
+        {% if ln.positions|length > 1 %}<tr class="pos all"><td></td><td class="what">All positions</td>{{ stat_cells(ln) }}</tr>{% endif %}
+      </tbody>
+      {% endfor %}
+      <tfoot><tr><td colspan="2">Total</td>{{ stat_cells(sp.total) }}</tr></tfoot>
+    </table>
+    <div class="muted notes">
+      <div>Stat hrs = regular hours in the four pay weeks before the week with the holiday &divide; 20, for everyone eligible, whether they worked that day or not.
+        &ldquo;Incl. vacation&rdquo; adds the vacation share. They're on top of the hours on the page before{% if with_pay %}; the pay is already in Total wages{% endif %}.</div>
+      {% if show_pay and not with_pay %}<div>No dollar amounts: these hours were recorded without a pay rate.</div>
+      {% elif show_pay and sp.no_rate %}<div>Stat pay is too low for {{ sp.no_rate | join(', ') }}: some of their hours were recorded without a pay rate.</div>{% endif %}
+      {% if sp.open_shifts %}<div>Not clocked out of a shift in those weeks, so counted low: {{ sp.open_shifts | join(', ') }}.</div>{% endif %}
+      {% if sp.in_salary %}<div>Salaried, so their fixed weekly hours already cover the holiday: {{ sp.in_salary | join(', ') }}.</div>{% endif %}
+      <div>{% if sp.not_eligible %}Marked not eligible, so left out: {{ sp.not_eligible | join(', ') }}.{% else %}Nobody is marked as not eligible (Holiday pay page).{% endif %}</div>
+    </div>
+  </div></div>
+  {% endif %}
+
   <script>
     // Printable height of a Letter page inside the 0.5in @page margins, in
     // CSS px (96/in), less headroom: print layout runs a few percent taller
@@ -253,39 +401,56 @@
     // the same content width as the printed page, so what fits here prints.
     const MIN_FIT = 0.5;        // never shrink below half size
     const KEEP_EXTRAS = 0.9;    // keep the sections below the table only if they fit at >= 90%
+    const MIN_FIT_PAGES = 0.6;  // over several pages there's no need to go this small
 
-    // Largest zoom (<= 1) at which .content fits the page. Re-measured after
-    // each step: shrinking widens the columns relative to the text, so
-    // wrapped cells unwrap and the height drops faster than the zoom.
+    // Largest zoom (MIN_FIT to 1) at which .content is no taller than
+    // ``target``, or null if it's too tall even at MIN_FIT (left at that). A
+    // binary search that only settles on a zoom it has measured: shrinking
+    // unwraps wrapped cells, so the height can jump between two close zooms.
     function solveFit(content, target) {
-      const root = document.documentElement;
-      let fit = 1;
-      for (let i = 0; i < 8; i++) {
-        root.style.setProperty('--fit', fit.toFixed(3));
-        const h = content.getBoundingClientRect().height;
-        if (h > target && fit > MIN_FIT) fit = Math.max(MIN_FIT, fit * target / h);
-        else if (h < target * 0.97 && fit < 1) fit = Math.min(1, fit * target / h);
-        else break;
+      const fits = zoom => {
+        content.style.setProperty('--fit', zoom.toFixed(3));
+        return content.getBoundingClientRect().height <= target;
+      };
+      if (fits(1)) return 1;
+      if (!fits(MIN_FIT)) return null;
+      let lo = MIN_FIT, hi = 1;
+      for (let i = 0; i < 7; i++) {
+        const mid = Number(((lo + hi) / 2).toFixed(3));
+        if (fits(mid)) lo = mid; else hi = mid;
       }
-      root.style.setProperty('--fit', fit.toFixed(3));
-      return fit;
+      fits(lo);
+      return lo;
     }
 
     // If the page doesn't fit, first try a light shrink; past that, drop the
     // secondary sections below the hours table (.extra) and shrink the rest.
+    // If even half size is too tall, use as many pages as it takes to stay
+    // readable, with everything on them.
     function fitToPage() {
       const root = document.documentElement;
       const content = document.querySelector('.content');
-      const extras = document.querySelectorAll('.extra');
+      const showExtras = on => document.querySelectorAll('.extra').forEach(el => { el.hidden = !on; });
       const target = 0.96 * (root.dataset.orient === 'landscape' ? 7.5 : 10) * 96;
-      extras.forEach(el => { el.hidden = false; });
-      let trimmed = false;
-      if (solveFit(content, target) < KEEP_EXTRAS) {
-        extras.forEach(el => { el.hidden = true; });
-        solveFit(content, target);
-        trimmed = true;
+      let trimmed = false, pages = 1;
+      showExtras(true);
+      if ((solveFit(content, target) || 0) < KEEP_EXTRAS) {
+        showExtras(false);
+        trimmed = solveFit(content, target) !== null;
+        if (!trimmed) {
+          showExtras(true);
+          // 0.93: each page repeats the headings and ends at a whole employee.
+          do { pages++; } while ((solveFit(content, 0.93 * target * pages) || 0) < MIN_FIT_PAGES && pages < 40);
+        }
       }
-      document.querySelector('.fit-note').hidden = !trimmed;
+      // Stat pay has its own page: smaller to fit one, or else several.
+      const stat = document.querySelector('#stat-pay .content');
+      let statPages = stat ? 1 : 0;
+      while (stat && (solveFit(stat, (statPages > 1 ? 0.93 * statPages : 1) * target) || 0) < MIN_FIT_PAGES
+             && statPages < 40) statPages++;
+      document.getElementById('note-trimmed').hidden = !trimmed;
+      document.getElementById('note-pages').hidden = pages === 1;
+      document.getElementById('page-count').textContent = pages + statPages;
     }
     function setOrient(orient) {
       document.documentElement.dataset.orient = orient;

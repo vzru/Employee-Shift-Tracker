@@ -91,6 +91,10 @@
 <p class="mt-1 text-sm text-amber-700">That date isn't one of Ontario's 9 public holidays; calculated anyway.</p>
 {% endif %}
 
+{% if in_salary %}
+<p class="mt-1 text-sm text-slate-500">Not listed: {{ in_salary | join(', ') }}. Salaried, so their fixed weekly hours already cover this holiday.</p>
+{% endif %}
+
 <form method="post" action="/admin/holiday/eligibility">
 <input type="hidden" name="holiday" value="{{ holiday }}">
 <input type="hidden" name="version" value="{{ version }}">

@@ -7,7 +7,7 @@
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h1 class="text-2xl font-bold text-slate-900">Clock In / Out</h1>
-      <p class="text-sm text-slate-500">Tap your name to clock in or out.</p>
+      <p class="text-sm text-slate-500">Tap your name to clock in or out, or to take a break.</p>
     </div>
     <div class="sm:text-right">
       <div class="text-2xl font-semibold tabular-nums text-slate-900" x-text="clockTime()"></div>
@@ -22,7 +22,7 @@
     </div>
     <span class="flex items-center gap-2 text-sm text-slate-500">
       <span class="inline-block h-3 w-3 rounded-full bg-emerald-500"></span>
-      {{ clocked_in_count }} clocked in
+      <span>{{ clocked_in_count }} clocked in<span x-show="onBreakCount" x-cloak x-text="` (${onBreakCount} on break)`"></span></span>
     </span>
     <a href="/schedule" class="ml-auto rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">View schedule</a>
   </div>
@@ -47,8 +47,11 @@
           })'
           {% if card.clocked_in %}
           {# Clocked-in cards: turn yellow once the running shift passes 12h
-             (live via isLongRunning + the ticking `now`), else stay green. #}
-          :class='isLongRunning({{ card.since | tojson }})
+             (live via isLongRunning + the ticking `now`), else stay green.
+             Blue while on a break. #}
+          :class='onBreak({{ card.employee_id | tojson }})
+                    ? "bg-sky-50 border-sky-300 ring-1 ring-sky-200"
+                    : isLongRunning({{ card.since | tojson }})
                     ? "bg-amber-100 border-amber-400 ring-1 ring-amber-300"
                     : "bg-white border-emerald-300 ring-1 ring-emerald-200"'
           {% endif %}
@@ -57,17 +60,19 @@
                  {% if not card.clocked_in %}bg-white border-slate-200{% endif %}">
           <div class="flex items-center gap-3">
             <span class="inline-block h-3 w-3 rounded-full {% if not card.clocked_in %}bg-slate-300{% endif %}"
-                  {% if card.clocked_in %}:class='isLongRunning({{ card.since | tojson }}) ? "bg-amber-500" : "bg-emerald-500"'{% endif %}></span>
+                  {% if card.clocked_in %}:class='onBreak({{ card.employee_id | tojson }}) ? "bg-sky-500" : isLongRunning({{ card.since | tojson }}) ? "bg-amber-500" : "bg-emerald-500"'{% endif %}></span>
             <div>
               <div class="font-medium text-slate-900">{{ card.name }}</div>
               <div class="text-xs text-slate-500">{{ card.role_title }}</div>
               {% if card.scheduled %}<div class="text-xs text-indigo-700">Today {{ card.scheduled }}</div>{% endif %}
+              {% if card.clocked_in %}<div x-show='onBreak({{ card.employee_id | tojson }})' x-cloak class="text-xs font-medium text-sky-700"
+                   x-text='"Back at " + (onBreak({{ card.employee_id | tojson }})?.back || "")'></div>{% endif %}
             </div>
           </div>
           {% if card.clocked_in %}
-          <span class="text-xs font-semibold uppercase tracking-wide"
-                :class='isLongRunning({{ card.since | tojson }}) ? "text-amber-700" : "text-emerald-600"'
-                x-text='isLongRunning({{ card.since | tojson }}) ? "12h+" : "In"'></span>
+          <span class="shrink-0 text-xs font-semibold uppercase tracking-wide"
+                :class='onBreak({{ card.employee_id | tojson }}) ? "text-sky-700" : isLongRunning({{ card.since | tojson }}) ? "text-amber-700" : "text-emerald-600"'
+                x-text='onBreak({{ card.employee_id | tojson }}) ? "On break" : isLongRunning({{ card.since | tojson }}) ? "12h+" : "In"'></span>
           {% else %}
           <span class="text-xs font-semibold uppercase tracking-wide text-slate-400">Out</span>
           {% endif %}
@@ -92,9 +97,8 @@
   <div x-show="open" x-cloak
        class="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/50 p-4"
        @keydown.escape.window="open = false">
-    <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl" @click.outside="open = false">
-      <h2 class="text-lg font-semibold text-slate-900"
-          x-text="(emp.clocked_in ? 'Clock out ' : 'Clock in ') + emp.name"></h2>
+    <div class="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl" @click.outside="open = false">
+      <h2 class="text-lg font-semibold text-slate-900" x-text="dialogTitle"></h2>
       <p class="text-sm text-slate-500" x-text="emp.role_title + ' — ' + emp.department"></p>
 
       <p class="mt-1 text-sm" x-show="emp.clocked_in">
@@ -102,8 +106,22 @@
         <span class="font-medium text-slate-700" x-text="formatAmPm(emp.since)"></span>
       </p>
 
-      <!-- This employee's shifts so far this pay week (each shift only) -->
-      <div class="mt-3 rounded-lg border border-slate-200">
+      <!-- Clocked in: leave for the day, or for a break. The break ends by
+           itself, so there's nothing to tap on coming back. -->
+      <div class="mt-3 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1" x-show="emp.clocked_in" role="group" aria-label="What to do">
+        <button type="button" @click="chooseClockOut()" :aria-pressed="mode === 'clock'"
+                class="rounded-md px-3 py-2 text-sm font-medium"
+                :class="mode === 'clock' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'">Clock out</button>
+        <button type="button" @click="chooseBreak(onBreak(emp.employee_id))" :aria-pressed="mode === 'break'"
+                class="rounded-md px-3 py-2 text-sm font-medium"
+                :class="mode === 'break' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'"
+                x-text="onBreak(emp.employee_id) ? 'On break' : 'Take a break'"></button>
+      </div>
+      <p x-show="breakNote" x-cloak class="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-800" x-text="breakNote"></p>
+
+      <!-- This employee's shifts so far this pay week (each shift only). Left
+           out for a break, which needs the room on a small screen. -->
+      <div class="mt-3 rounded-lg border border-slate-200" x-show="mode !== 'break'">
         <div class="border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-500">
           Your shifts this pay week <span class="font-normal">(since {{ week_label }})</span>
         </div>
@@ -111,7 +129,7 @@
           <template x-for="(sh, i) in (weekShifts[emp.employee_id] || [])" :key="i">
             <li class="flex items-center justify-between gap-3 px-3 py-1.5">
               <span class="w-24 shrink-0 font-medium text-slate-700" x-text="sh.day"></span>
-              <span class="flex-1 text-slate-600" x-text="sh.in + ' – ' + (sh.out || 'now')"></span>
+              <span class="flex-1 text-slate-600" x-text="sh.in + ' – ' + (sh.out || 'now') + (sh.break ? ` · ${sh.break} min break` : '')"></span>
               <span class="text-xs text-slate-400"
                     x-text="sh.out ? sh.hours.toFixed(2) + ' h' : (sh.earlier ? 'clocked in (started last pay week)' : 'clocked in')"></span>
             </li>
@@ -121,7 +139,7 @@
       </div>
 
       <!-- Their published shifts for the next 7 days -->
-      <div class="mt-3 rounded-lg border border-slate-200" x-show="(upcoming[emp.employee_id] || []).length">
+      <div class="mt-3 rounded-lg border border-slate-200" x-show="mode !== 'break' && (upcoming[emp.employee_id] || []).length">
         <div class="border-b border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-500">Your upcoming shifts</div>
         <ul class="max-h-32 divide-y divide-slate-100 overflow-y-auto text-sm">
           <template x-for="(u, i) in (upcoming[emp.employee_id] || [])" :key="i">
@@ -134,15 +152,38 @@
         </ul>
       </div>
 
-      <form method="post" action="/clock" class="mt-4 space-y-4" @submit="if (!canSubmit) $event.preventDefault()">
+      <form method="post" action="/clock" :action="mode === 'break' ? '/break' : '/clock'" class="mt-4 space-y-4"
+            @submit="if (!canSubmit && $event.submitter?.value !== 'remove') $event.preventDefault()">
         <input type="hidden" name="employee_id" :value="emp.employee_id">
         <input type="hidden" name="role_id" :value="emp.role_id">
         <input type="hidden" name="timestamp" :value="timestamp">
         <input type="hidden" name="clocked_in" :value="emp.clocked_in ? '1' : ''">
+        <input type="hidden" name="minutes" :value="breakMinutes">
+        <input type="hidden" name="break_id" :value="breakId">
+
+        <div x-show="mode === 'break'">
+          <!-- Breaks already on this shift, to fix one (back late, say) -->
+          <ul class="mb-3 space-y-1 text-sm" x-show="otherBreaks.length">
+            <template x-for="b in otherBreaks" :key="b.id">
+              <li class="flex items-center justify-between gap-3 text-slate-600">
+                <span x-text="`Break taken ${b.label}`"></span>
+                <button type="button" @click="chooseBreak(b)" class="text-indigo-600 hover:underline">Change</button>
+              </li>
+            </template>
+          </ul>
+          <span class="text-sm font-medium text-slate-700">How long?</span>
+          <div class="mt-1 grid grid-cols-3 gap-2" role="group" aria-label="Break length">
+            {% for m in break_options %}
+            <button type="button" @click="breakMinutes = {{ m }}" :aria-pressed="breakMinutes === {{ m }}"
+                    class="rounded-lg border px-3 py-2.5 font-medium"
+                    :class="breakMinutes === {{ m }} ? 'border-sky-600 bg-sky-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'">{{ m }} min</button>
+            {% endfor %}
+          </div>
+        </div>
 
         <div>
           <span class="text-sm font-medium text-slate-700"
-                x-text="emp.clocked_in ? 'Clock-out time' : 'Clock-in time'"></span>
+                x-text="mode === 'break' ? 'Break starts' : emp.clocked_in ? 'Clock-out time' : 'Clock-in time'"></span>
           <div class="mt-1 flex flex-wrap gap-2">
             <input type="date" x-model="date"
                    class="rounded-lg border border-slate-300 px-3 py-2 focus:border-indigo-500 focus:ring-indigo-500">
@@ -161,6 +202,11 @@
           </div>
           <span class="mt-1 block text-xs text-slate-400">You can adjust the date and time before confirming.</span>
         </div>
+
+        <p x-show="mode === 'break' && !errorMessage" class="text-sm text-slate-700">
+          <span class="font-medium" x-text="(breakEndMs > now ? 'Back at ' : 'Back since ') + timeText(breakEndMs)"></span>.
+          <span x-show="!breakId">The break is unpaid and ends by itself, so there's no need to clock out or in.</span>
+        </p>
 
         <div x-show="errorMessage" x-cloak
              class="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800" x-text="errorMessage"></div>
@@ -183,8 +229,11 @@
                   class="rounded-lg px-4 py-2 text-slate-600 hover:bg-slate-100">Cancel</button>
           <button type="submit" :disabled="!canSubmit"
                   class="rounded-lg px-4 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-40"
-                  :class="emp.clocked_in ? 'bg-amber-600 hover:bg-amber-500' : 'bg-emerald-600 hover:bg-emerald-500'"
-                  x-text="emp.clocked_in ? 'Confirm clock out' : 'Confirm clock in'"></button>
+                  :class="mode === 'break' ? 'bg-sky-600 hover:bg-sky-500' : emp.clocked_in ? 'bg-amber-600 hover:bg-amber-500' : 'bg-emerald-600 hover:bg-emerald-500'"
+                  x-text="mode === 'break' ? (breakId ? 'Save break' : 'Start break') : emp.clocked_in ? 'Confirm clock out' : 'Confirm clock in'"></button>
+          <!-- After Save, so Enter never removes; shown to its left. -->
+          <button type="submit" name="action" value="remove" x-show="mode === 'break' && breakId"
+                  class="order-first mr-auto rounded-lg px-4 py-2 text-red-600 hover:bg-red-50">Remove break</button>
         </div>
       </form>
     </div>
@@ -226,6 +275,11 @@
       weekShifts: {{ week_shifts | tojson }},
       // employee_id -> their published shifts for the next 7 days.
       upcoming: {{ upcoming | tojson }},
+      // employee_id -> the breaks of the shift they're clocked in on.
+      breaks: {{ breaks | tojson }},
+      mode: 'clock',            // or 'break'
+      breakId: '',              // the break being changed, '' for a new one
+      breakMinutes: {{ break_default }},
 
       lastUsed: Date.now(),
 
@@ -290,17 +344,77 @@
         return (this.now - started) / 3600000 > RULES.long_running_hours;
       },
 
+      // The break they're on now, if any. It's over when its time is up.
+      onBreak(employeeId) {
+        return (this.breaks[employeeId] || []).find(b =>
+          new Date(b.start).getTime() <= this.now + FUTURE_GRACE_MINUTES * 60000
+          && this.now < new Date(b.end).getTime()) || null;
+      },
+
+      get onBreakCount() {
+        return Object.keys(this.breaks).filter(id => this.onBreak(id)).length;
+      },
+
+      get otherBreaks() {
+        return (this.breaks[this.emp.employee_id] || []).filter(b => b.id !== this.breakId);
+      },
+
+      get dialogTitle() {
+        const name = this.emp.name;
+        if (this.mode !== 'break') return (this.emp.clocked_in ? 'Clock out ' : 'Clock in ') + name;
+        const current = this.onBreak(this.emp.employee_id);
+        if (current && current.id === this.breakId) return name + ' is on break';
+        return (this.breakId ? 'Change break for ' : 'Break for ') + name;
+      },
+
+      // Someone back from a break may tap their name out of habit: say
+      // they're still clocked in before they clock out by mistake.
+      get breakNote() {
+        if (!this.emp.clocked_in) return '';
+        const current = this.onBreak(this.emp.employee_id);
+        if (current) return `On break until ${current.back}. You're still clocked in, so there's nothing to tap when you're back.`;
+        if (this.mode === 'break') return '';
+        const ended = (this.breaks[this.emp.employee_id] || []).filter(b => {
+          const ago = this.now - new Date(b.end).getTime();
+          return ago >= 0 && ago < 3600000;
+        }).pop();
+        return ended ? `Your break ended at ${ended.back} and you're still clocked in. If you're back from it, just close this.` : '';
+      },
+
+      chooseClockOut() {
+        this.mode = 'clock';
+        this.breakId = '';
+        this.setFromDate(new Date(serverNow()));
+      },
+
+      // Change break `b`, or with none start a new one now.
+      chooseBreak(b) {
+        this.mode = 'break';
+        this.breakId = b ? b.id : '';
+        this.breakMinutes = b ? b.minutes : {{ break_default }};
+        this.setFromDate(new Date(serverNow()));
+        if (b) this.setTime(new Date(b.start));
+      },
+
       select(e) {
         this.emp = e;
+        this.mode = 'clock';
+        this.breakId = '';
         // Default to the exact current time, read when the dialog opens (the
         // kiosk page can sit open for hours), by the main PC's clock.
         this.setFromDate(new Date(serverNow()));
         this.acknowledgedSignature = '';
+        const current = e.clocked_in && this.onBreak(e.employee_id);
+        if (current) this.chooseBreak(current);
         this.open = true;
       },
 
       setFromDate(d) {
         this.now = d.getTime();
+        this.setTime(d);
+      },
+
+      setTime(d) {
         const hh = d.getHours();
         this.date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         this.ampm = hh >= 12 ? 'PM' : 'AM';
@@ -336,7 +450,25 @@
         return isNaN(enteredMs) ? null : (enteredMs - this.now) / 3600000;
       },
 
+      get breakEndMs() {
+        return new Date(this.timestamp).getTime() + this.breakMinutes * 60000;
+      },
+
+      // What the server refuses too (breaks.save).
+      get breakError() {
+        const start = new Date(this.timestamp).getTime();
+        if (isNaN(start)) return 'Choose a date and time.';
+        if (start < Math.floor(new Date(this.emp.since).getTime() / 60000) * 60000)
+          return 'A break can\'t start before the clock-in.';
+        if (start > this.now + FUTURE_GRACE_MINUTES * 60000)
+          return 'That break hasn\'t started yet. Check AM/PM and the date.';
+        const other = this.otherBreaks.find(b =>
+          new Date(b.start).getTime() < this.breakEndMs && start < new Date(b.end).getTime());
+        return other ? `That overlaps the break ${other.label}.` : '';
+      },
+
       get errorMessage() {
+        if (this.mode === 'break') return this.breakError;
         const d = this.durationHours;
         if (d !== null && d < 0) return 'Clock-out time cannot be before the clock-in time.';
         // The server refuses these (kiosk._MAX_FUTURE / _MAX_PAST); say so
@@ -351,6 +483,7 @@
 
       get warningMessages() {
         const warnings = [];
+        if (this.mode === 'break') return warnings;
         const d = this.durationHours;
         if (d !== null && d >= 0) {
           if (d > RULES.long_shift_hours) warnings.push(`This shift would be ${d.toFixed(1)} hours long — more than ${RULES.long_shift_hours} hours.`);
@@ -371,6 +504,11 @@
         if (this.errorMessage) return false;
         if (this.warningMessages.length && !this.acknowledged) return false;
         return true;
+      },
+
+      timeText(ms) {
+        const d = new Date(ms);
+        return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() >= 12 ? 'PM' : 'AM'}`;
       },
 
       formatAmPm(iso) {

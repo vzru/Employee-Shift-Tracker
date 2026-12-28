@@ -136,7 +136,8 @@ class TestNoPayShown:
         assert "Payroll hours" in html and "4.0" in html
         assert "148.52" not in html                 # 4h x 37.13
         assert "Download CSV" not in html and "Total wages" not in html
-        for key in ("regular_pay", "total_pay", "vacation_pay", "&#34;pay&#34;", '"pay"'):
+        for key in ("regular_pay", "total_pay", "vacation_pay", "&#34;pay&#34;", '"pay"',
+                    "premium_pay", "rates"):
             assert key not in html.split("payrollTables(")[1].split(")'")[0]
         _no_pay(html)
 

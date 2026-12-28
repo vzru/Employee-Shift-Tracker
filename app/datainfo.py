@@ -36,6 +36,9 @@ optional; when set it replaces the first name on the kiosk display (the legal
 first/last are still kept for records and payroll). "student": true means the
 employee is paid at Ontario's student minimum wage (under 18, 28 h/week or less
 in the school year); payroll checks their shifts against that rate.
+"fixed_hours" is for salaried employees, who don't clock in: each entry pays
+"hours" a week in one position from the pay week starting on "start" until that
+position's next entry (0 stops them), at the pay rate it was made with.
     [
       {
         "id": "a1b2c3d4e5f6", "first_name": "Jane", "last_name": "Doe",
@@ -44,6 +47,10 @@ in the school year); payroll checks their shifts against that rate.
         "roles": [
           { "id": "r1", "title": "Cashier", "department": "Bowling", "hourly_rate": 17.6 },
           { "id": "r2", "title": "Bartender", "department": "Restaurant", "hourly_rate": 18.5 }
+        ],
+        "fixed_hours": [
+          { "id": "f1", "start": "2026-06-28", "hours": 40.0, "role_id": "r1",
+            "role_title": "Cashier", "department": "Bowling", "hourly_rate": 17.6 }
         ]
       }
     ]
@@ -131,7 +138,10 @@ raw "hours" (clock_out - clock_in, not break-adjusted) once clocked out:
         "in_punch_id": null,
         "out_punch_id": null,
         "edited": false,
-        "voided": false
+        "voided": false,
+        "breaks": [
+          { "id": "0a1b2c3d4e5f", "start": "2026-07-06T13:00:00", "minutes": 30 }
+        ]
       }
     ]
 A shift with "clock_out": null is still OPEN (the person has not clocked out);
@@ -153,14 +163,16 @@ shift's times or break by hand after it was recorded (the audit log keeps
 what they were); it is never cleared. "voided": true is a SOFT DELETE — the shift is
 kept here for the record but excluded from payroll, the Shifts summary, and
 clock-state logic; an admin can restore it. Shifts are voided, never removed
-from disk.
+from disk. "breaks" are the unpaid breaks taken from the clock-in screen, in
+steps of 15 minutes; payroll takes off the part of each that's inside the
+shift, in place of the automatic break deduction.
 
 ### <YYYY>/week-<YYYY-MM-DD>/adjustments.json  (optional)
 Per-shift unpaid-break overrides, kept out of shifts.json so shift records stay
 minimal. Keyed by shift id:
     { "f6e5d4c3b2a1": { "minutes": 0 } }
 `minutes` is the unpaid break to deduct for that one shift regardless of the
-automatic rule (0 = no break was taken).
+breaks recorded on it and the automatic rule (0 = no break was taken).
 
 ### <YYYY>/week-<YYYY-MM-DD>/schedule.json  (optional)
 The week's PLANNED shifts from Admin > Schedule. A plan only: payroll never

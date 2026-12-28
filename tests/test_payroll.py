@@ -358,11 +358,13 @@ class TestSummary:
         assert s.day_labels[0] == "Sun Jun 28" and s.day_labels[6] == "Sat Jul 4"
         assert not s.multi_week
         jane, sam = s.grid
-        (week,) = jane.weeks
+        (cook,) = jane.positions
+        (week,) = cook.weeks
+        assert cook.label == "Cook" and jane.line_count == 1
         assert [[d.hours for d in cell] for cell in week.days] == [
             [], [4.0, 3.5], [], [], [], [6.0], []]                # overnight stays on Friday
         assert week.hours == jane.total_hours == 13.5
-        assert [d.hours for d in sam.weeks[0].days[3]] == [None]
+        assert [d.hours for d in sam.positions[0].weeks[0].days[3]] == [None]
         assert sam.total_hours == 0.0
 
     def test_day_grid_multi_week_and_pay_week_start(self, make_employee, make_shift, settings_writer):
@@ -379,11 +381,92 @@ class TestSummary:
         assert summ.multi_week
         assert summ.day_labels == ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"]
         (jane,) = summ.grid
-        assert [w.label for w in jane.weeks] == ["Sep 19", "Sep 26"]
-        assert [d.hours for d in jane.weeks[0].days[6]] == [3.0]
-        assert [d.hours for d in jane.weeks[1].days[0]] == [8.0]
-        assert [w.hours for w in jane.weeks] == [3.0, 8.0]
+        (cook,) = jane.positions
+        assert [w.label for w in cook.weeks] == ["Sep 19", "Sep 26"]
+        assert [d.hours for d in cook.weeks[0].days[6]] == [3.0]
+        assert [d.hours for d in cook.weeks[1].days[0]] == [8.0]
+        assert [w.hours for w in cook.weeks] == [3.0, 8.0]
         assert jane.total_hours == 11.0
+
+    def test_positions_split_regular_holiday_overtime(self, make_employee, make_shift, settings_writer):
+        settings_writer(ot_enabled=True, ot_threshold=10.0, holiday_enabled=True)
+        make_employee(rate=20.0)
+        desk = dict(rate=18.0, role_id="r2", role_title="Desk", department="Lanes")
+        make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")              # Mon cook 8h: regular
+        make_shift("2026-06-30T09:00:00", "2026-06-30T13:00:00", **desk)      # Tue desk 4h: 2 regular, 2 OT
+        make_shift("2026-07-01T09:00:00", "2026-07-01T14:00:00", **desk)      # Canada Day desk 5h
+        make_shift("2026-07-02T09:00:00", "2026-07-02T12:00:00")              # Thu cook 3h: all OT
+        s = payroll.build_summary(payroll.compute_payroll(*RANGE), *RANGE)
+        (jane,) = s.grid
+        split = lambda h: (h.regular_hours, h.premium_hours, h.overtime_hours, h.total_hours)
+        assert [(p.label, split(p)) for p in jane.positions] == [      # by department, then title
+            ("Desk", (2.0, 5.0, 2.0, 9.0)), ("Cook", (8.0, 0.0, 3.0, 11.0))]
+        assert split(jane) == (10.0, 5.0, 5.0, 20.0)
+        assert (s.regular_hours, s.premium_hours, s.overtime_hours) == (10.0, 5.0, 5.0)
+        # Each position's row has only its own shifts and hours.
+        assert [[d.hours for d in cell] for cell in jane.positions[0].weeks[0].days] == [
+            [], [], [4.0], [5.0], [], [], []]
+        assert [p.weeks[0].hours for p in jane.positions] == [9.0, 11.0]
+        assert jane.line_count == 3                                    # two positions + "All positions"
+
+    def test_csv_pay_by_role_has_the_same_split(self, make_employee, make_shift, settings_writer):
+        settings_writer(ot_enabled=True, ot_threshold=10.0, holiday_enabled=True)
+        make_employee(rate=20.0)
+        desk = dict(rate=18.0, role_id="r2", role_title="Desk", department="Lanes")
+        make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")              # 8h regular
+        make_shift("2026-06-30T09:00:00", "2026-06-30T13:00:00", **desk)      # 2 regular, 2 OT
+        make_shift("2026-07-01T09:00:00", "2026-07-01T14:00:00", **desk)      # Canada Day 5h
+        make_shift("2026-07-02T09:00:00", "2026-07-02T12:00:00")              # 3h OT
+        lines = payroll.to_csv(payroll.compute_payroll(*RANGE), *RANGE).splitlines()
+        at = lines.index("Pay by role")
+        assert lines[at + 1:at + 5] == [
+            "Employee,Department,Role,Regular Hours,Overtime Hours,Holiday Hours,Total Hours,Pay",
+            "Jane Doe,Lanes,Desk,2.00,2.00,5.00,9.00,225.00",       # 36 + 54 + 135
+            "Jane Doe,Restaurant,Cook,8.00,3.00,0.00,11.00,250.00",  # 160 + 90
+            "",
+        ]
+
+    def test_role_total_adds_across_after_rounding(self, make_employee, make_shift, settings_writer):
+        # 2h20 regular + 1h20 on the holiday: 2.33 + 1.33 = 3.66 on every report,
+        # not 3.67 (3h40 rounded once).
+        settings_writer(holiday_enabled=True)
+        make_employee(rate=20.0)
+        make_shift("2026-06-29T09:00:00", "2026-06-29T11:20:00")
+        make_shift("2026-07-01T09:00:00", "2026-07-01T10:20:00")
+        rows = payroll.compute_payroll(*RANGE)
+        ((rp,),) = [r.role_pay for r in rows]
+        assert (rp.regular_hours, rp.premium_hours, rp.hours) == (2.33, 1.33, 3.66)
+        (jane,) = payroll.build_summary(rows, *RANGE).grid
+        assert jane.positions[0].total_hours == jane.total_hours == 3.66
+
+    def test_position_with_only_an_open_shift(self, make_employee, make_shift, settings_writer):
+        settings_writer()
+        make_employee()
+        make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00")
+        make_shift("2026-06-30T09:00:00", None, role_id="r2", role_title="Desk", department="Lanes")
+        (jane,) = payroll.build_summary(payroll.compute_payroll(*RANGE), *RANGE).grid
+        assert [(p.label, p.total_hours) for p in jane.positions] == [("Desk", 0.0), ("Cook", 8.0)]
+        assert jane.total_hours == 8.0
+
+    def test_same_title_in_two_departments_is_told_apart(self, make_employee, make_shift, settings_writer):
+        settings_writer()
+        make_employee()
+        make_employee(emp_id="e2", first="Sam", last="Lee")
+        make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00", role_title="Cashier", department="Lanes")
+        make_shift("2026-06-29T09:00:00", "2026-06-29T17:00:00", emp_id="e2",
+                   role_title="Cashier", department="Restaurant")
+        make_shift("2026-06-30T09:00:00", "2026-06-30T17:00:00", emp_id="e2")
+        s = payroll.build_summary(payroll.compute_payroll(*RANGE), *RANGE)
+        assert [[p.label for p in g.positions] for g in s.grid] == [
+            ["Cashier (Lanes)"], ["Cashier (Restaurant)", "Cook"]]
+
+    def test_holiday_pay_only_row(self, make_employee, make_shift, settings_writer):
+        settings_writer(holiday_enabled=True)
+        make_employee()
+        make_shift("2026-06-15T09:00:00", "2026-06-15T17:00:00")       # in Canada Day's 4-week window
+        (jane,) = payroll.build_summary(payroll.compute_payroll(*RANGE), *RANGE).grid
+        assert [(p.label, p.total_hours) for p in jane.positions] == [("—", 0.0)]
+        assert jane.line_count == 1
 
     def test_split_week_warning(self, make_employee, make_shift, settings_writer):
         settings_writer()

@@ -7,9 +7,10 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from app import hours, payroll, repo, schedule, staffing, timeutil
+from app import breaks, hours, payroll, repo, schedule, staffing, timeutil
 from app.models import (
-    BusinessHours, OpenHoursDay, ScheduledShift, SpecialDay, StaffingMinimum, StaffingPlan,
+    BusinessHours, OpenHoursDay, ScheduledShift, Shift, ShiftBreak, SpecialDay, StaffingMinimum,
+    StaffingPlan,
     StaffingSlot,
 )
 from app.timeutil import elapsed_hours, hours_between, parse_iso, to_iso
@@ -67,6 +68,17 @@ class TestClockChanges:
             id="p1", employee_id="e1", department="Restaurant", role_title="Cook",
             start="2026-10-31T21:00:00", end="2026-11-01T03:00:00")], 6)
         assert schedule.analyze_week(date(2026, 10, 25)).shifts[0].hours == 7.0
+
+    def test_break_across_the_change(self, toronto):
+        def ends(start: str) -> str:
+            shift = Shift(id="s", employee_id="e1", clock_in="2026-10-31T21:00:00",
+                          clock_out="2026-11-01T03:00:00",
+                          breaks=[ShiftBreak(id="b", start=start, minutes=30)])
+            assert breaks.taken_minutes(shift) == 30
+            return to_iso(breaks.spans(shift)[0].end)
+        # 30 minutes after the first 1:45 is the second 1:15.
+        assert ends("2026-11-01T01:45:00") == "2026-11-01T01:15:00-05:00"
+        assert ends("2026-11-01T01:45:00-05:00") == "2026-11-01T02:15:00"
 
     def test_kiosk_time_in_the_repeated_hour(self, toronto, client, settings_writer,
                                              make_employee, make_shift, monkeypatch):

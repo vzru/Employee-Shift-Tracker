@@ -9,10 +9,10 @@ from __future__ import annotations
 import threading
 import uuid
 from datetime import date, datetime, timedelta
-from typing import Optional
+from typing import Callable, Optional
 
 from . import audit, paths, storage
-from .models import AdminData, Employee, Settings, Shift
+from .models import AdminData, Employee, Settings, Shift, ShiftBreak
 from .timeutil import (
     elapsed, elapsed_hours, hours_between, instant, now_local, parse_iso,
     scheduled_clockout_after, to_iso, week_start_for,
@@ -48,8 +48,8 @@ def _migrate_employee(e: dict) -> dict:
     Back-compat for employees.json written before two schema changes:
 
     1. A single "name" field split into first_name/last_name. Splits on the
-       first space; a single-word name (e.g. "Victor") becomes
-       first_name="Victor", last_name="".
+       first space; a single-word name (e.g. "Alex") becomes
+       first_name="Alex", last_name="".
     2. A single flat "hourly_rate" replaced by a list of Roles (title,
        department, rate). A legacy flat rate becomes one "General" role in a
        "General" department, so existing employees keep working unchanged
@@ -670,6 +670,25 @@ def clock_out(
     if punch_id:
         shift.out_punch_id = punch_id
     return shift
+
+
+def change_breaks(week_start: date, shift_id: str,
+                  change: Callable[[Shift], list[ShiftBreak]]) -> Shift:
+    """Set the breaks of a shift that's still open to what ``change`` makes of
+    it, worked out under the storage lock so two screens can't undo each
+    other. A ValueError from ``change`` leaves everything as it was."""
+    changed: list[Shift] = []
+
+    def mutator(current: list[dict]) -> list[dict]:
+        for s in current:
+            if s["id"] == shift_id and _still_open(s):
+                s["breaks"] = [b.model_dump() for b in change(Shift(**s))]
+                changed.append(Shift(**s))
+                return current
+        raise ValueError("Not clocked in, so there's no shift to add a break to")
+
+    storage.update_json(paths.shifts_file(week_start), default=[], mutator=mutator)
+    return changed[0]
 
 
 def correct_auto_clock_out(week_start: date, shift_id: str, timestamp_iso: str,

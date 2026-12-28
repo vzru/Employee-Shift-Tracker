@@ -7,7 +7,9 @@ card opens a confirm dialog (client-side, Alpine.js) pre-filled with the
 current time, which the employee may edit before confirming the clock in/out.
 The dialog also lists that employee's shifts so far in the current pay week
 (Settings.pay_week) — each shift only, no totals or pay, since the kiosk has no
-PIN and coworkers can see it. Each card also shows the role's published
+PIN and coworkers can see it. Someone clocked in can also take a break of a set
+length from the dialog instead of clocking out (see app/breaks.py). Each card
+also shows the role's published
 schedule for today, and /schedule shows the published weeks (see
 app/schedule.py): names, roles and times only, never pay.
 
@@ -25,7 +27,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import RedirectResponse
 
-from .. import audit, board, punches, repo, versions
+from .. import audit, board, breaks, punches, repo, versions
 from ..deps import templates
 from ..timeutil import (
     closest_to, elapsed, elapsed_hours, format_ampm, now_local, parse_iso, to_iso,
@@ -57,11 +59,14 @@ def _week_rows(by_emp: dict[str, list[board.Worked]]) -> dict[str, list[dict]]:
         out = ""
         if co is not None:
             out = format_ampm(co) + (f" ({co:%a})" if co.date() != ci.date() else "")
+        on_break = breaks.taken_minutes(w.shift)
         return {
             "day": f"{ci:%a %b} {ci.day}",
             "in": format_ampm(ci),
             "out": out,                       # "" while still clocked in
-            "hours": round(elapsed_hours(ci, co), 2) if co else None,
+            # Without the breaks taken, as when they were clock-outs.
+            "hours": round(elapsed_hours(ci, co) - on_break / 60, 2) if co else None,
+            "break": on_break,                # minutes
             "role": w.shift.role_title or "",
             # Started in the previous pay week.
             **({"earlier": True} if w.started_earlier else {}),
@@ -69,10 +74,29 @@ def _week_rows(by_emp: dict[str, list[board.Worked]]) -> dict[str, list[dict]]:
     return {emp_id: [row(w) for w in shifts] for emp_id, shifts in by_emp.items()}
 
 
+def _open_breaks(shift) -> list[dict]:
+    return [{"id": b.id, "minutes": b.minutes, "label": b.label,
+             "start": to_iso(b.start), "end": to_iso(b.end), "back": format_ampm(b.end)}
+            for b in breaks.spans(shift)]
+
+
 def _today_text(p: board.Planned) -> str:
     """A card's shift today: "4:00 PM – 11:00 PM (break 7:00 PM)"."""
     return (f"{format_ampm(p.start)} – {format_ampm(p.end)}"
             + (f" (break {format_ampm(p.break_window[0])})" if p.break_window else ""))
+
+
+def _blocked_cross_site(request: Request) -> RedirectResponse | None:
+    """Cross-site POST guard: the kiosk's forms are unauthenticated, so a
+    malicious website open in a browser on this PC could otherwise POST to
+    them silently (form POSTs don't need CORS). Browsers send Sec-Fetch-Site on
+    every request; anything cross-site is rejected. Requests without the
+    header (curl, old browsers) are allowed — this guards drive-by browser
+    abuse, not local tools."""
+    sec_fetch_site = request.headers.get("sec-fetch-site", "")
+    if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+        return RedirectResponse("/?err=Blocked+cross-site+request", status_code=303)
+    return None
 
 
 def _board(settings) -> dict:
@@ -92,6 +116,10 @@ def _board(settings) -> dict:
             "since": c.open.shift.clock_in if c.open else None,
             "scheduled": ", ".join(map(_today_text, c.scheduled)),
         } for c in cards]} for name, cards in data.departments],
+        # employee id -> the breaks of the shift they're clocked in on.
+        "breaks": {c.employee.id: _open_breaks(c.open.shift)
+                   for _name, cards in data.departments for c in cards
+                   if c.open and c.open.shift.breaks},
         "week_shifts": _week_rows(data.week_shifts),
         # Shown in the clock dialog: times and roles only, as on the public
         # schedule page.
@@ -109,7 +137,8 @@ def _board(settings) -> dict:
 
 @router.get("/")
 def dashboard(request: Request, ok: str | None = None, err: str | None = None):
-    shown = _board(repo.load_settings())
+    settings = repo.load_settings()
+    shown = _board(settings)
     return templates.TemplateResponse(
         request,
         "dashboard.html",
@@ -117,6 +146,8 @@ def dashboard(request: Request, ok: str | None = None, err: str | None = None):
             **shown,
             "state": versions.of(shown),
             "rules": board.dialog_rules(),
+            "break_options": breaks.OPTIONS,
+            "break_default": breaks.default_minutes(settings),
             # The same bounds clock() enforces, so the dialog can say so first.
             "max_future_hours": _MAX_FUTURE.total_seconds() / 3600,
             "max_past_hours": _MAX_PAST.total_seconds() / 3600,
@@ -191,15 +222,8 @@ def clock(
     # instead, and one that was closed automatically while its card was still
     # on the screen isn't taken for a clock-in.
 
-    # Cross-site POST guard: /clock is unauthenticated (kiosk), so a malicious
-    # website open in a browser on this PC could otherwise POST here silently
-    # (form POSTs don't need CORS). Browsers send Sec-Fetch-Site on every
-    # request; anything cross-site is rejected. Requests without the header
-    # (curl, old browsers) are allowed — this guards drive-by browser abuse,
-    # not local tools.
-    sec_fetch_site = request.headers.get("sec-fetch-site", "")
-    if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
-        return RedirectResponse("/?err=Blocked+cross-site+request", status_code=303)
+    if blocked := _blocked_cross_site(request):
+        return blocked
 
     # Load settings and the employee once and reuse them below (avoids
     # re-reading admin.json / employees.json several times per clock action).
@@ -311,4 +335,55 @@ def clock(
     except ValueError as exc:
         return RedirectResponse(f"/?err={str(exc).replace(' ', '+')}", status_code=303)
 
+    return RedirectResponse(f"/?ok={quote_plus(msg)}", status_code=303)
+
+
+@router.post("/break")
+def take_break(
+    request: Request,
+    employee_id: str = Form(...),
+    timestamp: str = Form(""),
+    minutes: int = Form(0),
+    break_id: str = Form(""),
+    action: str = Form("save"),
+):
+    """
+    Record a break on the shift someone is clocked in on: it starts at
+    ``timestamp`` and ends by itself after ``minutes``. With ``break_id``,
+    change that one, or take it off (``action`` "remove").
+    """
+    if blocked := _blocked_cross_site(request):
+        return blocked
+    employee = repo.get_employee(employee_id)
+    if employee is None:
+        return RedirectResponse("/?err=Unknown+employee", status_code=303)
+    settings = repo.load_settings()
+    now = now_local()
+    name = employee.short_name
+
+    def note(action: str, saved: breaks.Saved, **extra) -> None:
+        audit.log(action, "kiosk", employee_id=employee_id, name=employee.name,
+                  shift_id=saved.shift.id, break_start=to_iso(saved.span.start),
+                  minutes=saved.span.minutes, **extra)
+
+    try:
+        if action == "remove":
+            note("break_removed", breaks.remove(employee_id, break_id, settings))
+            msg = f"{name} break removed"
+        else:
+            try:
+                start = closest_to(parse_iso(timestamp), now)
+            except (ValueError, TypeError):
+                return RedirectResponse("/?err=Invalid+time", status_code=303)
+            saved = breaks.save(employee_id, start, minutes, settings, break_id, now)
+            if saved.before:
+                note("break_changed", saved, old_break_start=to_iso(saved.before.start),
+                     old_minutes=saved.before.minutes)
+            else:
+                note("break_added", saved)
+            msg = (f"{name} on break until {format_ampm(saved.span.end)}"
+                   if elapsed(now, saved.span.end) > timedelta(0)
+                   else f"{name} break saved: {saved.span.label}")
+    except ValueError as exc:
+        return RedirectResponse(f"/?err={quote_plus(str(exc))}", status_code=303)
     return RedirectResponse(f"/?ok={quote_plus(msg)}", status_code=303)
