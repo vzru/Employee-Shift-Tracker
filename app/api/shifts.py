@@ -203,7 +203,8 @@ def _gone() -> ApiError:
     return ApiError(404, "not_found", "That shift isn't in that week.")
 
 
-def _check(ws: date, shift_id: str, version: Optional[str], settings: Settings) -> ShiftForm:
+def check_recorded(ws: date, shift_id: str, version: Optional[str],
+                   settings: Settings) -> ShiftForm:
     """The shift as it's edited, if the change was made from it as it is now.
     The caller holds storage.locked()."""
     shift, override = shift_records.find(ws, shift_id)
@@ -243,7 +244,7 @@ def change(shift_id: str, body: ShiftPatch, role: Staff) -> RecordedShift:
     # Held to the end: a clock-out at the kiosk or an automatic one can't
     # land between the check and the save.
     with storage.locked():
-        before = _check(ws, shift_id, version, settings)
+        before = check_recorded(ws, shift_id, version, settings)
         form = edits.patched(ShiftForm, before, sent)
         with rules():
             shift_records.edit(
@@ -256,7 +257,7 @@ def change(shift_id: str, body: ShiftPatch, role: Staff) -> RecordedShift:
 def _void(shift_id: str, body: ShiftRef, voided: bool) -> ShiftAction:
     settings = repo.load_settings()
     with storage.locked():
-        _check(body.week_key, shift_id, body.version, settings)
+        check_recorded(body.week_key, shift_id, body.version, settings)
         message = shift_records.set_voided(body.week_key, shift_id, voided)
     return ShiftAction(result=ShiftId(id=shift_id, week_key=body.week_key), message=message,
                        view=_week(body.week_key, settings))

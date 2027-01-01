@@ -78,9 +78,11 @@ def outside_availability(a: Optional[Availability], start: datetime, end: dateti
 def time_off_span(t: TimeOff) -> tuple[datetime, datetime]:
     start = datetime.combine(date.fromisoformat(t.start), parse_hhmm(t.start_time) if t.start_time else time(0))
     end_day = date.fromisoformat(t.end)
-    end = (datetime.combine(end_day, parse_hhmm(t.end_time)) if t.end_time
-           else datetime.combine(end_day + timedelta(days=1), time(0)))
-    return start, end
+    if t.end_time:
+        return start, datetime.combine(end_day, parse_hhmm(t.end_time))
+    if end_day == date.max:             # no longer accepted, but it may be saved
+        return start, datetime.max
+    return start, datetime.combine(end_day + timedelta(days=1), time(0))
 
 
 def time_off_label(t: TimeOff) -> str:

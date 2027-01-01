@@ -15,7 +15,8 @@ developer docs/apple-api/README.md. The parts:
 * schemas.py      shared model types (date-times with an offset)
 * admin.py        what the admin endpoints share
 * device.py, signin.py, reference.py, changes.py, kiosk.py, home.py,
-  employees.py, shifts.py, schedule.py, templates.py, settings.py, cash.py
+  employees.py, shifts.py, schedule.py, templates.py, needs.py, open_hours.py,
+  availability.py, attendance.py, settings.py, cash.py
                   the endpoints (schedule_schemas.py and cash_schemas.py: shapes)
 * router.py       puts the endpoint modules together, for main.py
 

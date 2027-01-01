@@ -304,10 +304,10 @@ curl --cacert ca.pem -H "$K" \
 | `board` | Employees, settings, a shift, a schedule, or special hours | `/kiosk/board` |
 | `reference` | Employees or settings | `/reference` |
 | `employees` | An employee | `/admin/employees`, `/admin/home`; any other screen with their names or roles: the staff schedule, `/admin/shifts`, `/admin/schedule/...`, payroll |
-| `settings` | Settings or a password | `/admin/settings`, `/admin/home`, `/admin/employees` (pay weeks and minimum wages), `/admin/shifts`; the staff schedule, `/admin/schedule/...`; `/auth/session` while someone is signed in (a changed password signs people out); payroll |
-| `shifts:<week_start>` | A recorded shift, or its break | `/admin/shifts` for that week, `/admin/home`; that week's attendance; payroll with a day in it |
-| `schedule:<week_start>` | A planned shift, publishing, an absence, or what Undo offers on that week | `/admin/schedule/overview`, and `week`, `day` or `month` showing that week or one of the two on each side (rest and pay weeks run across); its `history` and `print`; `/admin/home`, `/admin/employees` (`schedule_problems`); the staff schedule and attendance for it |
-| `schedule_setup` | Special hours, staffing needs, availability, or time off | `/admin/home`; the staff schedule; `/admin/schedule/...`; those setup screens |
+| `settings` | Settings or a password | `/admin/settings`, `/admin/home`, `/admin/employees` (pay weeks and minimum wages), `/admin/shifts`; the staff schedule, `/admin/schedule/...` (the regular week and the attendance minutes are settings too); `/auth/session` while someone is signed in (a changed password signs people out); payroll |
+| `shifts:<week_start>` | A recorded shift, or its break | `/admin/shifts` for that week, `/admin/home`; `/admin/schedule/attendance` for that week and the one after; payroll with a day in it |
+| `schedule:<week_start>` | A planned shift, publishing, an absence, or what Undo offers on that week | `/admin/schedule/overview`, and `week`, `day` or `month` showing that week or one of the two on each side (rest and pay weeks run across); its `history` and `print`; `/admin/home`, `/admin/employees` (`schedule_problems`); the staff schedule and `/admin/schedule/attendance` for it |
+| `schedule_setup` | Special hours, staffing needs, availability, or time off | `/admin/home`; the staff schedule; `/admin/schedule/...`, with `needs`, `hours`, `availability` and `time-off` |
 | `templates` | Schedule templates | `/admin/schedule/templates` |
 | `holidays` | Who gets holiday pay | Holiday pay; payroll |
 | `cash:<date>` | A cash sheet of that business date | `/cash/days/{date}`, the open sheets of that day, its `/summary`, and `/cash/history` |
@@ -561,8 +561,9 @@ list in `view`. It changes no shift; those are fixed on the
 
 These need a device with `admin` and someone signed in. Each method and path,
 who may use it and what it needs, is in [ENDPOINTS.md](ENDPOINTS.md). Home,
-employees, recorded shifts, the CSV import, settings, the schedule and its
-templates are built.
+employees, recorded shifts, the CSV import, settings, the schedule with its
+templates and set-up screens, and attendance are built. Payroll and holiday pay
+aren't yet.
 
 ```sh
 curl --cacert ca.pem -H "$K" -b jar https://main-pc.local:8765/api/v1/admin/employees
@@ -654,7 +655,8 @@ restarting its program loses them: `import_expired` means upload the file again.
   week saved so far until the files are moved at the main PC. So it's 409
   `confirm_required` first. Show `message`, and send the same again with
   `confirm: true` only if they agree.
-- Attendance thresholds and open hours aren't here: they get their own endpoints.
+- Attendance thresholds and open hours aren't here. They're with
+  [attendance](#attendance) and [open hours](#open-hours).
 - **Passwords**: ask for a new one twice and compare them in the app; only one is
   sent. A new admin password signs the admin out on every other device, and any
   change to the manager password signs every manager out. These take no
@@ -771,6 +773,93 @@ and on whichever device. Publishing can't be; unpublish instead.
   fourth week with `every`. `apply-rotation` takes turns: A, B, A, B.
 - With `keep_employees` false, every shift is made open. Otherwise, people who can't
   work one leave it open, and `opened` counts those.
+
+### Staffing needs
+
+What the schedule is checked against. Changing one shows on the schedule's screens
+at once, and never changes a shift.
+
+```sh
+curl --cacert ca.pem -H "$K" -b jar -X POST -H 'Content-Type: application/json' \
+     -H 'Idempotency-Key: 4f1c...' \
+     -d '{"department": "Restaurant", "role_title": "Cook", "counts": [1, 1, 1, 1, 2, 2, 1],
+          "start": {"kind": "time", "time": "16:00"},
+          "end": {"kind": "close", "offset_minutes": 30}}' \
+     https://main-pc.local:8765/api/v1/admin/schedule/needs/slots
+# {"id": "c07e...", "version": "18b2...", "time_label": "4p – Closing + 30m", "counts": [1, 1, ...], ...}
+```
+
+- **Standard shifts** (`slots`) are the shifts usually run. `fill-needs` and auto-fill
+  make open shifts from the missing ones. **Hourly minimums** (`minimums`) only warn.
+- `start` and `end` are a set `time`, or `offset_minutes` from the day's opening or
+  closing: -720 to 720. What `kind` doesn't use is ignored when it's sent, and null
+  when it's read.
+- `counts` is people on each weekday, **Monday first** whatever day weeks start on,
+  and so are all the lists of 7 below. `preview` starts on the week's first day
+  instead: go by its `weekday`.
+- A role nobody has any more can stay on a need. A new one has to be in `roles`.
+- **`labour_budgets`** is there for the admin only. `budgets` is replaced whole: a
+  department left out has no budget.
+
+### Open hours
+
+They lay out the schedule and its needs. Clocking in and pay don't use them.
+
+- What a date's hours are: its own if it has any, or else the season it's in, or else
+  the regular week. `hours_source` names the one that counts.
+- In a day, both times null is closed, and a close at or before the open is the next
+  morning.
+- `days` is the calendar for `month`, in whole weeks. `dates` is the year's public
+  holidays and special dates. Both have the date's `setting`, which is what to edit.
+- **A date has a `version` with nothing set yet**, too. `PATCH` it to give it hours:
+  `closed`, `custom` with both times, or `normal` with `staff_like` to staff it like
+  another weekday. A holiday has its own name; any other date needs a `name`.
+- A holiday put back to `normal` without `staff_like` has nothing saved any more
+  (`saved: false`), as if it were deleted.
+- The deletes take the `month` and `year` on the screen, so their `view` is that one.
+
+### Availability and time off
+
+- `availability` has everyone active with a role, whether anything is set or not.
+  A day is `any`, `off`, or `between` two times.
+- `target_hours` is what they'd like at least: `candidates` and auto-fill prefer
+  people who are under it. Over `max_hours`, or `student_max_hours` for a student, the
+  schedule warns.
+- **Time off** covers whole days. `start_time` is when it starts on the first day, and
+  `end_time` when they're back on the last.
+- Approved time off blocks a shift, pending only warns, and denied does neither. What
+  the app adds is approved unless it says otherwise.
+- `GET time-off` leaves out what ended over 30 days ago. `?all=true` has it all. The
+  delete and `set-status` take `all` too, for their `view`.
+
+### Attendance
+
+A week's planned shifts beside the ones worked. Staff never see it.
+
+```sh
+curl --cacert ca.pem -H "$K" -b jar \
+     "https://main-pc.local:8765/api/v1/admin/schedule/attendance?week=2026-11-10"
+# {"week_start": "2026-11-08", "summary": [...], "entries": [{"date": "2026-11-10",
+#   "status": "no_show", "scheduled": {...}, "worked": null, "can_add_worked": true, ...}], ...}
+```
+
+- An entry has `scheduled`, `worked`, or both. It's compared with the published week,
+  or with the draft if the week was never published.
+- `status`: `on_time`, `late`, `unscheduled`, `no_show`, `sick` or `excused`; and for
+  today and later `upcoming`, `due` (it has just started) and `not_in` (late, and not a
+  no-show yet). `flags` has the rest in words.
+- The four `can_` fields say which fixes to offer. Each answers with the week.
+  - **`add-worked`** records a no-show at its planned times. It's refused once it
+    isn't a no-show, so two people can't add it twice.
+  - **`absence`** says why they weren't there, or clears it with `"reason": null`.
+  - **`use-scheduled-end`** (at `/admin/shifts/{id}`) is for a shift that was closed
+    automatically. Send `worked`'s `shift_id`, `week_key` and `version`, with
+    `scheduled.end` as `end`, and the screen's week as `?week=`.
+- Correct anything else with `PATCH /admin/shifts/{id}`, from `worked`.
+- `thresholds` are the minutes for late, no-show and stayed late. Change them at
+  `PATCH /admin/schedule/attendance/settings`; late has to be under no-show.
+- **Statuses change with the clock**, and nothing is saved when they do. Reload the
+  current week every few minutes.
 
 ## Cash
 
@@ -1086,3 +1175,17 @@ And on the kiosk:
     add, change and remove one.
 44. **A kiosk shift's `hours` is without its breaks,** as on the web kiosk. For a shift
     with none it's what it was.
+
+In step 6 (setting up the schedule, and attendance):
+
+45. **What a time's `kind` or a day's `mode` doesn't use is ignored,** rather than
+    refused, and it's null when it's read.
+46. **More values the web brings into range are refused:** over 50 people on a day, over
+    720 minutes from opening or closing, and texts that are too long.
+47. **A budget for a department that doesn't exist is refused.**
+48. **Marking an absence takes no version.** It has one field, and the last one counts.
+49. **Time off in a year before 1900 or after 2199 is refused,** for the web too. Ending
+    it in 9999 used to be saved, and then the home and schedule pages couldn't load.
+50. **A shift can be added as worked only while it's a no-show,** for the web too. From
+    two PCs, or an old page, it could be recorded twice, and paid twice. An absence
+    for a shift that's gone is refused as well.

@@ -12,8 +12,8 @@ has its Cash screens). The spec is
 | 4 | [ENDPOINTS.md](ENDPOINTS.md); employees, shifts, CSV import, settings, home | **Done** (2027-01-01) |
 | 5 | Schedule editing and templates | **Done** (2027-01-01) |
 | | "Take a break" on the kiosk (question 3) | **Done** (2027-01-01) |
-| 6 | Schedule setup and attendance | Next |
-| 7 | Payroll and holiday pay | |
+| 6 | Schedule setup and attendance | **Done** (2027-01-01) |
+| 7 | Payroll and holiday pay | Next |
 | 8 | Cash | **Done** (2026-12-31), before steps 4 to 7, from the app developer's longer spec |
 | 9 | Final docs, README section, Windows build | |
 
@@ -73,8 +73,8 @@ Nothing is open now.
   send anything: they replace `AsyncZeroconf`.
 - Tests: `running()` in `tests/test_api_changes.py` serves the app on a real
   port, through `main._serve`.
-- The README's area table names screens from steps 6 and 7 in words. Put in their
-  paths as they're built.
+- The README's area table names step 7's screens in words. Put in their paths when
+  they're built.
 
 ## What step 4 left ready
 
@@ -116,6 +116,22 @@ Nothing is open now.
   one included, so a test checks for that.
 - Left alone: the web's schedule pages show an error for an address with a year
   like 0001 or 9999. Nothing links to one, and nothing is saved.
+
+## What step 6 left ready
+
+- `app/schedule_setup.py` has the rules for staffing needs, budgets, open hours,
+  availability and time off, and `app/attendance_actions.py` the fixes on Attendance.
+  The web's routes and `app/api/needs.py`, `open_hours.py`, `availability.py` and
+  `attendance.py` only translate.
+- Step 7's web routes are at the end of `app/routes/admin.py`: payroll, its summary and
+  CSV, and holiday pay. The sums are in `app/payroll.py` already. Saving who isn't
+  eligible has its rules in the route: share them.
+- Managers get hours only there, so mark every amount with `pay.MARK`, and add the new
+  paths to `test_the_walk_would_notice` in `tests/test_api_admin_home.py`.
+- `together` in `tests/test_api_cash_integrity.py` also sends the sign-in, so it works
+  for the admin's endpoints.
+- Tests: the fixtures `setup`, `manager`, `admin` and `web` in `tests/test_api_setup.py`,
+  and a past week with one of each problem in `tests/test_api_attendance.py`.
 
 ## What step 8 left ready
 

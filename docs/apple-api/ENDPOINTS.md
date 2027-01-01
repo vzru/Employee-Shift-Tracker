@@ -16,7 +16,7 @@ endpoints exist.
 |---|---|---|
 | 4 | [Home](#home), [employees](#employees), [recorded shifts](#recorded-shifts), [CSV import](#csv-import), [settings](#settings) | Built |
 | 5 | [The schedule](#the-schedule), [templates](#templates) | Built |
-| 6 | [Staffing needs](#staffing-needs), [open hours](#open-hours), [availability and time off](#availability-and-time-off), [attendance](#attendance) | Planned |
+| 6 | [Staffing needs](#staffing-needs), [open hours](#open-hours), [availability and time off](#availability-and-time-off), [attendance](#attendance) | Built |
 | 7 | [Payroll](#payroll), [holiday pay](#holiday-pay) | Planned |
 
 ## What they have in common
@@ -198,13 +198,13 @@ Step 6.
 
 | | Path | Who | Needs | What |
 |---|---|---|---|---|
-| GET | `/schedule/hours?month=&year=` | Staff | | The regular week, seasons, the year's holidays and special dates, and a calendar month |
+| GET | `/schedule/hours?month=&year=` | Staff | | The regular week, seasons, the year's holidays and special dates, and a calendar month (`YYYY-MM`) |
 | PATCH | `/schedule/hours/regular` | Staff | version | `{days}`, 7 of them, Monday first |
 | POST | `/schedule/hours/seasons` | Staff | key | Add a season |
 | PATCH | `/schedule/hours/seasons/{id}` | Staff | version | |
-| DELETE | `/schedule/hours/seasons/{id}` | Staff | If-Match | |
+| DELETE | `/schedule/hours/seasons/{id}?month=&year=` | Staff | If-Match | |
 | PATCH | `/schedule/hours/dates/{date}` | Staff | version | Set a holiday's or special date's hours. A date with nothing set has a version too |
-| DELETE | `/schedule/hours/dates/{date}` | Staff | If-Match | Back to its normal hours |
+| DELETE | `/schedule/hours/dates/{date}?month=&year=` | Staff | If-Match | Back to its normal hours |
 
 ## Availability and time off
 
@@ -217,8 +217,8 @@ Step 6.
 | GET | `/schedule/time-off?all=` | Staff | | The last 30 days on, or all of it |
 | POST | `/schedule/time-off` | Staff | key | Add |
 | PATCH | `/schedule/time-off/{id}` | Staff | version | |
-| DELETE | `/schedule/time-off/{id}` | Staff | If-Match | |
-| POST | `/schedule/time-off/{id}/set-status` | Staff | version | `{status: "approved", "pending" or "denied"}` |
+| DELETE | `/schedule/time-off/{id}?all=` | Staff | If-Match | |
+| POST | `/schedule/time-off/{id}/set-status?all=` | Staff | version | `{status: "approved", "pending" or "denied"}` |
 
 ## Attendance
 
@@ -229,7 +229,7 @@ Step 6.
 | GET | `/schedule/attendance?week=` | Staff | | Planned beside worked, each person's totals, and the thresholds |
 | POST | `/schedule/attendance/{scheduled_shift_id}/add-worked` | Staff | key | `{week_key}`: they worked it but forgot to clock in |
 | POST | `/schedule/attendance/{scheduled_shift_id}/absence` | Staff | | `{week_key, reason: "sick", "excused" or null, note}` |
-| POST | `/shifts/{id}/use-scheduled-end` | Staff | version | `{week_key, end}`: for a shift that was closed automatically |
+| POST | `/shifts/{id}/use-scheduled-end?week=` | Staff | version | `{week_key, end}`: for a shift that was closed automatically |
 | PATCH | `/schedule/attendance/settings` | Staff | version | The late, no-show and stayed-late minutes |
 
 ## Payroll
@@ -270,3 +270,6 @@ the two itself.
 - **Step 5** was built as listed, with what was proposed: quick fill, copying a week
   into chosen weeks, copying a day, pasting, Undo and Redo. One change: pasting
   takes no `versions`.
+- **Step 6** was built as listed. These also take what the screen is showing,
+  for their `view`: deleting a season or a date (`?month=&year=`), deleting time off
+  and setting its status (`?all=`), and `use-scheduled-end` (`?week=`).

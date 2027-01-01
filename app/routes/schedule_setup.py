@@ -3,28 +3,49 @@ Schedule set-up pages: staffing needs (standard shift slots and hourly
 minimums, see app/staffing.py), open hours (regular week, seasons, holidays
 and special dates, see app/hours.py), and employees' availability and time
 off (see app/availability.py).
+
+What the pages show and what their forms save, with the rules, is in
+app/schedule_setup.py: the iPad and Mac app uses it too. The routes only read
+the forms (bringing some values into range), check that a record wasn't
+changed since its page was opened (app/versions.py), and answer.
 """
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
+from typing import Callable
 from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Depends, Form, Request
-from pydantic import ValidationError
 
-from .. import audit, availability, hours, payroll, repo, schedule, staffing, versions
+from .. import availability, hours, repo, schedule_setup, staffing, versions
+from ..checks import Invalid
 from ..deps import redirect, require_admin, require_staff, templates
-from ..models import (
-    Availability, AvailabilityDay, OpenHoursDay, OpenHoursSettings, Season, SpecialDay,
-    StaffingMinimum, StaffingSlot, TimeOff,
-)
-from ..timeutil import now_local, to_iso, week_start_for
+from ..models import Availability, OpenHoursDay
+from ..schedule_setup import DateSetting
+from ..timeutil import now_local
 from .schedule import _back, _parse_date
 
 router = APIRouter(prefix="/admin/schedule")
 
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+class _Stale(Exception):
+    """The record was changed (or removed) after its page was opened."""
+
+
+def _check_version(form_version: str | None, current, what: str) -> None:
+    if versions.stale(form_version, current):
+        raise _Stale(versions.message(what))
+
+
+def _saved(back: Callable, save: Callable[[], str]):
+    """Save a form, then back to its page with what came of it."""
+    try:
+        return back(ok=save())
+    except (Invalid, _Stale) as exc:
+        return back(err=str(exc))
 
 
 def _week_order(settings) -> list[int]:
@@ -34,45 +55,38 @@ def _week_order(settings) -> list[int]:
 
 
 def _ref_parts(ref: str) -> dict:
-    """Split a staffing time for the edit form: kind, time, offset."""
-    if ref.startswith(("open", "close")):
-        kind = "open" if ref.startswith("open") else "close"
-        rest = ref[len(kind):]
-        return {"kind": kind, "time": "", "offset": int(rest) if rest else 0}
-    return {"kind": "time", "time": ref, "offset": 0}
+    """A staffing time for the edit form."""
+    kind, time_, offset = staffing.ref_parts(ref)
+    return {"kind": kind, "time": time_, "offset": offset}
 
 
 def _ref_from_form(kind: str, time_: str, offset: str) -> str:
-    if kind in ("open", "close"):
-        try:
-            mins = int(offset or 0)
-        except ValueError:
-            mins = 0
-        mins = max(-720, min(720, mins))
-        return kind if not mins else f"{kind}{'+' if mins > 0 else ''}{mins}"
-    return time_.strip()[:5]
+    try:
+        mins = int(offset or 0)
+    except ValueError:
+        mins = 0
+    most = schedule_setup.MAX_OFFSET
+    return staffing.make_ref(kind, time_.strip()[:5], max(-most, min(most, mins)))
 
 
-def _date_form(d: date, entry: SpecialDay | None, holiday: str | None,
-               normal: OpenHoursDay) -> dict:
+def _date_form(s: DateSetting) -> dict:
     """A date's setting for the edit dialog. ``normal`` is its hours without
     the setting, which Custom starts from."""
-    e = entry or SpecialDay()
-    return {"day": d.isoformat(), "label": f"{d:%A, %B} {d.day}, {d.year}",
-            "name": e.name or (holiday or ""), "holiday": holiday or "",
+    e = s.now
+    return {"day": s.day.isoformat(), "label": f"{s.day:%A, %B} {s.day.day}, {s.day.year}",
+            "name": s.name, "holiday": s.holiday or "",
             "mode": e.mode, "open": e.open, "close": e.close,
-            "normal_open": normal.open, "normal_close": normal.close,
-            "normal_label": hours.hours_label(d, normal),
-            "hours_label": (hours.hours_label(d, OpenHoursDay(open=e.open, close=e.close))
-                            if e.mode == "custom" else ""),
+            "normal_open": s.normal.open, "normal_close": s.normal.close,
+            "normal_label": s.normal_label, "hours_label": s.hours_label,
             "staff_like": "" if e.staff_like is None else str(e.staff_like),
-            "exists": entry is not None, "version": versions.of(entry)}
+            "exists": s.entry is not None, "version": versions.of(s.entry)}
 
 
-def _days_from_form(form) -> list[OpenHoursDay]:
-    """Seven OpenHoursDay (Monday=0) from open_<n>/close_<n> fields."""
-    return [OpenHoursDay(open=(form.get(f"open_{i}") or "").strip()[:5],
-                         close=(form.get(f"close_{i}") or "").strip()[:5]) for i in range(7)]
+def _days_from_form(form, why: str) -> list[OpenHoursDay]:
+    """Seven days (Monday=0) from open_<n>/close_<n> fields."""
+    return schedule_setup.open_days(
+        [tuple((form.get(f"{edge}_{i}") or "").strip()[:5] for edge in ("open", "close"))
+         for i in range(7)], why)
 
 
 # --- Staffing needs ----------------------------------------------------------
@@ -81,43 +95,38 @@ def _days_from_form(form) -> list[OpenHoursDay]:
 def needs_page(request: Request, ok: str | None = None, err: str | None = None,
                _: str = Depends(require_staff)):
     settings = repo.load_settings()
-    employees = repo.load_employees()
-    plan = staffing.load()
-    order = _week_order(settings)
+    page = schedule_setup.needs_page(settings, repo.load_employees())
 
     def rows(items, kind):
-        out = []
-        for n in sorted(items, key=lambda n: (n.department.lower(), n.role_title.lower(), n.start)):
-            out.append({
-                "item": n, "kind": kind,
-                "time": f"{staffing.ref_label(n.start)} – {staffing.ref_label(n.end)}",
-                "form": {
-                    "kind": kind, "id": n.id, "role": f"{n.department}||{n.role_title}",
-                    "start": _ref_parts(n.start), "end": _ref_parts(n.end),
-                    "counts": n.counts, "note": getattr(n, "note", ""),
-                    "version": versions.of(n),
-                },
-            })
-        return out
+        return [{
+            "item": n, "kind": kind,
+            "time": f"{staffing.ref_label(n.start)} – {staffing.ref_label(n.end)}",
+            "form": {
+                "kind": kind, "id": n.id, "role": f"{n.department}||{n.role_title}",
+                "start": _ref_parts(n.start), "end": _ref_parts(n.end),
+                "counts": n.counts, "note": getattr(n, "note", ""),
+                "version": versions.of(n),
+            },
+        } for n in items]
 
-    week = week_start_for(now_local().date(), settings.overtime.week_start_weekday)
-    previews = staffing.preview(settings, plan, week)
     return templates.TemplateResponse(request, "admin_schedule_needs.html", {
-        "slots": rows(plan.slots, "slot"), "minimums": rows(plan.minimums, "minimum"),
-        "order": order, "weekdays": WEEKDAYS,
-        "previews": previews,
-        "employer_cost_percent": plan.employer_cost_percent,
-        "budgets_version": versions.of(_budgets(plan)),
-        "budgets": [{"department": d, "amount": plan.budgets.get(d)}
-                    for d in sorted({d for d, _t in schedule.role_options(settings, employees)}
-                                    | set(plan.budgets), key=str.lower)],
-        "max_needed": max([max(p.needed or [0]) for p in previews] + [1]),
-        "roles": [{"value": f"{d}||{t}", "label": f"{t} — {d}"}
-                  for d, t in schedule.role_options(settings, employees)],
-        "dept_color": schedule.department_colors(
-            settings, employees, [n.department for n in plan.slots + plan.minimums]),
+        "slots": rows(page.slots, "slot"), "minimums": rows(page.minimums, "minimum"),
+        "order": _week_order(settings), "weekdays": WEEKDAYS,
+        "previews": page.previews,
+        "employer_cost_percent": page.plan.employer_cost_percent,
+        "budgets_version": versions.of(schedule_setup.budgets(page.plan)),
+        "budgets": [{"department": d, "amount": page.plan.budgets.get(d)}
+                    for d in page.budget_departments],
+        "max_needed": max([max(p.needed or [0]) for p in page.previews] + [1]),
+        "roles": [{"value": f"{d}||{t}", "label": f"{t} — {d}"} for d, t in page.roles],
+        "dept_color": page.colors,
         "ok": ok, "err": err,
     })
+
+
+def _needs_back(ok: str = "", err: str = ""):
+    return redirect("/admin/schedule/needs?" + (f"err={quote_plus(err)}" if err
+                                                else f"ok={quote_plus(ok)}"))
 
 
 @router.post("/needs/save")
@@ -126,101 +135,56 @@ async def needs_save(request: Request, _: str = Depends(require_staff)):
     kind = form.get("kind", "slot")
     department, _sep, role_title = (form.get("role") or "").partition("||")
     if not department or not role_title:
-        return redirect("/admin/schedule/needs?err=" + quote_plus("Choose a role."))
+        return _needs_back(err="Choose a role.")
     try:
         counts = [max(0, int(form.get(f"count_{i}") or 0)) for i in range(7)]
     except ValueError:
-        return redirect("/admin/schedule/needs?err=" + quote_plus("Counts must be whole numbers."))
-    fields = {
-        "id": form.get("id") or repo.new_id(),
-        "department": department, "role_title": role_title,
-        "start": _ref_from_form(form.get("start_kind", "time"), form.get("start_time", ""),
-                                form.get("start_offset", "0")),
-        "end": _ref_from_form(form.get("end_kind", "time"), form.get("end_time", ""),
-                              form.get("end_offset", "0")),
-        "counts": counts,
-    }
-    try:
-        item = (StaffingSlot(note=(form.get("note") or "").strip()[:80], **fields)
-                if kind == "slot" else StaffingMinimum(**fields))
-    except ValidationError:
-        return redirect("/admin/schedule/needs?err=" + quote_plus("Enter a start and an end."))
-    if item.start == item.end:
-        return redirect("/admin/schedule/needs?err=" + quote_plus("Start and end can't be the same."))
-    if not any(item.counts):
-        return redirect("/admin/schedule/needs?err=" + quote_plus("Set how many people on at least one day."))
+        return _needs_back(err="Counts must be whole numbers.")
+    need_id = form.get("id") or ""
+    times = [_ref_from_form(form.get(f"{edge}_kind", "time"), form.get(f"{edge}_time", ""),
+                            form.get(f"{edge}_offset", "0")) for edge in ("start", "end")]
 
-    plan = staffing.load()
-    items = plan.slots if kind == "slot" else plan.minimums
-    existing = next((i for i, x in enumerate(items) if x.id == item.id), None)
-    if form.get("id") and versions.stale(form.get("version"),
-                                         items[existing] if existing is not None else None):
-        noun = "This standard shift" if kind == "slot" else "This hourly minimum"
-        return redirect("/admin/schedule/needs?err=" + quote_plus(versions.message(noun)))
-    if existing is None:
-        items.append(item)
-    else:
-        items[existing] = item
-    staffing.save(plan)
-    audit.log(f"staffing_{kind}_saved", "admin", **item.model_dump())
-    noun = "Shift" if kind == "slot" else "Minimum"
-    return redirect(f"/admin/schedule/needs?ok={noun}+saved")
+    def save() -> str:
+        item = schedule_setup.need(kind, need_id or repo.new_id(), department, role_title, *times,
+                                   counts, (form.get("note") or "").strip()[:80])
+        if need_id:
+            _check_version(form.get("version"), schedule_setup.find_need(kind, need_id),
+                           "This standard shift" if kind == "slot" else "This hourly minimum")
+        return schedule_setup.save_need(item)
+    return _saved(_needs_back, save)
 
 
 @router.post("/needs/delete")
 def needs_delete(request: Request, kind: str = Form("slot"), id: str = Form(...),
                  _: str = Depends(require_staff)):
-    plan = staffing.load()
-    if kind == "slot":
-        gone = [s for s in plan.slots if s.id == id]
-        plan.slots = [s for s in plan.slots if s.id != id]
-    else:
-        gone = [m for m in plan.minimums if m.id == id]
-        plan.minimums = [m for m in plan.minimums if m.id != id]
-    if not gone:
-        return redirect("/admin/schedule/needs?err=" + quote_plus("That item no longer exists."))
-    staffing.save(plan)
-    audit.log(f"staffing_{'slot' if kind == 'slot' else 'minimum'}_deleted", "admin",
-              **gone[0].model_dump())
-    return redirect("/admin/schedule/needs?ok=Deleted")
-
-
-def _budgets(plan) -> dict:
-    """What the budgets form saves."""
-    return {"budgets": plan.budgets, "employer_cost_percent": plan.employer_cost_percent}
+    return _saved(_needs_back, lambda: schedule_setup.delete_need(kind, id))
 
 
 @router.post("/needs/budgets")
 async def needs_budgets(request: Request, _: str = Depends(require_admin)):
     """Weekly wage budget per department (blank = none)."""
     form = await request.form()
-    budgets = {}
-    for dept, amount in zip(form.getlist("department"), form.getlist("amount")):
-        amount = (amount or "").strip().replace("$", "").replace(",", "")
-        if not amount:
-            continue
-        try:
-            value = float(amount)
-        except ValueError:
-            return redirect("/admin/schedule/needs?err=" + quote_plus(f"{dept}: enter the budget as a number."))
-        if value < 0:
-            return redirect("/admin/schedule/needs?err=" + quote_plus(f"{dept}: a budget can't be negative."))
-        budgets[dept] = round(value, 2)
     try:
         employer = float((form.get("employer_cost_percent") or "0").strip() or 0)
     except ValueError:
         employer = -1
-    if not 0 <= employer <= 50:
-        return redirect("/admin/schedule/needs?err=" + quote_plus("Employer costs must be between 0 and 50%."))
-    plan = staffing.load()
-    if versions.stale(form.get("version"), _budgets(plan)):
-        return redirect("/admin/schedule/needs?err="
-                        + quote_plus(versions.message("The labour budgets")))
-    plan.budgets = budgets
-    plan.employer_cost_percent = round(employer, 2)
-    staffing.save(plan)
-    audit.log("staffing_budgets_saved", "admin", budgets=budgets, employer_cost_percent=employer)
-    return redirect("/admin/schedule/needs?ok=Budgets+saved")
+
+    def save() -> str:
+        amounts = {}
+        for dept, amount in zip(form.getlist("department"), form.getlist("amount")):
+            amount = (amount or "").strip().replace("$", "").replace(",", "")
+            if not amount:
+                continue
+            try:
+                value = float(amount)
+            except ValueError:
+                value = float("nan")
+            amounts[dept] = schedule_setup.budget(dept, value)
+        schedule_setup.check_employer_costs(employer)
+        _check_version(form.get("version"), schedule_setup.budgets(staffing.load()),
+                       "The labour budgets")
+        return schedule_setup.save_budgets(amounts, employer)
+    return _saved(_needs_back, save)
 
 
 # --- Open hours --------------------------------------------------------------
@@ -229,47 +193,30 @@ async def needs_budgets(request: Request, _: str = Depends(require_admin)):
 def hours_page(request: Request, year: int | None = None, month: str | None = None,
                ok: str | None = None, err: str | None = None, _: str = Depends(require_staff)):
     settings = repo.load_settings()
-    bh = hours.load()
     today = now_local().date()
     try:
         y, m = (int(x) for x in month.split("-")) if month else (today.year, today.month)
         first = date(y, m, 1)
     except ValueError:
         first = today.replace(day=1)
-    year = year or first.year
-    nxt = (first + timedelta(days=32)).replace(day=1)
-    wsw = settings.overtime.week_start_weekday
-    cal_days = []
-    d = week_start_for(first, wsw)
-    while d < nxt or len(cal_days) % 7:
-        cal_days.append(d)
-        d += timedelta(days=1)
-    resolved = hours.days_hours(cal_days, settings)
-    order = _week_order(settings)
-    holiday_names = {d: n for y in {x.year for x in cal_days} | {year}
-                     for d, n in payroll.ontario_public_holidays(y)}
-    date_rows = hours.date_rows(year, bh)
+    page = schedule_setup.hours_page(first, year or first.year, settings)
 
     def days_json(days):
         return [{"open": x.open, "close": x.close} for x in days]
 
+    cal = page.calendar
     return templates.TemplateResponse(request, "admin_schedule_hours.html", {
-        "order": order, "weekdays": WEEKDAYS,
-        "regular": days_json(settings.open_hours.days),
-        "regular_version": versions.of(settings.open_hours),
-        "seasons": [{"s": s, "days": days_json(s.days)} for s in sorted(bh.seasons, key=lambda s: s.start)],
+        "order": _week_order(settings), "weekdays": WEEKDAYS,
+        "regular": days_json(page.regular.days),
+        "regular_version": versions.of(page.regular),
+        "seasons": [{"s": s, "days": days_json(s.days)} for s in page.seasons],
         "blank_days": days_json([OpenHoursDay() for _ in range(7)]),
-        "year": year,
-        "date_rows": [{"row": r, "form": _date_form(r.day, bh.dates.get(r.day.isoformat()),
-                                                   holiday_names.get(r.day),
-                                                   hours.normal_day(r.day, settings, bh))}
-                      for r in date_rows],
-        "cal_forms": {x.isoformat(): _date_form(x, bh.dates.get(x.isoformat()), holiday_names.get(x),
-                                                hours.normal_day(x, settings, bh))
-                      for x in cal_days},
+        "year": page.year,
+        "date_rows": [{"row": r, "form": _date_form(s)} for r, s in page.dates],
+        "cal_forms": {s.day.isoformat(): _date_form(s) for _dh, s in cal},
         "first": first, "today": today,
-        "prev_month": (first - timedelta(days=1)).replace(day=1), "next_month": nxt,
-        "calendar": [[resolved[x] for x in cal_days[i:i + 7]] for i in range(0, len(cal_days), 7)],
+        "prev_month": page.prev, "next_month": page.next,
+        "calendar": [[dh for dh, _s in cal[i:i + 7]] for i in range(0, len(cal), 7)],
         "ok": ok, "err": err,
     })
 
@@ -279,54 +226,41 @@ def _hours_back(ok: str = "", err: str = "", year: str = "", month: str = ""):
     return _back("/admin/schedule/hours" + (f"?{q}" if q else ""), ok=ok, err=err)
 
 
+def _year_back(d: date) -> Callable:
+    return lambda ok="", err="": _hours_back(ok=ok, err=err, year=str(d.year))
+
+
 @router.post("/hours/regular")
 async def hours_regular(request: Request, _: str = Depends(require_staff)):
     form = await request.form()
-    try:
-        days = _days_from_form(form)
-    except ValidationError:
-        return _hours_back(err="Give each open day both an opening and a closing time (different times), or leave both blank if closed.")
-    settings = repo.load_settings()
-    if versions.stale(form.get("version"), settings.open_hours):
-        return _hours_back(err=versions.message("The regular week"))
-    before = settings.open_hours.model_dump()
-    settings.open_hours = OpenHoursSettings(days=days)
-    repo.save_settings(settings)
-    audit.log("open_hours_saved", "admin", before=before, after=settings.open_hours.model_dump())
-    return _hours_back(ok="Regular hours saved")
+
+    def save() -> str:
+        days = _days_from_form(form, schedule_setup.REGULAR_DAYS)
+        _check_version(form.get("version"), repo.load_settings().open_hours, "The regular week")
+        return schedule_setup.save_regular(days)
+    return _saved(_hours_back, save)
 
 
 @router.post("/hours/season/save")
 async def season_save(request: Request, _: str = Depends(require_staff)):
     form = await request.form()
-    try:
-        season = Season(id=form.get("id") or repo.new_id(), name=(form.get("name") or "").strip()[:40],
-                        start=form.get("start") or "", end=form.get("end") or "",
-                        days=_days_from_form(form))
-    except (ValidationError, ValueError):
-        return _hours_back(err="Check the season's dates (end on or after start) and that each open day has both times.")
-    if not season.name:
-        return _hours_back(err="Give the season a name.")
-    bh = hours.load()
-    if form.get("id") and versions.stale(form.get("version"),
-                                         next((s for s in bh.seasons if s.id == season.id), None)):
-        return _hours_back(err=versions.message(f"The season \"{season.name}\""))
-    bh.seasons = [s for s in bh.seasons if s.id != season.id] + [season]
-    hours.save(bh)
-    audit.log("hours_season_saved", "admin", **season.model_dump())
-    return _hours_back(ok=f"Saved {season.name}")
+    season_id = form.get("id") or ""
+
+    def save() -> str:
+        season = schedule_setup.season(
+            season_id or repo.new_id(), (form.get("name") or "").strip()[:40],
+            form.get("start") or "", form.get("end") or "",
+            _days_from_form(form, schedule_setup.SEASON_DATES))
+        if season_id:
+            _check_version(form.get("version"), schedule_setup.find_season(season_id),
+                           f"The season \"{season.name}\"")
+        return schedule_setup.save_season(season)
+    return _saved(_hours_back, save)
 
 
 @router.post("/hours/season/delete")
 def season_delete(request: Request, id: str = Form(...), _: str = Depends(require_staff)):
-    bh = hours.load()
-    gone = [s for s in bh.seasons if s.id == id]
-    if not gone:
-        return _hours_back(err="That season no longer exists.")
-    bh.seasons = [s for s in bh.seasons if s.id != id]
-    hours.save(bh)
-    audit.log("hours_season_deleted", "admin", **gone[0].model_dump())
-    return _hours_back(ok=f"Deleted {gone[0].name}")
+    return _saved(_hours_back, lambda: schedule_setup.delete_season(id))
 
 
 @router.post("/hours/date/save")
@@ -344,40 +278,25 @@ def date_save(
     d = _parse_date(day)
     if d is None:
         return _hours_back(err="Choose a date.")
-    if versions.stale(version, hours.load().dates.get(d.isoformat())):
-        return _hours_back(err=versions.message(f"{d:%b} {d.day}"), year=str(d.year))
-    try:
-        entry = SpecialDay(name=name.strip()[:40], mode=mode, open=open.strip()[:5],
-                           close=close.strip()[:5],
-                           staff_like=int(staff_like) if staff_like != "" else None)
-    except (ValidationError, ValueError):
-        return _hours_back(err="Custom hours need an opening and a closing time (different times).",
-                           year=str(d.year))
-    holiday = dict(payroll.ontario_public_holidays(d.year)).get(d)
-    if holiday and entry.name == holiday:
-        entry.name = ""
-    if not holiday and not entry.name:
-        return _hours_back(err="Give the special date a name, e.g. Christmas Eve.", year=str(d.year))
-    bh = hours.load()
-    if holiday and entry == SpecialDay():
-        bh.dates.pop(d.isoformat(), None)   # back to normal: nothing to store
-    else:
-        bh.dates[d.isoformat()] = entry
-    hours.save(bh)
-    audit.log("hours_date_saved", "admin", day=d.isoformat(), **entry.model_dump())
-    return _hours_back(ok=f"Saved {entry.name or holiday} ({d:%b} {d.day})", year=str(d.year))
+
+    def save() -> str:
+        _check_version(version, hours.load().dates.get(d.isoformat()), f"{d:%b} {d.day}")
+        try:
+            like = int(staff_like) if staff_like != "" else None
+        except ValueError:
+            raise Invalid({"staff_like": schedule_setup.CUSTOM_HOURS}) from None
+        return schedule_setup.save_date(d, schedule_setup.special_day(
+            d, name.strip()[:40], mode, open.strip()[:5], close.strip()[:5], like))
+    return _saved(_year_back(d), save)
 
 
 @router.post("/hours/date/delete")
 def date_delete(request: Request, day: str = Form(...), _: str = Depends(require_staff)):
     d = _parse_date(day)
-    bh = hours.load()
-    gone = bh.dates.pop(d.isoformat(), None) if d else None
-    if gone is None:
-        return _hours_back(err="That date has nothing set.")
-    hours.save(bh)
-    audit.log("hours_date_deleted", "admin", day=d.isoformat(), **gone.model_dump())
-    return _hours_back(ok="Removed", year=str(d.year))
+    try:
+        return _hours_back(ok=schedule_setup.clear_date(d), year=str(d.year) if d else "")
+    except Invalid as exc:
+        return _hours_back(err=str(exc))
 
 
 # --- Availability and time off -----------------------------------------------
@@ -385,14 +304,10 @@ def date_delete(request: Request, day: str = Form(...), _: str = Depends(require
 @router.get("/availability")
 def availability_page(request: Request, all: str = "", ok: str | None = None,
                       err: str | None = None, _: str = Depends(require_staff)):
-    settings = repo.load_settings()
-    employees = sorted((e for e in repo.load_employees() if e.active and e.roles),
-                       key=lambda e: e.name.lower())
-    avail = availability.load_availability()
-    order = _week_order(settings)
+    people = schedule_setup.scheduled_people()
     rows = []
-    for e in employees:
-        a = avail.get(e.id) or Availability()
+    for e, saved in people:
+        a = saved or Availability()
         rows.append({
             "employee": e, "a": a,
             "labels": {wd: availability.day_label(a, wd) for wd in range(7)},
@@ -400,18 +315,15 @@ def availability_page(request: Request, all: str = "", ok: str | None = None,
                      "days": [d.model_dump() for d in a.days],
                      "max_hours": "" if a.max_hours is None else a.max_hours,
                      "min_hours": "" if a.min_hours is None else a.min_hours, "note": a.note,
-                     "version": versions.of(avail.get(e.id))},
+                     "version": versions.of(saved)},
         })
-    names = repo.display_names(repo.load_employees())
-    cutoff = (now_local().date() - timedelta(days=30)).isoformat()
-    items = [t for t in availability.load_time_off() if all or t.end >= cutoff]
     return templates.TemplateResponse(request, "admin_schedule_availability.html", {
-        "rows": rows, "order": order, "weekdays": WEEKDAYS,
-        "time_off": [{"t": t, "name": names.get(t.employee_id, "(unknown)"),
-                      "label": availability.time_off_label(t),
-                      "form": {**t.model_dump(), "version": versions.of(t)}} for t in items],
+        "rows": rows, "order": _week_order(repo.load_settings()), "weekdays": WEEKDAYS,
+        "time_off": [{"t": r.time_off, "name": r.name, "label": r.label,
+                      "form": {**r.time_off.model_dump(), "version": versions.of(r.time_off)}}
+                     for r in schedule_setup.time_off_rows(bool(all))],
         "show_all": bool(all),
-        "employees": [{"id": e.id, "name": e.name} for e in employees],
+        "employees": [{"id": e.id, "name": e.name} for e, _a in people],
         "ok": ok, "err": err,
     })
 
@@ -423,31 +335,22 @@ def _avail_back(ok: str = "", err: str = ""):
 @router.post("/availability/save")
 async def availability_save(request: Request, _: str = Depends(require_staff)):
     form = await request.form()
-    emp = repo.get_employee(form.get("employee_id") or "")
-    if emp is None:
-        return _avail_back(err="Choose an employee.")
-    try:
-        max_hours = form.get("max_hours") or ""
-        min_hours = form.get("min_hours") or ""
-        a = Availability(
-            days=[AvailabilityDay(mode=form.get(f"mode_{i}") or "any",
-                                  start=(form.get(f"start_{i}") or "")[:5],
-                                  end=(form.get(f"end_{i}") or "")[:5]) for i in range(7)],
-            max_hours=float(max_hours) if max_hours else None,
-            min_hours=float(min_hours) if min_hours else None,
-            note=(form.get("note") or "").strip()[:120],
-        )
-    except (ValidationError, ValueError):
-        return _avail_back(err="Give each \"between\" day a start and an end time, and max hours as a number.")
-    if a.max_hours is not None and not 0 < a.max_hours <= 100:
-        return _avail_back(err="Max hours must be between 1 and 100.")
-    if a.min_hours is not None and not 0 < a.min_hours <= (a.max_hours or 100):
-        return _avail_back(err="Target hours must be above 0 and no more than their max.")
-    if versions.stale(form.get("version"), availability.load_availability().get(emp.id)):
-        return _avail_back(err=versions.message(f"{emp.name}'s availability"))
-    availability.save_availability(emp.id, a)
-    audit.log("availability_saved", "admin", employee_id=emp.id, **a.model_dump())
-    return _avail_back(ok=f"Saved {emp.name}'s availability")
+
+    def save() -> str:
+        emp = schedule_setup.person(form.get("employee_id") or "")
+        try:
+            most, target = (float(form.get(name) or "") if form.get(name) else None
+                            for name in ("max_hours", "min_hours"))
+        except ValueError:
+            raise Invalid({"max_hours": schedule_setup.BETWEEN_DAYS}) from None
+        a = schedule_setup.usual(
+            [(form.get(f"mode_{i}") or "any", (form.get(f"start_{i}") or "")[:5],
+              (form.get(f"end_{i}") or "")[:5]) for i in range(7)],
+            target, most, (form.get("note") or "").strip()[:120])
+        _check_version(form.get("version"), availability.load_availability().get(emp.id),
+                       f"{emp.name}'s availability")
+        return schedule_setup.save_usual(emp, a)
+    return _saved(_avail_back, save)
 
 
 @router.post("/time-off/save")
@@ -464,44 +367,25 @@ def time_off_save(
     version: str = Form(""),
     _: str = Depends(require_staff),
 ):
-    emp = repo.get_employee(employee_id)
-    if emp is None:
-        return _avail_back(err="Choose an employee.")
-    items = availability.load_time_off()
-    old = next((t for t in items if t.id == id), None)
-    if id and versions.stale(version, old):
-        return _avail_back(err=versions.message("This time off"))
-    try:
-        t = TimeOff(id=id or repo.new_id(), employee_id=emp.id, start=start, end=end or start,
-                    start_time=start_time[:5], end_time=end_time[:5], reason=reason.strip()[:80],
-                    status=status, created_at=old.created_at if old else to_iso(now_local()))
-    except (ValidationError, ValueError):
-        return _avail_back(err="Time off needs a start date, and must end after it starts.")
-    items = [x for x in items if x.id != t.id] + [t]
-    availability.save_time_off(items)
-    audit.log("time_off_saved", "admin", **t.model_dump())
-    return _avail_back(ok=f"Saved time off for {emp.name}")
+    def save() -> str:
+        emp = schedule_setup.person(employee_id)
+        old = schedule_setup.find_time_off(id)
+        if id:
+            _check_version(version, old, "This time off")
+        return schedule_setup.save_time_off(emp, schedule_setup.time_off(
+            id or repo.new_id(), emp, start, end or start, start_time[:5], end_time[:5],
+            reason.strip()[:80], status, old))
+    return _saved(_avail_back, save)
 
 
 @router.post("/time-off/status")
 def time_off_status(request: Request, id: str = Form(...), status: str = Form(...),
                     _: str = Depends(require_staff)):
-    items = availability.load_time_off()
-    t = next((x for x in items if x.id == id), None)
-    if t is None or status not in ("approved", "pending", "denied"):
-        return _avail_back(err="That time off no longer exists.")
-    t.status = status
-    availability.save_time_off(items)
-    audit.log("time_off_status", "admin", id=id, employee_id=t.employee_id, status=status)
-    return _avail_back(ok=f"Time off {status}")
+    if status not in ("approved", "pending", "denied"):
+        return _avail_back(err=schedule_setup.TIME_OFF_GONE)
+    return _saved(_avail_back, lambda: schedule_setup.set_time_off_status(id, status))
 
 
 @router.post("/time-off/delete")
 def time_off_delete(request: Request, id: str = Form(...), _: str = Depends(require_staff)):
-    items = availability.load_time_off()
-    gone = [x for x in items if x.id == id]
-    if not gone:
-        return _avail_back(err="That time off no longer exists.")
-    availability.save_time_off([x for x in items if x.id != id])
-    audit.log("time_off_deleted", "admin", **gone[0].model_dump())
-    return _avail_back(ok="Time off removed")
+    return _saved(_avail_back, lambda: schedule_setup.delete_time_off(id))

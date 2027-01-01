@@ -118,7 +118,8 @@ def together(*requests) -> list:
     address, json)."""
     async def one(client, url, body):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=client.app),
-                                     base_url=str(client.base_url), headers=client.headers) as c:
+                                     base_url=str(client.base_url), headers=client.headers,
+                                     cookies=client.cookies) as c:
             return await c.post(url, json=body)
 
     async def run():

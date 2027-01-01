@@ -87,7 +87,8 @@ class DayNeedAnswer(ApiModel):
     who: list[str]
 
 
-class PlannedDay(ApiModel):
+class OpenDay(ApiModel):
+    """A date's open hours."""
     date: date
     # "11a–11p", "Closed" or "Hours not set".
     open_label: str
@@ -101,6 +102,9 @@ class PlannedDay(ApiModel):
     # The weekday (Monday 0) whose staffing needs it has.
     staffed_like: int
     holiday: Optional[str]
+
+
+class PlannedDay(OpenDay):
     hours: float
     cost: Optional[float] = _pay()
     open_count: int

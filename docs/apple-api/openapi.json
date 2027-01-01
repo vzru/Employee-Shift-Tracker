@@ -1,6 +1,62 @@
 {
   "components": {
     "schemas": {
+      "AbsenceAction": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/ScheduledShiftId"
+          },
+          "view": {
+            "$ref": "#/components/schemas/AttendanceWeek"
+          }
+        },
+        "required": [
+          "result",
+          "message",
+          "view"
+        ],
+        "title": "AbsenceAction",
+        "type": "object"
+      },
+      "AbsenceForm": {
+        "properties": {
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sick",
+                  "excused"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "week_key": {
+            "format": "date",
+            "title": "Week Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_key",
+          "reason"
+        ],
+        "title": "AbsenceForm",
+        "type": "object"
+      },
       "AddMissing": {
         "properties": {
           "employees": {
@@ -180,6 +236,250 @@
         "title": "ApplyTemplate",
         "type": "object"
       },
+      "AttendanceEntry": {
+        "description": "A scheduled shift with the one worked for it, or either on its own.",
+        "properties": {
+          "absence_note": {
+            "title": "Absence Note",
+            "type": "string"
+          },
+          "can_add_worked": {
+            "title": "Can Add Worked",
+            "type": "boolean"
+          },
+          "can_clear_absence": {
+            "title": "Can Clear Absence",
+            "type": "boolean"
+          },
+          "can_mark_absent": {
+            "title": "Can Mark Absent",
+            "type": "boolean"
+          },
+          "can_use_scheduled_end": {
+            "title": "Can Use Scheduled End",
+            "type": "boolean"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "flags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Flags",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "scheduled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScheduledPart"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scheduled_hours": {
+            "title": "Scheduled Hours",
+            "type": "number"
+          },
+          "status": {
+            "enum": [
+              "on_time",
+              "late",
+              "upcoming",
+              "due",
+              "not_in",
+              "no_show",
+              "sick",
+              "excused",
+              "unscheduled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "worked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkedPart"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "worked_hours": {
+            "title": "Worked Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "employee_id",
+          "name",
+          "status",
+          "flags",
+          "absence_note",
+          "scheduled",
+          "worked",
+          "scheduled_hours",
+          "worked_hours",
+          "can_add_worked",
+          "can_mark_absent",
+          "can_clear_absence",
+          "can_use_scheduled_end"
+        ],
+        "title": "AttendanceEntry",
+        "type": "object"
+      },
+      "AttendanceFix": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/ShiftId"
+          },
+          "view": {
+            "$ref": "#/components/schemas/AttendanceWeek"
+          }
+        },
+        "required": [
+          "result",
+          "message",
+          "view"
+        ],
+        "title": "AttendanceFix",
+        "type": "object"
+      },
+      "AttendancePerson": {
+        "description": "Someone's week: hours, and how often each happened.",
+        "properties": {
+          "absent": {
+            "title": "Absent",
+            "type": "integer"
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "late": {
+            "title": "Late",
+            "type": "integer"
+          },
+          "left_early": {
+            "title": "Left Early",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "no_show": {
+            "title": "No Show",
+            "type": "integer"
+          },
+          "scheduled_hours": {
+            "title": "Scheduled Hours",
+            "type": "number"
+          },
+          "unscheduled": {
+            "title": "Unscheduled",
+            "type": "integer"
+          },
+          "worked_hours": {
+            "title": "Worked Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "employee_id",
+          "name",
+          "scheduled_hours",
+          "worked_hours",
+          "late",
+          "no_show",
+          "absent",
+          "left_early",
+          "unscheduled"
+        ],
+        "title": "AttendancePerson",
+        "type": "object"
+      },
+      "AttendanceWeek": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/AttendanceEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "next": {
+            "format": "date",
+            "title": "Next",
+            "type": "string"
+          },
+          "prev": {
+            "format": "date",
+            "title": "Prev",
+            "type": "string"
+          },
+          "published": {
+            "title": "Published",
+            "type": "boolean"
+          },
+          "summary": {
+            "items": {
+              "$ref": "#/components/schemas/AttendancePerson"
+            },
+            "title": "Summary",
+            "type": "array"
+          },
+          "this_week": {
+            "format": "date",
+            "title": "This Week",
+            "type": "string"
+          },
+          "thresholds": {
+            "$ref": "#/components/schemas/Thresholds"
+          },
+          "week_end": {
+            "format": "date",
+            "title": "Week End",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_start",
+          "week_end",
+          "prev",
+          "next",
+          "this_week",
+          "published",
+          "summary",
+          "entries",
+          "thresholds"
+        ],
+        "title": "AttendanceWeek",
+        "type": "object"
+      },
       "AutoClockoutSettings": {
         "properties": {
           "after_close_minutes": {
@@ -298,6 +598,78 @@
           "needs_added"
         ],
         "title": "AutofillResult",
+        "type": "object"
+      },
+      "AvailabilityChanges": {
+        "description": "The version, and the fields that change. ``days`` is replaced whole.",
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/UsualDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "max_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Hours"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "target_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Hours"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "AvailabilityChanges",
+        "type": "object"
+      },
+      "AvailabilityPatch": {
+        "$ref": "#/components/schemas/AvailabilityChanges",
+        "title": "AvailabilityPatch"
+      },
+      "AvailabilityScreen": {
+        "properties": {
+          "employees": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeeAvailability"
+            },
+            "title": "Employees",
+            "type": "array"
+          },
+          "student_max_hours": {
+            "title": "Student Max Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "employees",
+          "student_max_hours"
+        ],
+        "title": "AvailabilityScreen",
         "type": "object"
       },
       "Batch": {
@@ -917,6 +1289,94 @@
           "missing"
         ],
         "title": "BulkResult",
+        "type": "object"
+      },
+      "CalendarDay": {
+        "properties": {
+          "close": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "holiday": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holiday"
+          },
+          "hours_kind": {
+            "enum": [
+              "regular",
+              "season",
+              "holiday",
+              "special"
+            ],
+            "title": "Hours Kind",
+            "type": "string"
+          },
+          "hours_source": {
+            "title": "Hours Source",
+            "type": "string"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open"
+          },
+          "open_label": {
+            "title": "Open Label",
+            "type": "string"
+          },
+          "setting": {
+            "$ref": "#/components/schemas/DateHours"
+          },
+          "staffed_like": {
+            "title": "Staffed Like",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "open_label",
+          "open",
+          "close",
+          "hours_kind",
+          "hours_source",
+          "staffed_like",
+          "holiday",
+          "setting"
+        ],
+        "title": "CalendarDay",
         "type": "object"
       },
       "CandidateAnswer": {
@@ -5204,6 +5664,227 @@
         "title": "CountSnapshot",
         "type": "object"
       },
+      "DateCleared": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "title": "DateCleared",
+        "type": "object"
+      },
+      "DateHours": {
+        "description": "A date's own hours, as they're edited.",
+        "properties": {
+          "close": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "holiday": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holiday"
+          },
+          "hours_label": {
+            "title": "Hours Label",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "normal",
+              "closed",
+              "custom"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "normal": {
+            "$ref": "#/components/schemas/WeekdayHours"
+          },
+          "normal_label": {
+            "title": "Normal Label",
+            "type": "string"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open"
+          },
+          "saved": {
+            "title": "Saved",
+            "type": "boolean"
+          },
+          "staff_like": {
+            "anyOf": [
+              {
+                "maximum": 6.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staff Like"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "mode",
+          "open",
+          "close",
+          "staff_like",
+          "date",
+          "version",
+          "saved",
+          "holiday",
+          "hours_label",
+          "normal",
+          "normal_label"
+        ],
+        "title": "DateHours",
+        "type": "object"
+      },
+      "DateHoursChanges": {
+        "description": "The version, and the fields that change.",
+        "properties": {
+          "close": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "mode": {
+            "enum": [
+              "normal",
+              "closed",
+              "custom"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open"
+          },
+          "staff_like": {
+            "anyOf": [
+              {
+                "maximum": 6.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staff Like"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "DateHoursChanges",
+        "type": "object"
+      },
+      "DateHoursDeleted": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/DateCleared"
+          },
+          "view": {
+            "$ref": "#/components/schemas/HoursScreen"
+          }
+        },
+        "required": [
+          "result",
+          "message",
+          "view"
+        ],
+        "title": "DateHoursDeleted",
+        "type": "object"
+      },
+      "DateHoursPatch": {
+        "$ref": "#/components/schemas/DateHoursChanges",
+        "title": "DateHoursPatch"
+      },
       "DayNeedAnswer": {
         "description": "A standard shift from Staffing needs, on this date.",
         "properties": {
@@ -5730,6 +6411,79 @@
           "fixed_hours"
         ],
         "title": "EmployeeAnswer",
+        "type": "object"
+      },
+      "EmployeeAvailability": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/UsualDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "max_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Hours"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "student": {
+            "title": "Student",
+            "type": "boolean"
+          },
+          "target_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Hours"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "target_hours",
+          "max_hours",
+          "note",
+          "employee_id",
+          "name",
+          "student",
+          "version",
+          "labels"
+        ],
+        "title": "EmployeeAvailability",
         "type": "object"
       },
       "EmployeeChanges": {
@@ -6688,6 +7442,172 @@
         "title": "Home",
         "type": "object"
       },
+      "HourlyMinimum": {
+        "description": "The fewest people in a role on shift for the whole time. It only warns;\nit never adds shifts.",
+        "properties": {
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "end": {
+            "$ref": "#/components/schemas/NeedTime"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          },
+          "start": {
+            "$ref": "#/components/schemas/NeedTime"
+          },
+          "time_label": {
+            "title": "Time Label",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "time_label",
+          "department",
+          "role_title",
+          "start",
+          "end",
+          "counts"
+        ],
+        "title": "HourlyMinimum",
+        "type": "object"
+      },
+      "HourlyMinimumChanges": {
+        "description": "The version, and the fields that change. ``counts`` is replaced whole.",
+        "properties": {
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "end": {
+            "$ref": "#/components/schemas/NeedTime"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          },
+          "start": {
+            "$ref": "#/components/schemas/NeedTime"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "HourlyMinimumChanges",
+        "type": "object"
+      },
+      "HourlyMinimumPatch": {
+        "$ref": "#/components/schemas/HourlyMinimumChanges",
+        "title": "HourlyMinimumPatch"
+      },
+      "HoursScreen": {
+        "properties": {
+          "dates": {
+            "items": {
+              "$ref": "#/components/schemas/DateHours"
+            },
+            "title": "Dates",
+            "type": "array"
+          },
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/CalendarDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "month": {
+            "examples": [
+              "2026-12"
+            ],
+            "pattern": "^2[01]\\d\\d-(0[1-9]|1[0-2])$",
+            "title": "Month",
+            "type": "string"
+          },
+          "next": {
+            "examples": [
+              "2026-12"
+            ],
+            "pattern": "^2[01]\\d\\d-(0[1-9]|1[0-2])$",
+            "title": "Next",
+            "type": "string"
+          },
+          "prev": {
+            "examples": [
+              "2026-12"
+            ],
+            "pattern": "^2[01]\\d\\d-(0[1-9]|1[0-2])$",
+            "title": "Prev",
+            "type": "string"
+          },
+          "regular": {
+            "$ref": "#/components/schemas/RegularWeek"
+          },
+          "seasons": {
+            "items": {
+              "$ref": "#/components/schemas/SeasonAnswer"
+            },
+            "title": "Seasons",
+            "type": "array"
+          },
+          "this_month": {
+            "examples": [
+              "2026-12"
+            ],
+            "pattern": "^2[01]\\d\\d-(0[1-9]|1[0-2])$",
+            "title": "This Month",
+            "type": "string"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "month",
+          "prev",
+          "next",
+          "this_month",
+          "days",
+          "regular",
+          "seasons",
+          "year",
+          "dates"
+        ],
+        "title": "HoursScreen",
+        "type": "object"
+      },
       "ImportAction": {
         "properties": {
           "message": {
@@ -7032,6 +7952,69 @@
         ],
         "title": "KioskShift",
         "type": "object"
+      },
+      "LabourBudgets": {
+        "properties": {
+          "budgets": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Budgets",
+            "type": "object"
+          },
+          "departments": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Departments",
+            "type": "array"
+          },
+          "employer_cost_percent": {
+            "title": "Employer Cost Percent",
+            "type": "number"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "budgets",
+          "employer_cost_percent",
+          "version",
+          "departments"
+        ],
+        "title": "LabourBudgets",
+        "type": "object"
+      },
+      "LabourBudgetsChanges": {
+        "description": "The version, and what changes. ``budgets`` is replaced whole.",
+        "properties": {
+          "budgets": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Budgets",
+            "type": "object"
+          },
+          "employer_cost_percent": {
+            "title": "Employer Cost Percent",
+            "type": "number"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "LabourBudgetsChanges",
+        "type": "object"
+      },
+      "LabourBudgetsPatch": {
+        "$ref": "#/components/schemas/LabourBudgetsChanges",
+        "title": "LabourBudgetsPatch"
       },
       "LeftOpen": {
         "properties": {
@@ -7464,6 +8447,178 @@
         "title": "MoveTo",
         "type": "object"
       },
+      "NeedDeleted": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/NeedId"
+          },
+          "view": {
+            "$ref": "#/components/schemas/NeedsScreen"
+          }
+        },
+        "required": [
+          "result",
+          "message",
+          "view"
+        ],
+        "title": "NeedDeleted",
+        "type": "object"
+      },
+      "NeedForm": {
+        "properties": {
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "end": {
+            "$ref": "#/components/schemas/NeedTime"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          },
+          "start": {
+            "$ref": "#/components/schemas/NeedTime"
+          }
+        },
+        "required": [
+          "department",
+          "role_title",
+          "start",
+          "end",
+          "counts"
+        ],
+        "title": "NeedForm",
+        "type": "object"
+      },
+      "NeedId": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "NeedId",
+        "type": "object"
+      },
+      "NeedTime": {
+        "description": "When a need starts or ends: at a set time, or with the day's opening or\nclosing. What ``kind`` doesn't use is ignored.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "time",
+              "open",
+              "close"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "offset_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset Minutes"
+          },
+          "time": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "NeedTime",
+        "type": "object"
+      },
+      "NeedsScreen": {
+        "properties": {
+          "departments": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentColour"
+            },
+            "title": "Departments",
+            "type": "array"
+          },
+          "labour_budgets": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LabourBudgets"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "x-pay": true
+          },
+          "minimums": {
+            "items": {
+              "$ref": "#/components/schemas/HourlyMinimum"
+            },
+            "title": "Minimums",
+            "type": "array"
+          },
+          "preview": {
+            "items": {
+              "$ref": "#/components/schemas/WeekdayNeeds"
+            },
+            "title": "Preview",
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/RoleOption"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/StandardShift"
+            },
+            "title": "Slots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slots",
+          "minimums",
+          "preview",
+          "roles",
+          "departments"
+        ],
+        "title": "NeedsScreen",
+        "type": "object"
+      },
       "NewBreak": {
         "description": "A break on the shift someone is clocked in on. ``break_id`` is made by\nthe device, like a ``punch_id``.",
         "properties": {
@@ -7679,6 +8834,82 @@
           "week_start"
         ],
         "title": "NewTemplate",
+        "type": "object"
+      },
+      "NewTimeOff": {
+        "properties": {
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "end_time": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Time"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "start_time": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Time"
+          },
+          "status": {
+            "default": "approved",
+            "enum": [
+              "approved",
+              "pending",
+              "denied"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "employee_id",
+          "start"
+        ],
+        "title": "NewTimeOff",
         "type": "object"
       },
       "NewTimes": {
@@ -9575,6 +10806,52 @@
         "title": "Reference",
         "type": "object"
       },
+      "RegularWeek": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/WeekdayHours"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "version"
+        ],
+        "title": "RegularWeek",
+        "type": "object"
+      },
+      "RegularWeekChanges": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/WeekdayHours"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "days"
+        ],
+        "title": "RegularWeekChanges",
+        "type": "object"
+      },
+      "RegularWeekPatch": {
+        "$ref": "#/components/schemas/RegularWeekChanges",
+        "title": "RegularWeekPatch"
+      },
       "ReleaseAction": {
         "properties": {
           "message": {
@@ -9921,6 +11198,270 @@
         "title": "ScheduleUndoAnswer",
         "type": "object"
       },
+      "ScheduledEnd": {
+        "properties": {
+          "end": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "week_key": {
+            "format": "date",
+            "title": "Week Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_key",
+          "end"
+        ],
+        "title": "ScheduledEnd",
+        "type": "object"
+      },
+      "ScheduledPart": {
+        "description": "What was planned.",
+        "properties": {
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "end": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          },
+          "shift_id": {
+            "title": "Shift Id",
+            "type": "string"
+          },
+          "start": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "week_key": {
+            "format": "date",
+            "title": "Week Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shift_id",
+          "week_key",
+          "department",
+          "role_title",
+          "start",
+          "end"
+        ],
+        "title": "ScheduledPart",
+        "type": "object"
+      },
+      "ScheduledRef": {
+        "properties": {
+          "week_key": {
+            "format": "date",
+            "title": "Week Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_key"
+        ],
+        "title": "ScheduledRef",
+        "type": "object"
+      },
+      "ScheduledShiftId": {
+        "properties": {
+          "scheduled_shift_id": {
+            "title": "Scheduled Shift Id",
+            "type": "string"
+          },
+          "week_key": {
+            "format": "date",
+            "title": "Week Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scheduled_shift_id",
+          "week_key"
+        ],
+        "title": "ScheduledShiftId",
+        "type": "object"
+      },
+      "SeasonAnswer": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/WeekdayHours"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "start",
+          "end",
+          "days",
+          "id",
+          "version"
+        ],
+        "title": "SeasonAnswer",
+        "type": "object"
+      },
+      "SeasonChanges": {
+        "description": "The version, and the fields that change. ``days`` is replaced whole.",
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/WeekdayHours"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "SeasonChanges",
+        "type": "object"
+      },
+      "SeasonDeleted": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/SeasonId"
+          },
+          "view": {
+            "$ref": "#/components/schemas/HoursScreen"
+          }
+        },
+        "required": [
+          "result",
+          "message",
+          "view"
+        ],
+        "title": "SeasonDeleted",
+        "type": "object"
+      },
+      "SeasonForm": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/WeekdayHours"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "start",
+          "end",
+          "days"
+        ],
+        "title": "SeasonForm",
+        "type": "object"
+      },
+      "SeasonId": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SeasonId",
+        "type": "object"
+      },
+      "SeasonPatch": {
+        "$ref": "#/components/schemas/SeasonChanges",
+        "title": "SeasonPatch"
+      },
       "Session": {
         "properties": {
           "expires_in_seconds": {
@@ -9984,6 +11525,35 @@
           "active"
         ],
         "title": "SetActive",
+        "type": "object"
+      },
+      "SetTimeOffStatus": {
+        "properties": {
+          "status": {
+            "enum": [
+              "approved",
+              "pending",
+              "denied"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "SetTimeOffStatus",
         "type": "object"
       },
       "SettingsAnswer": {
@@ -10767,6 +12337,144 @@
         "title": "StaffShift",
         "type": "object"
       },
+      "StandardShift": {
+        "description": "A shift you usually run, and how many people it takes each day.",
+        "properties": {
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "end": {
+            "$ref": "#/components/schemas/NeedTime"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          },
+          "start": {
+            "$ref": "#/components/schemas/NeedTime"
+          },
+          "time_label": {
+            "title": "Time Label",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "time_label",
+          "department",
+          "role_title",
+          "start",
+          "end",
+          "counts"
+        ],
+        "title": "StandardShift",
+        "type": "object"
+      },
+      "StandardShiftChanges": {
+        "description": "The version, and the fields that change. ``counts`` is replaced whole.",
+        "properties": {
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "end": {
+            "$ref": "#/components/schemas/NeedTime"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          },
+          "start": {
+            "$ref": "#/components/schemas/NeedTime"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "StandardShiftChanges",
+        "type": "object"
+      },
+      "StandardShiftForm": {
+        "properties": {
+          "counts": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "array"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "end": {
+            "$ref": "#/components/schemas/NeedTime"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          },
+          "start": {
+            "$ref": "#/components/schemas/NeedTime"
+          }
+        },
+        "required": [
+          "department",
+          "role_title",
+          "start",
+          "end",
+          "counts"
+        ],
+        "title": "StandardShiftForm",
+        "type": "object"
+      },
+      "StandardShiftPatch": {
+        "$ref": "#/components/schemas/StandardShiftChanges",
+        "title": "StandardShiftPatch"
+      },
       "Swap": {
         "properties": {
           "shift_ids": {
@@ -11111,6 +12819,64 @@
         "title": "ThisDevice",
         "type": "object"
       },
+      "Thresholds": {
+        "properties": {
+          "late_grace_minutes": {
+            "title": "Late Grace Minutes",
+            "type": "integer"
+          },
+          "no_show_minutes": {
+            "title": "No Show Minutes",
+            "type": "integer"
+          },
+          "stayed_late_minutes": {
+            "title": "Stayed Late Minutes",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "late_grace_minutes",
+          "no_show_minutes",
+          "stayed_late_minutes",
+          "version"
+        ],
+        "title": "Thresholds",
+        "type": "object"
+      },
+      "ThresholdsChanges": {
+        "description": "The version, and the fields that change.",
+        "properties": {
+          "late_grace_minutes": {
+            "title": "Late Grace Minutes",
+            "type": "integer"
+          },
+          "no_show_minutes": {
+            "title": "No Show Minutes",
+            "type": "integer"
+          },
+          "stayed_late_minutes": {
+            "title": "Stayed Late Minutes",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "ThresholdsChanges",
+        "type": "object"
+      },
+      "ThresholdsPatch": {
+        "$ref": "#/components/schemas/ThresholdsChanges",
+        "title": "ThresholdsPatch"
+      },
       "Time": {
         "properties": {
           "cash_business_date": {
@@ -11156,6 +12922,239 @@
         ],
         "title": "Time",
         "type": "object"
+      },
+      "TimeOffAction": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/TimeOffId"
+          },
+          "view": {
+            "$ref": "#/components/schemas/TimeOffList"
+          }
+        },
+        "required": [
+          "result",
+          "message",
+          "view"
+        ],
+        "title": "TimeOffAction",
+        "type": "object"
+      },
+      "TimeOffAnswer": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "end_time": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Time"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "start_time": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Time"
+          },
+          "status": {
+            "default": "approved",
+            "enum": [
+              "approved",
+              "pending",
+              "denied"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "employee_id",
+          "start",
+          "end",
+          "id",
+          "version",
+          "name",
+          "label",
+          "created_at"
+        ],
+        "title": "TimeOffAnswer",
+        "type": "object"
+      },
+      "TimeOffChanges": {
+        "description": "The version, and the fields that change.",
+        "properties": {
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "end_time": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Time"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          },
+          "start_time": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Time"
+          },
+          "status": {
+            "default": "approved",
+            "enum": [
+              "approved",
+              "pending",
+              "denied"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "TimeOffChanges",
+        "type": "object"
+      },
+      "TimeOffId": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "TimeOffId",
+        "type": "object"
+      },
+      "TimeOffList": {
+        "properties": {
+          "time_off": {
+            "items": {
+              "$ref": "#/components/schemas/TimeOffAnswer"
+            },
+            "title": "Time Off",
+            "type": "array"
+          }
+        },
+        "required": [
+          "time_off"
+        ],
+        "title": "TimeOffList",
+        "type": "object"
+      },
+      "TimeOffPatch": {
+        "$ref": "#/components/schemas/TimeOffChanges",
+        "title": "TimeOffPatch"
       },
       "TimeOffToDecide": {
         "properties": {
@@ -11355,6 +13354,55 @@
           "role_title"
         ],
         "title": "UpcomingShift",
+        "type": "object"
+      },
+      "UsualDay": {
+        "description": "A weekday. ``start`` and ``end`` are only for \"between\", where an end at\nor before the start is after midnight.",
+        "properties": {
+          "end": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End"
+          },
+          "mode": {
+            "enum": [
+              "any",
+              "off",
+              "between"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "UsualDay",
         "type": "object"
       },
       "WaitingCode": {
@@ -11927,6 +13975,89 @@
         "title": "WeekVersion",
         "type": "object"
       },
+      "WeekdayHours": {
+        "description": "A day's hours; both null is closed. A close at or before the open is\nthe next morning.",
+        "properties": {
+          "close": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "examples": [
+                  "16:00"
+                ],
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open"
+          }
+        },
+        "title": "WeekdayHours",
+        "type": "object"
+      },
+      "WeekdayNeeds": {
+        "description": "A weekday's needs with the regular week's hours.",
+        "properties": {
+          "needed": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Needed",
+            "type": "array"
+          },
+          "open_label": {
+            "title": "Open Label",
+            "type": "string"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "people_hours": {
+            "title": "People Hours",
+            "type": "number"
+          },
+          "weekday": {
+            "title": "Weekday",
+            "type": "integer"
+          },
+          "window_start": {
+            "examples": [
+              "16:00"
+            ],
+            "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "weekday",
+          "open_label",
+          "window_start",
+          "needed",
+          "people",
+          "people_hours"
+        ],
+        "title": "WeekdayNeeds",
+        "type": "object"
+      },
       "Who": {
         "properties": {
           "id": {
@@ -11943,6 +14074,85 @@
           "name"
         ],
         "title": "Who",
+        "type": "object"
+      },
+      "WorkedPart": {
+        "description": "What was clocked: a shift of /admin/shifts, which is where to correct\nit.",
+        "properties": {
+          "auto_clocked_out": {
+            "title": "Auto Clocked Out",
+            "type": "boolean"
+          },
+          "clock_in": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Clock In",
+            "type": "string"
+          },
+          "clock_out": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clock Out"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "role_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Title"
+          },
+          "shift_id": {
+            "title": "Shift Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "week_key": {
+            "format": "date",
+            "title": "Week Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shift_id",
+          "week_key",
+          "version",
+          "department",
+          "role_title",
+          "clock_in",
+          "clock_out",
+          "auto_clocked_out"
+        ],
+        "title": "WorkedPart",
         "type": "object"
       }
     }
@@ -13086,6 +15296,634 @@
         "summary": "Dismiss"
       }
     },
+    "/api/v1/admin/schedule/attendance": {
+      "get": {
+        "description": "A week's scheduled shifts beside what was worked.",
+        "operationId": "admin_attendance",
+        "parameters": [
+          {
+            "description": "Any date in the week; this week unless given.",
+            "in": "query",
+            "name": "week",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any date in the week; this week unless given.",
+              "title": "Week"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceWeek"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Read"
+      }
+    },
+    "/api/v1/admin/schedule/attendance/settings": {
+      "patch": {
+        "description": "Change when someone counts as late, a no-show or staying late.",
+        "operationId": "admin_attendance_settings_update",
+        "parameters": [
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThresholdsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Thresholds"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed` or `unknown_field`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Change Thresholds"
+      }
+    },
+    "/api/v1/admin/schedule/attendance/{scheduled_shift_id}/absence": {
+      "post": {
+        "description": "Say why someone wasn't there, so it isn't a no-show.",
+        "operationId": "admin_attendance_absence",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scheduled_shift_id",
+            "required": true,
+            "schema": {
+              "title": "Scheduled Shift Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AbsenceForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AbsenceAction"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Absence"
+      }
+    },
+    "/api/v1/admin/schedule/attendance/{scheduled_shift_id}/add-worked": {
+      "post": {
+        "description": "Record a no-show as worked, at its scheduled times: they were there but\nforgot to clock in.",
+        "operationId": "admin_attendance_add_worked",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scheduled_shift_id",
+            "required": true,
+            "schema": {
+              "title": "Scheduled Shift Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A new UUID for each thing done; the same one when sending it again.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new UUID for each thing done; the same one when sending it again.",
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduledRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceFix"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Add Worked"
+      }
+    },
+    "/api/v1/admin/schedule/availability": {
+      "get": {
+        "description": "When everyone can usually work.",
+        "operationId": "admin_availability",
+        "parameters": [
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailabilityScreen"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Read"
+      }
+    },
+    "/api/v1/admin/schedule/availability/{employee_id}": {
+      "patch": {
+        "operationId": "admin_availability_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "employee_id",
+            "required": true,
+            "schema": {
+              "title": "Employee Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvailabilityPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmployeeAvailability"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed` or `unknown_field`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Change"
+      }
+    },
     "/api/v1/admin/schedule/candidates": {
       "get": {
         "description": "Who can work a shift, best first.",
@@ -13467,6 +16305,876 @@
         "summary": "Copy Day"
       }
     },
+    "/api/v1/admin/schedule/hours": {
+      "get": {
+        "operationId": "admin_hours",
+        "parameters": [
+          {
+            "description": "The month on the calendar; this month unless given.",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "examples": [
+                    "2026-12"
+                  ],
+                  "pattern": "^2[01]\\d\\d-(0[1-9]|1[0-2])$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The month on the calendar; this month unless given.",
+              "title": "Month"
+            }
+          },
+          {
+            "description": "The year ``dates`` is for; the month's unless given.",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2199,
+                  "minimum": 2000,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The year ``dates`` is for; the month's unless given.",
+              "title": "Year"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoursScreen"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Read"
+      }
+    },
+    "/api/v1/admin/schedule/hours/dates/{date}": {
+      "delete": {
+        "description": "Put a date back to its normal hours.",
+        "operationId": "admin_hours_dates_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The month on the calendar; this month unless given.",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "examples": [
+                    "2026-12"
+                  ],
+                  "pattern": "^2[01]\\d\\d-(0[1-9]|1[0-2])$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The month on the calendar; this month unless given.",
+              "title": "Month"
+            }
+          },
+          {
+            "description": "The year ``dates`` is for; the month's unless given.",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2199,
+                  "minimum": 2000,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The year ``dates`` is for; the month's unless given.",
+              "title": "Year"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DateHoursDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send the version in `If-Match`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Delete Date"
+      },
+      "patch": {
+        "description": "Give a date hours of its own, or change them.",
+        "operationId": "admin_hours_dates_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DateHoursPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DateHours"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed` or `unknown_field`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Change Date"
+      }
+    },
+    "/api/v1/admin/schedule/hours/regular": {
+      "patch": {
+        "description": "Change the regular week's hours.",
+        "operationId": "admin_hours_regular_update",
+        "parameters": [
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegularWeekPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegularWeek"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed` or `unknown_field`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Change Regular"
+      }
+    },
+    "/api/v1/admin/schedule/hours/seasons": {
+      "post": {
+        "description": "Add a season: hours instead of the regular week's between two dates.",
+        "operationId": "admin_hours_seasons_add",
+        "parameters": [
+          {
+            "description": "A new UUID for each thing done; the same one when sending it again.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new UUID for each thing done; the same one when sending it again.",
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeasonForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Add Season"
+      }
+    },
+    "/api/v1/admin/schedule/hours/seasons/{season_id}": {
+      "delete": {
+        "description": "Delete a season. Its dates go back to the regular week.",
+        "operationId": "admin_hours_seasons_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season_id",
+            "required": true,
+            "schema": {
+              "title": "Season Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The month on the calendar; this month unless given.",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "examples": [
+                    "2026-12"
+                  ],
+                  "pattern": "^2[01]\\d\\d-(0[1-9]|1[0-2])$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The month on the calendar; this month unless given.",
+              "title": "Month"
+            }
+          },
+          {
+            "description": "The year ``dates`` is for; the month's unless given.",
+            "in": "query",
+            "name": "year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 2199,
+                  "minimum": 2000,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The year ``dates`` is for; the month's unless given.",
+              "title": "Year"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send the version in `If-Match`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Delete Season"
+      },
+      "patch": {
+        "operationId": "admin_hours_seasons_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "season_id",
+            "required": true,
+            "schema": {
+              "title": "Season Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeasonPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed` or `unknown_field`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Change Season"
+      }
+    },
     "/api/v1/admin/schedule/month": {
       "get": {
         "description": "A month, as every week with a day in it.",
@@ -13556,6 +17264,864 @@
           }
         },
         "summary": "Read Month"
+      }
+    },
+    "/api/v1/admin/schedule/needs": {
+      "get": {
+        "operationId": "admin_needs",
+        "parameters": [
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NeedsScreen"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Read"
+      }
+    },
+    "/api/v1/admin/schedule/needs/budgets": {
+      "patch": {
+        "description": "Change the weekly labour budgets, or the employer's costs.",
+        "operationId": "admin_needs_budgets_update",
+        "parameters": [
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabourBudgetsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabourBudgets"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed` or `unknown_field`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`. `admin_only`: a manager is signed in, and this is for the admin."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Change Budgets"
+      }
+    },
+    "/api/v1/admin/schedule/needs/minimums": {
+      "post": {
+        "description": "Add an hourly minimum.",
+        "operationId": "admin_needs_minimums_add",
+        "parameters": [
+          {
+            "description": "A new UUID for each thing done; the same one when sending it again.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new UUID for each thing done; the same one when sending it again.",
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NeedForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HourlyMinimum"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Add Minimum"
+      }
+    },
+    "/api/v1/admin/schedule/needs/minimums/{need_id}": {
+      "delete": {
+        "operationId": "admin_needs_minimums_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "need_id",
+            "required": true,
+            "schema": {
+              "title": "Need Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NeedDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send the version in `If-Match`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Delete Minimum"
+      },
+      "patch": {
+        "operationId": "admin_needs_minimums_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "need_id",
+            "required": true,
+            "schema": {
+              "title": "Need Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HourlyMinimumPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HourlyMinimum"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed` or `unknown_field`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Change Minimum"
+      }
+    },
+    "/api/v1/admin/schedule/needs/slots": {
+      "post": {
+        "description": "Add a standard shift.",
+        "operationId": "admin_needs_slots_add",
+        "parameters": [
+          {
+            "description": "A new UUID for each thing done; the same one when sending it again.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new UUID for each thing done; the same one when sending it again.",
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StandardShiftForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardShift"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Add Slot"
+      }
+    },
+    "/api/v1/admin/schedule/needs/slots/{need_id}": {
+      "delete": {
+        "description": "Delete a standard shift. Shifts made from it stay.",
+        "operationId": "admin_needs_slots_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "need_id",
+            "required": true,
+            "schema": {
+              "title": "Need Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NeedDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send the version in `If-Match`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Delete Slot"
+      },
+      "patch": {
+        "operationId": "admin_needs_slots_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "need_id",
+            "required": true,
+            "schema": {
+              "title": "Need Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StandardShiftPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandardShift"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed` or `unknown_field`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Change Slot"
       }
     },
     "/api/v1/admin/schedule/overview": {
@@ -15444,6 +20010,566 @@
           }
         },
         "summary": "Apply"
+      }
+    },
+    "/api/v1/admin/schedule/time-off": {
+      "get": {
+        "description": "Time off that's ahead, or ended in the last 30 days.",
+        "operationId": "admin_time_off_list",
+        "parameters": [
+          {
+            "description": "Also time off that ended over 30 days ago.",
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also time off that ended over 30 days ago.",
+              "title": "All",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeOffList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Read Time Off"
+      },
+      "post": {
+        "operationId": "admin_time_off_add",
+        "parameters": [
+          {
+            "description": "A new UUID for each thing done; the same one when sending it again.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new UUID for each thing done; the same one when sending it again.",
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTimeOff"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeOffAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Add Time Off"
+      }
+    },
+    "/api/v1/admin/schedule/time-off/{item_id}": {
+      "delete": {
+        "operationId": "admin_time_off_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also time off that ended over 30 days ago.",
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also time off that ended over 30 days ago.",
+              "title": "All",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeOffAction"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send the version in `If-Match`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Delete Time Off"
+      },
+      "patch": {
+        "operationId": "admin_time_off_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimeOffPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeOffAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed` or `unknown_field`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Change Time Off"
+      }
+    },
+    "/api/v1/admin/schedule/time-off/{item_id}/set-status": {
+      "post": {
+        "description": "Approve or deny a request, or put it back to pending.",
+        "operationId": "admin_time_off_set_status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also time off that ended over 30 days ago.",
+            "in": "query",
+            "name": "all",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also time off that ended over 30 days ago.",
+              "title": "All",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTimeOffStatus"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeOffAction"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Set Status"
       }
     },
     "/api/v1/admin/schedule/undo": {
@@ -18249,6 +23375,153 @@
           }
         },
         "summary": "Restore"
+      }
+    },
+    "/api/v1/admin/shifts/{shift_id}/use-scheduled-end": {
+      "post": {
+        "description": "Set the clock-out of a shift that was closed automatically to its\nscheduled end. ``week`` is the week of Attendance to answer with: the\nrecorded shift's own unless given.",
+        "operationId": "admin_shifts_use_scheduled_end",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shift_id",
+            "required": true,
+            "schema": {
+              "title": "Shift Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Any date in the week; this week unless given.",
+            "in": "query",
+            "name": "week",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any date in the week; this week unless given.",
+              "title": "Week"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduledEnd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttendanceFix"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: it isn't there (any more)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Use Scheduled End"
       }
     },
     "/api/v1/admin/shifts/{shift_id}/void": {

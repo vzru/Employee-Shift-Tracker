@@ -48,6 +48,20 @@ def ref_label(ref: str) -> str:
     return word if not offset else f"{word} {'+' if offset > 0 else '−'} {abs(offset)}m"
 
 
+def ref_parts(ref: str) -> tuple[str, str, int]:
+    """A staffing time as an edit form has it: ("open" or "close", "", minutes
+    after it) or ("time", "HH:MM", 0)."""
+    m = _REL.match(ref)
+    return (m.group(1), "", int(m.group(2) or 0)) if m else ("time", ref, 0)
+
+
+def make_ref(kind: str, time: str, offset: int) -> str:
+    """ref_parts the other way round."""
+    if kind not in ("open", "close"):
+        return time
+    return f"{kind}{offset:+d}" if offset else kind
+
+
 def resolve_ref(ref: str, dh: DayHours) -> Optional[datetime]:
     m = _REL.match(ref)
     if not m:

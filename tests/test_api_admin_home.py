@@ -10,15 +10,16 @@ from datetime import datetime, time, timedelta
 import pytest
 from fastapi.routing import APIRoute
 
-from app import paths, repo, schedule, storage, versions
+from app import paths, repo, schedule, staffing, storage, versions
 from app.api import pay
-from app.models import ScheduledShift
+from app.models import ScheduledShift, StaffingPlan, StaffingSlot
 from app.timeutil import now_local, parse_iso, to_iso, to_offset_iso, week_start_for
 from tests.api_client import V1, approved, error, lan, sign_in  # noqa: F401
 from tests.conftest import new_client
 from tools import export_api_schema
 
 RATE, LOW, VACATION = 23.45, 3.21, 6.54
+BUDGET, COST = 4321.5, 12.34
 
 
 @pytest.fixture
@@ -104,7 +105,7 @@ def test_every_refusal_is_in_the_schema(data_dir):
     # Two models with one name would both be named after their modules.
     assert not [name for name in schema["components"]["schemas"] if "__" in name]
     paths_ = schema["paths"]
-    admin_only = ("/settings", "/admin-password", "/manager-password", "/turn-off", "/import",
+    admin_only = ("/admin/settings", "/budgets", "/admin-password", "/manager-password", "/turn-off", "/import",
                   "/add-missing", "/confirm")
     names_something = ("/add-missing", "/confirm", "/swap", "/apply-rotation", "/admin/schedule/templates")
     seen = 0
@@ -117,13 +118,15 @@ def test_every_refusal_is_in_the_schema(data_dir):
             text = " ".join(said.values())
             assert "`signed_out`" in said["401"] and "`device_not_allowed`" in said["403"], path
             assert ("this is for the admin" in said["403"]) == path.endswith(admin_only), path
+            # Any date can be given hours of its own, so there's none to miss.
+            any_date = "{day}" in path or (method, path[-13:]) == ("patch", "/dates/{date}")
             assert ("404" in said) == (method != "get" and path.endswith(names_something)
-                                       or "{" in path and "{day}" not in path), path
-            on_a_week = "{week_start}" in path or path.endswith(("/swap", "/move", "/move-to",
-                                                                 "/days/{day}/copy-to"))
-            if method in ("patch", "delete") or method == "post" and on_a_week:
+                                       or "{" in path and not any_date), (method, path)
+            versioned = "{week_start}" in path or path.endswith((
+                "/swap", "/move", "/move-to", "/days/{day}/copy-to", "/set-status", "/use-scheduled-end"))
+            if method in ("patch", "delete") or method == "post" and versioned:
                 assert "`version_conflict`" in text and "428" in said, path
-    assert seen == 58
+    assert seen == 85
 
 
 # --- Nobody else gets pay -----------------------------------------------------------
@@ -145,7 +148,7 @@ def _clean(path: str, response, model=None) -> None:
     assert response.status_code != 500, path
     if "json" in response.headers.get("content-type", ""):
         assert _pay_in(response.json(), pay.names(model)) == [], path
-    for amount in (RATE, LOW, VACATION):
+    for amount in (RATE, LOW, VACATION, BUDGET, COST):
         assert str(amount) not in response.text, path
 
 
@@ -159,6 +162,12 @@ class TestPay:
            "id": "x", "code": "x", "week_start": "2026-11-08",
            "department": "Restaurant", "role_title": "Cook", "start_time": "09:00",
            "end_time": "17:00"}
+
+    @pytest.fixture(autouse=True)
+    def budgets(self, busy):
+        staffing.save(StaffingPlan(budgets={"Restaurant": BUDGET}, employer_cost_percent=COST, slots=[
+            StaffingSlot(id="s1", department="Restaurant", role_title="Cook", start="09:00",
+                         end="17:00", counts=[1] * 7)]))
 
     def walk(self, client, allowed: bool) -> int:
         answered = 0
@@ -189,7 +198,7 @@ class TestPay:
         """The same answers to the admin do have pay."""
         admin = sign_in(approved(admin=True))
         for path in ("employees", "employees/e1", "home", "shifts", "schedule/week", "schedule/month",
-                     "schedule/day", "schedule/overview"):
+                     "schedule/day", "schedule/overview", "schedule/needs"):
             r = admin.get(f"{V1}/admin/{path}")
             assert _pay_in(r.json(), pay.names(None)), path
 
@@ -205,6 +214,10 @@ class TestPay:
         on = f"schedule/weeks/{schedule.schedule_weeks_on_disk()[0]}"
         new = {"department": "Restaurant", "role_title": "Cook", "start_time": "09:00",
                "end_time": "17:00"}
+        need = {"department": "Restaurant", "role_title": "Cook", "counts": [1] * 7,
+                "start": {"kind": "open"}, "end": {"kind": "close"}}
+        slot = versions.of(staffing.load().slots[0])
+        end = {"week_key": ws, "version": "old", "end": to_offset_iso(busy)}
         for method, path, body, status in (
                 ("PATCH", "employees/e1", {"version": "old", "phone": "1"}, 409),
                 ("PATCH", "employees/e1", {"version": one["version"], "phone": "1"}, 200),
@@ -223,7 +236,18 @@ class TestPay:
                 ("POST", "schedule/shifts", {**new, "employee_id": "e2", "dates": ["2026-11-09"]}, 201),
                 ("POST", f"{on}/autofill", {"version": "old"}, 409),
                 ("POST", "schedule/paste", {"items": [{"week_key": on[-10:], "shift_id": "p0"}],
-                                            "date": "2026-11-10"}, 200)):
+                                            "date": "2026-11-10"}, 200),
+                ("POST", "schedule/needs/slots", need, 201),
+                ("PATCH", "schedule/needs/slots/s1", {"version": "old", "note": "x"}, 409),
+                ("PATCH", "schedule/needs/slots/s1", {"version": slot, "note": "x"}, 200),
+                ("PATCH", "schedule/needs/budgets", {"version": "old"}, 403),
+                ("PATCH", "schedule/hours/regular", {"version": "old"}, 409),
+                ("PATCH", "schedule/availability/e1", {"version": "old"}, 409),
+                ("PATCH", "schedule/availability/e1", {"version": versions.of(None), "note": "x"}, 200),
+                ("POST", "schedule/time-off", {"employee_id": "e2", "start": "2026-11-10"}, 201),
+                ("POST", "schedule/attendance/p1/absence", {"week_key": on[-10:], "reason": "sick"}, 200),
+                ("PATCH", "schedule/attendance/settings", {"version": "old"}, 409),
+                ("POST", "shifts/long/use-scheduled-end", end, 409)):
             r = manager.request(method, f"{V1}/admin/{path}", json=body,
                                 headers={"Idempotency-Key": str(uuid.uuid4())})
             assert r.status_code == status, (path, r.text[:300])
