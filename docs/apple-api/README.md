@@ -159,8 +159,9 @@ curl --cacert ca.pem -H "$K" -b jar https://main-pc.local:8765/api/v1/auth/sessi
 
 - Bodies are JSON with `Content-Type: application/json`. An empty body needs
   no type.
-- Most a body may be: 4 KB for `device/requests` and `auth/login`, 256 KB
-  elsewhere. A body must arrive within 10 seconds.
+- Most a body may be: 4 KB for `device/requests` and `auth/login`, 5 MB for the
+  file of a [CSV import](#importing-a-csv) (the one that's multipart, not JSON),
+  256 KB elsewhere. A body must arrive within 10 seconds.
 - Every answer has `Cache-Control: no-store`.
 - No address ends in a slash, and nothing under `/api/` ever redirects.
 
@@ -203,12 +204,14 @@ for clocking in and out are under
 | 403 | `device_not_allowed` | `details.permission` is `"admin"` or `"cash"` | After the admin changes it |
 | 403 | `admin_only` | A manager is signed in | No |
 | 404 | `not_found` | | No |
+| 404 | `import_expired` | [CSV import](#importing-a-csv): the token was used, is over an hour old, or the main PC's program restarted | After uploading the file again |
 | 405 | `method_not_allowed` | | No |
 | 408 | `request_timeout` | The body didn't arrive within 10 seconds | Yes |
 | 409 | `already_approved` | Asking for approval with an approved key: a success | No |
 | 409 | `admin_not_set_up` | The first admin password hasn't been set at the main PC | Later |
 | 409 | `manager_disabled` | Manager sign-in is turned off | Later |
 | 409 | `version_conflict` | Someone changed it first. `details.current` is the record now (not for a cash sheet: read it again) | From the new version |
+| 409 | `confirm_required` | [Settings](#settings-and-passwords): show `message`, and send it again with `confirm: true` if they want to go ahead | With `confirm` |
 | 409 | `records_off` | Cash: nothing is saved while the Cash tab is only a calculator | After the admin turns on Keep records |
 | 409 | `sheet_final` | Cash: the sheet is final, or the shift change is signed off | Once it's reopened |
 | 413 | `body_too_large` | `details.limit_bytes` | Smaller |
@@ -299,11 +302,11 @@ curl --cacert ca.pem -H "$K" \
 |---|---|---|
 | `board` | Employees, settings, a shift, a schedule, or special hours | `/kiosk/board` |
 | `reference` | Employees or settings | `/reference` |
-| `employees` | An employee | Employee lists; any screen with their names or roles: the staff schedule, `/admin/home`, schedule, shifts, payroll |
-| `settings` | Settings or a password | Settings; the staff schedule; `/auth/session` while someone is signed in (a changed password signs people out); payroll |
-| `shifts:<week_start>` | A recorded shift, or its break | That week's shifts and attendance; payroll with a day in it |
-| `schedule:<week_start>` | A planned shift, publishing, or an absence | The staff schedule for that week; the schedule editor and attendance for it |
-| `schedule_setup` | Special hours, staffing needs, availability, or time off | The staff schedule; the schedule editor; those setup screens |
+| `employees` | An employee | `/admin/employees`, `/admin/home`; any other screen with their names or roles: the staff schedule, `/admin/shifts`, schedule, payroll |
+| `settings` | Settings or a password | `/admin/settings`, `/admin/home`, `/admin/employees` (pay weeks and minimum wages), `/admin/shifts`; the staff schedule; `/auth/session` while someone is signed in (a changed password signs people out); payroll |
+| `shifts:<week_start>` | A recorded shift, or its break | `/admin/shifts` for that week, `/admin/home`; that week's attendance; payroll with a day in it |
+| `schedule:<week_start>` | A planned shift, publishing, or an absence | `/admin/home`, `/admin/employees` (`schedule_problems`); the staff schedule for that week; the schedule editor and attendance for it |
+| `schedule_setup` | Special hours, staffing needs, availability, or time off | `/admin/home`; the staff schedule; the schedule editor; those setup screens |
 | `templates` | Schedule templates | The template list |
 | `holidays` | Who gets holiday pay | Holiday pay; payroll |
 | `cash:<date>` | A cash sheet of that business date | `/cash/days/{date}`, the open sheets of that day, its `/summary`, and `/cash/history` |
@@ -511,13 +514,110 @@ has the employee's `name`, a ready sentence in `text`, and the `shift_id` and
 `week_key` if there's a shift.
 
 `POST /api/v1/admin/review/{id}/dismiss` takes one off and answers with the new
-list in `view`. It changes no shift; those are fixed on the Shifts page. Items
-drop off by themselves after 60 days. For now `/admin/home` has nothing else
-(the rest comes with step 4).
+list in `view`. It changes no shift; those are fixed on the
+[Shifts screen](#recorded-shifts). Items drop off by themselves after 60 days.
+
+## The admin screens
+
+These need a device with `admin` and someone signed in. Each method and path,
+who may use it and what it needs, is in [ENDPOINTS.md](ENDPOINTS.md). Home,
+employees, recorded shifts, the CSV import and settings are built.
 
 ```sh
-curl --cacert ca.pem -H "$K" -b jar https://main-pc.local:8765/api/v1/admin/home
+curl --cacert ca.pem -H "$K" -b jar https://main-pc.local:8765/api/v1/admin/employees
+# {"employees": [{"id": "3f2a...", "version": "9c41...", "name": "Ana Ruiz", ...}], ...}
+curl --cacert ca.pem -H "$K" -b jar -X PATCH -H 'Content-Type: application/json' \
+     -d '{"version": "9c41...", "phone": "555-0100"}' \
+     https://main-pc.local:8765/api/v1/admin/employees/3f2a...
+# {"result": {...}, "message": "Employee updated", "view": {...}, "weeks": []}
 ```
+
+- An action answers `{result, message, view}`: counts, the sentence to show, and
+  the screen's data as it is now. Use `view` instead of asking again.
+- `weeks` lists the schedule weeks an action changed, with their new versions.
+
+### Home
+
+`GET /admin/home` is the web's home page. Everything in `coming` ("Coming up")
+is a ready sentence. `below_min_wage`, `no_rate` and `min_wage` are
+[pay](#pay). Asking also closes forgotten shifts, as opening the web page does.
+
+### Employees
+
+- The list has everyone, inactive included. `display_name` adds the role when
+  two people have the same name.
+- **Roles are replaced whole.** Send every role they keep with its `id`, and a
+  new one without. A role sent without `hourly_rate` keeps the rate it has; a new
+  one gets 0 until the admin sets it.
+- **As a manager, leave pay out**: `hourly_rate`, `vacation_pay_percent` and
+  `student`. Sending one, even unchanged or null, is 403 `admin_only` with
+  `field`. (Managers can read `student`.)
+- `hire_date`, `end_date` and `birth_date` are `YYYY-MM-DD`, or null for none. A
+  year before 1900 or after 2199 is refused as a typo.
+- Giving a role another title or department takes their future draft shifts
+  along: `moved_to_renamed_role` says how many.
+- `schedule_problems` are the future draft shifts that no longer work for them,
+  and why. `release-shifts` makes those open. `set-active` can do it in one go:
+  `{"active": false, "release_shifts": true}`.
+- **Salaried employees** have `fixed_hours`: hours paid every pay week without
+  clocking in, in one of their roles, from a pay week until the next entry. `start`
+  can be any date in the pay week; `pay_weeks.choices` has the ones on offer.
+  *Stop* ends them from a pay week on. *Remove* takes an entry back as if it was
+  never made, which changes the payroll of the weeks it covered: ask first.
+
+### Recorded shifts
+
+- `GET /admin/shifts?week=` has a week's shifts and each person's totals. Voided
+  shifts are in the list but not in the totals.
+- **Send `week_key` back with every change.** With another week it's 404
+  `not_found`. A shift stays in its week even if its times are moved out of it.
+- `open` and not `working` is likely a forgotten clock-out. `working` means on
+  shift right now: open for less than 12 hours.
+- `break_minutes` is the unpaid break payroll takes off. `breaks` are the ones
+  taken at the kiosk. `break_override_minutes` is one set by hand: 0 is no break,
+  null the automatic one.
+- `clock_out: null` sets a shift back to still open.
+- A time sent with no seconds that's the same to the minute keeps the seconds it
+  was clocked with. Sending a form back unchanged isn't an edit.
+- A clock-out at the kiosk changes the shift's version, so an edit made before it
+  is a `version_conflict`.
+
+### Importing a CSV
+
+For the admin, from this app's own payroll CSV:
+
+1. `POST /admin/shifts/import` with the file as the multipart field `file`. It
+   saves nothing, and answers with a `token`, and every row with its `status`:
+   `new` will be added, `duplicate` is there already, `conflict` overlaps another
+   row, `skipped` has no clock-out, `error` couldn't be used (`reason` says why).
+2. If there are `missing_employees` or `missing_roles`, offer to add them:
+   `add-missing`, with the names as corrected. Its `view` is a new preview with a
+   **new token**.
+3. `confirm` with the last token.
+
+Check the file's size in the app first: over 5 MB it's 413 `body_too_large`, but the
+main PC hangs up while it's still being sent, so that can look like a lost
+connection.
+
+A token works once, for an hour. The main PC keeps the last 5 in memory, so
+restarting its program loses them: `import_expired` means upload the file again.
+
+### Settings and passwords
+
+- `PATCH /admin/settings` with only what changes, as for
+  [any record](#changing-records). `role_catalog`, `min_wage.rates` and
+  `auto_clockout.schedule` (7 times, Monday first, `""` for none) are replaced
+  whole.
+- A value outside its limits is refused. (The web page brings some into range.)
+- **When weeks start** (`overtime.week_start_weekday`): changing it hides every
+  week saved so far until the files are moved at the main PC. So it's 409
+  `confirm_required` first. Show `message`, and send the same again with
+  `confirm: true` only if they agree.
+- Attendance thresholds and open hours aren't here: they get their own endpoints.
+- **Passwords**: ask for a new one twice and compare them in the app; only one is
+  sent. A new admin password signs the admin out on every other device, and any
+  change to the manager password signs every manager out. These take no
+  `Idempotency-Key`.
 
 ## Cash
 
@@ -777,3 +877,25 @@ And where the spec left something open, or the code had moved on:
 24. **A move that fails halfway puts the other day back as it was,** for the web
     too. It wrote the new day first, so a full disk could leave the sheet on
     both days.
+
+In step 4 (the admin screens):
+
+25. **Endpoints for fixed weekly hours.** The contract is from before salaried
+    employees, but asks for everything the web admin can do.
+26. **Updating an employee answers like an action,** `{result, message, view,
+    weeks}`, because it can move shifts. `result` also has `released`.
+27. **`/admin/review/{id}/dismiss` answers with the review list only,** not all of
+    the home screen.
+28. **Settings saves and a new admin password are in the audit log** when they come
+    from the app (the names of the fields, not their values). The web logs
+    neither.
+29. **A shift can't be added for someone inactive.** The web's form doesn't offer
+    them.
+30. **`paid_hours` is always there on a closed shift.** The web leaves it out when
+    there's no break to take off.
+31. **Uploading something that isn't a CSV file** is refused like a CSV without
+    shifts, and so is an amount or a date that makes no sense, row by row. The web
+    page used to stop with an error on some of them; it's fixed there too.
+32. **A year before 1900 or after 2199 is refused** for the hire date, last day and
+    date of birth, for the web too. One like 9999 used to be saved, and then the
+    home and Employees pages couldn't load.

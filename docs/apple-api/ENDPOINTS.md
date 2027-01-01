@@ -16,7 +16,7 @@ endpoints exist.
 
 | Step | | |
 |---|---|---|
-| 4 | [Home](#home), [employees](#employees), [recorded shifts](#recorded-shifts), [CSV import](#csv-import), [settings](#settings) | Being built |
+| 4 | [Home](#home), [employees](#employees), [recorded shifts](#recorded-shifts), [CSV import](#csv-import), [settings](#settings) | Built |
 | 5 | [The schedule](#the-schedule), [templates](#templates) | Planned |
 | 6 | [Staffing needs](#staffing-needs), [open hours](#open-hours), [availability and time off](#availability-and-time-off), [attendance](#attendance) | Planned |
 | 7 | [Payroll](#payroll), [holiday pay](#holiday-pay) | Planned |
@@ -57,7 +57,7 @@ Step 4.
 | | Path | Who | Needs | What |
 |---|---|---|---|---|
 | GET | `/home` | Staff | | Counts, warnings, reminders, "Coming up", and the review list |
-| POST | `/review/{item_id}/dismiss` | Staff | | Take an item off the review list. Built in step 2 |
+| POST | `/review/{item_id}/dismiss` | Staff | | Take an item off the review list. Its `view` is that list only |
 
 ## Employees
 
@@ -71,9 +71,9 @@ Step 4.
 | PATCH | `/employees/{id}` | Staff | version | Change the fields sent. A renamed role's future draft shifts follow it |
 | POST | `/employees/{id}/set-active` | Staff | version | `{active, release_shifts}`: deactivate or reactivate. `release_shifts` also makes their future draft shifts open |
 | POST | `/employees/{id}/release-shifts` | Staff | | Make their future draft shifts that no longer work for them open |
-| POST | `/employees/{id}/fixed-hours` | Staff | version | *Proposed.* `{role_id, hours, start}`: pay a salaried employee these hours every pay week from `start` on |
-| POST | `/employees/{id}/fixed-hours/stop` | Staff | version | *Proposed.* `{role_id, start}`: no more fixed hours from that pay week on |
-| DELETE | `/employees/{id}/fixed-hours/{entry_id}` | Staff | If-Match | *Proposed.* Take back one entry, as if it was never made. The version is the employee's |
+| POST | `/employees/{id}/fixed-hours` | Staff | version | `{role_id, hours, start}`: pay a salaried employee these hours every pay week from `start` on |
+| POST | `/employees/{id}/fixed-hours/stop` | Staff | version | `{role_id, start}`: no more fixed hours from that pay week on |
+| DELETE | `/employees/{id}/fixed-hours/{entry_id}` | Staff | If-Match | Take back one entry, as if it was never made. The version is the employee's |
 
 Sending `hourly_rate`, `vacation_pay_percent` or `student` as a manager is 403
 `admin_only` with `field`. There's no delete: employees are deactivated.
@@ -265,4 +265,6 @@ the two itself.
 
 ## Changes
 
-None yet.
+- **Step 4** was built as listed, and the endpoints for fixed weekly hours are no
+  longer a proposal. How each screen works is in the
+  [README](README.md#the-admin-screens).

@@ -22,12 +22,15 @@ from dataclasses import dataclass
 from passlib.context import CryptContext
 
 from . import audit, network, paths, repo, storage
+from .checks import Invalid
 
 # bcrypt only; auto-deprecation left off since we have a single scheme.
 _pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 ADMIN = "admin"
 MANAGER = "manager"
+
+MIN_PASSWORD = 6
 
 _ROLE_KEY = "role"
 # A session also carries a stamp of the password it signed in with, so
@@ -110,6 +113,49 @@ def check_manager_password(plain: str) -> bool:
     if not admin.manager_password_hash:
         return False
     return verify_password(plain, admin.manager_password_hash)
+
+
+# --- Changing them, for the signed-in admin -----------------------------------
+
+# ``again`` is the password typed a second time, for the web page's form. The
+# iPad and Mac app compares the two itself and leaves it out.
+
+def change_admin_password(current: str, new: str, again: str | None = None) -> None:
+    """Every admin session ends with it, the one that changed it too: the
+    caller signs that one in again."""
+    if not check_admin_password(current):
+        raise Invalid({"current_password": "Current password incorrect"})
+    if len(new) < MIN_PASSWORD:
+        raise Invalid({"new_password": "New password too short"})
+    if again is not None and new != again:
+        raise Invalid({"new_password": "New passwords do not match"})
+    if check_manager_password(new):
+        raise Invalid({"new_password": "Use a different password from the manager password"})
+    set_admin_password(new)
+
+
+def change_manager_password(new: str, again: str | None = None) -> str:
+    """Turn manager access on, or change its password, which signs every
+    manager out. Returns what to say."""
+    if len(new) < MIN_PASSWORD:
+        raise Invalid({"new_password": f"Manager password must be at least {MIN_PASSWORD} characters"})
+    if again is not None and new != again:
+        raise Invalid({"new_password": "Manager passwords do not match"})
+    if check_admin_password(new):
+        raise Invalid({"new_password": "The manager password must be different from the admin password"})
+    was_on = is_manager_configured()
+    set_manager_password(new)
+    audit.log("manager_password_changed" if was_on else "manager_access_turned_on", ADMIN)
+    return ("Manager password changed; managers need to sign in again" if was_on
+            else "Manager access turned on")
+
+
+def turn_off_manager() -> str:
+    """Turn manager access off, which signs every manager out."""
+    if is_manager_configured():
+        clear_manager_password()
+        audit.log("manager_access_turned_off", ADMIN)
+    return "Manager access turned off"
 
 
 def _stamp(password_hash: str) -> str:

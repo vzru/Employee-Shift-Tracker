@@ -105,6 +105,11 @@ class Recording:
     def note_after(self, week_start: date, shifts: list[ScheduledShift]) -> None:
         self.after[week_start] = [s.model_dump(mode="json") for s in shifts]
 
+    def changed_weeks(self) -> list[date]:
+        """The weeks whose draft shifts aren't as they were."""
+        return [ws for ws in sorted(set(self.before) & set(self.after))
+                if fingerprint(self.before[ws]) != fingerprint(self.after[ws])]
+
 
 # The recording of the action the current request is running, if any. Each
 # request runs in its own copy of the context, and recording() resets it.
@@ -194,10 +199,8 @@ def _load() -> dict:
 
 
 def _push(rec: Recording) -> None:
-    weeks = {}
-    for ws in sorted(set(rec.before) & set(rec.after)):
-        if fingerprint(rec.before[ws]) != fingerprint(rec.after[ws]):
-            weeks[ws.isoformat()] = {"shifts": rec.before[ws], "expect": fingerprint(rec.after[ws])}
+    weeks = {ws.isoformat(): {"shifts": rec.before[ws], "expect": fingerprint(rec.after[ws])}
+             for ws in rec.changed_weeks()}
     if not weeks:
         return
     entry = {"id": repo.new_id(), "label": rec.label, "at": to_iso(now_local()),

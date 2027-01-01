@@ -299,6 +299,13 @@ def week_status(week: ScheduleWeek) -> str:
     return "changed" if changed or removed else "published"
 
 
+def week_version(week: ScheduleWeek) -> str:
+    """The version the API's week actions are made from: the draft and what's
+    published. Absences, history and Undo don't count."""
+    return versions.of({"shifts": week.shifts, "published_shifts": week.published_shifts,
+                        "published_at": week.published_at})
+
+
 def effective_shifts(week: ScheduleWeek) -> list[ScheduledShift]:
     """What staff were told: the published version if there is one, else the
     draft. Used to compare the schedule with the shifts actually worked."""

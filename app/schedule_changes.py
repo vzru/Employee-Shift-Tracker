@@ -72,12 +72,26 @@ def rename_role(employee_id: str, old: tuple[str, str], new: tuple[str, str],
     return len(count)
 
 
+class Problem(NamedTuple):
+    """A future draft shift that no longer works for whoever has it."""
+    week: date
+    shift: ScheduledShift
+    why: str
+
+
 def employee_problems(employees: list[Employee], since: datetime, wsw: int) -> dict[str, list[str]]:
-    """Employee id -> why their future draft shifts need attention: they're
+    """Employee id -> why their future draft shifts need attention (see
+    problem_shifts)."""
+    return {emp_id: [p.why for p in found]
+            for emp_id, found in problem_shifts(employees, since, wsw).items()}
+
+
+def problem_shifts(employees: list[Employee], since: datetime, wsw: int) -> dict[str, list[Problem]]:
+    """Employee id -> their future draft shifts that need attention: they're
     inactive, the shift is after their last day, or it's for a role they no
     longer hold."""
     by_id = {e.id: e for e in employees}
-    out: dict[str, list[str]] = {}
+    out: dict[str, list[Problem]] = {}
     first = week_start_for(since, wsw)
     for ws in schedule_weeks_on_disk():
         if ws < first:
@@ -94,7 +108,7 @@ def employee_problems(employees: list[Employee], since: datetime, wsw: int) -> d
                 why = f"no longer holds {s.role_title} ({s.department})"
             else:
                 continue
-            out.setdefault(e.id, []).append(why)
+            out.setdefault(e.id, []).append(Problem(ws, s, why))
     return out
 
 

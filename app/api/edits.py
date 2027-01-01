@@ -14,7 +14,7 @@ from fastapi import Request
 from pydantic import BaseModel, ValidationError
 
 from .. import versions
-from .errors import ApiError, from_validation
+from .errors import ApiError, from_validation, unreadable
 
 Model = TypeVar("Model", bound=BaseModel)
 
@@ -78,4 +78,25 @@ def patched(shape: type[Model], stored: Model, sent: dict) -> Model:
     try:
         return shape(**merge(shape, stored.model_dump(), sent))
     except ValidationError as exc:
+        errors = exc.errors(include_input=False, include_context=False, include_url=False)
+        if any(e["type"] == "offset_required" for e in errors):
+            raise unreadable(errors) from None
         raise from_validation(exc) from None
+
+
+def raw(body: Any) -> tuple[dict, Optional[str]]:
+    """(what a PATCH sent, its ``version``), from the body of a model made
+    by ``patch_body``."""
+    sent = body.root
+    if not isinstance(sent, dict):
+        raise ApiError(422, "invalid_request", "Something in that request couldn't be read.")
+    sent = dict(sent)
+    version = sent.pop("version", None)
+    return sent, version if isinstance(version, str) else None
+
+
+def only_required(*names: str) -> dict:
+    """For a PATCH body's schema: every field may be left out but these."""
+    def trim(schema: dict) -> None:
+        schema["required"] = list(names)
+    return {"json_schema_extra": trim}

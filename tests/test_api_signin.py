@@ -44,7 +44,7 @@ def _areas(held: dict | None = None):
     def _publish(role: Staff):
         return {"role": role}
 
-    @admin.get("/settings")
+    @admin.get("/pretend-settings")
     def _settings(role: Admin):
         return {"role": role}
 
@@ -131,13 +131,13 @@ class TestSigningIn:
 
 class TestWhoMay:
     def test_signed_out_and_admin_only(self, full):
-        for method, path in (("GET", "week"), ("POST", "week/publish"), ("GET", "settings")):
+        for method, path in (("GET", "week"), ("POST", "week/publish"), ("GET", "pretend-settings")):
             error(full.request(method, f"{V1}/admin/{path}"), 401, "signed_out")
         sign_in(full, "manager")
         assert full.get(f"{V1}/admin/week").json() == {"role": "manager"}
-        error(full.get(f"{V1}/admin/settings"), 403, "admin_only")
+        error(full.get(f"{V1}/admin/pretend-settings"), 403, "admin_only")
         sign_in(full)
-        assert full.get(f"{V1}/admin/settings").json() == {"role": "admin"}
+        assert full.get(f"{V1}/admin/pretend-settings").json() == {"role": "admin"}
 
     def test_kiosk_and_cash(self, lan):
         client = add_routes(approved(cash=True), *_areas())

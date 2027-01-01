@@ -14,9 +14,10 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
 from .. import (
-    attendance, audit, breaks, coming_up, employment, payroll, repo, review, salaried, schedule_changes,
-    schedule_undo, security, shift_import,
+    attendance, audit, employees, employment, home, payroll, repo, review, salaried, schedule_changes,
+    security, settings_rules, shift_import, shift_records,
 )
+from ..checks import Invalid
 from ..deps import can_see_pay, redirect, require_admin, require_staff, templates
 from .. import storage, versions
 from pydantic import ValidationError
@@ -27,7 +28,7 @@ from ..models import (
     HolidayPaySettings, MinWageSettings, OvertimeSettings, PayWeekSettings, Role, Settings, Shift,
 )
 from ..timeutil import (
-    elapsed, format_ampm, hours_between, in_repeated_hour, now_local, parse_hhmm, parse_iso, to_iso,
+    elapsed, format_ampm, in_repeated_hour, now_local, parse_iso, to_iso,
     week_end_for, week_start_for, TS_FORMAT_MINUTE,
 )
 
@@ -116,15 +117,10 @@ def change_password(
     confirm: str = Form(...),
     _: str = Depends(require_admin),
 ):
-    if not security.check_admin_password(current):
-        return redirect("/admin/settings?err=Current+password+incorrect")
-    if len(password) < 6:
-        return redirect("/admin/settings?err=New+password+too+short")
-    if password != confirm:
-        return redirect("/admin/settings?err=New+passwords+do+not+match")
-    if security.check_manager_password(password):
-        return redirect("/admin/settings?err=Use+a+different+password+from+the+manager+password")
-    security.set_admin_password(password)
+    try:
+        security.change_admin_password(current, password, confirm)
+    except Invalid as exc:
+        return redirect("/admin/settings?err=" + quote_plus(str(exc)))
     # Every other admin session is now signed out; this one carries on.
     security.login_session(request.session, security.ADMIN, request.state.device.id)
     return redirect("/admin/settings?ok=Password+changed")
@@ -140,21 +136,11 @@ def manager_password(
 ):
     """Set, change or turn off the shared manager password. Either change
     signs every manager out (see security.session_role)."""
-    if turn_off is not None:
-        if security.is_manager_configured():
-            security.clear_manager_password()
-            audit.log("manager_access_turned_off", "admin")
-        return redirect("/admin/settings?ok=Manager+access+turned+off")
-    if len(password) < 6:
-        return redirect("/admin/settings?err=Manager+password+must+be+at+least+6+characters")
-    if password != confirm:
-        return redirect("/admin/settings?err=Manager+passwords+do+not+match")
-    if security.check_admin_password(password):
-        return redirect("/admin/settings?err=The+manager+password+must+be+different+from+the+admin+password")
-    was_on = security.is_manager_configured()
-    security.set_manager_password(password)
-    audit.log("manager_password_changed" if was_on else "manager_access_turned_on", "admin")
-    msg = "Manager password changed; managers need to sign in again" if was_on else "Manager access turned on"
+    try:
+        msg = (security.turn_off_manager() if turn_off is not None
+               else security.change_manager_password(password, confirm))
+    except Invalid as exc:
+        return redirect("/admin/settings?err=" + quote_plus(str(exc)))
     return redirect("/admin/settings?ok=" + quote_plus(msg))
 
 
@@ -163,67 +149,32 @@ def manager_password(
 @router.get("")
 def admin_home(request: Request, ok: str | None = None, err: str | None = None,
                role: str = Depends(require_staff)):
-    settings = repo.load_settings()
-    # One pass: auto-close stale shifts and get the current open map.
-    _closed, open_map = repo.sweep_and_open_shifts(settings)
-    employees = repo.load_employees()
-    names = repo.display_names(employees)
-    now = now_local()
-    today = now.date()
-    show_pay = can_see_pay(role)
-    below = [
-        e for e in employees
-        if e.active and any(0 < r.hourly_rate < _min_wage_today(settings, e, today)
-                            for r in e.roles)
-    ] if show_pay else []
-    # Roles with no rate yet: managers add employees and roles without one.
-    no_rate = [
-        e for e in employees if e.active and any(r.hourly_rate <= 0 for r in e.roles)
-    ] if show_pay else []
-
-    # Safety-net alert: shifts open 12h+ (a likely forgotten clock-out),
-    # derived from the sweep's open map — no extra file reads.
-    # Scheduled in the last day but not clocked in (admin-only, never the kiosk).
-    overdue = [{
-        "name": it.name, "role_title": it.scheduled.role_title,
-        "start": f"{it.sched_start:%a} {format_ampm(it.sched_start)}",
-        "minutes": int((now_local() - it.sched_start).total_seconds() // 60),
-        "no_show": it.status == "no_show",
-    } for it in attendance.overdue_today(settings, employees)]
-
-    long_open = []
-    for item in repo.long_open_shifts(open_map, repo.LONG_OPEN_HOURS):
-        long_open.append({
-            "name": names.get(item["employee_id"], f"(unknown {item['employee_id']})"),
-            "hours_open": item["hours_open"],
-            "role_title": item["role_title"] or "—",
-            "clock_in": item["clock_in"].replace("T", " "),
-        })
-
+    data = home.load(now_local(), can_see_pay(role))
     return templates.TemplateResponse(
         request,
         "admin_home.html",
         {
-            "employee_count": len([e for e in employees if e.active]),
-            "clocked_in_count": len(open_map),
-            "below_min_wage": below,
-            "no_rate": no_rate,
-            "min_wage": settings.min_wage.rate_on(today),
+            "employee_count": data.employee_count,
+            "clocked_in_count": data.clocked_in_count,
+            "below_min_wage": data.below_min_wage,
+            "no_rate": data.no_rate,
+            "min_wage": data.min_wage,
             "ok": ok, "err": err,
-            # Week folders stored under a different week-start scheme than the
-            # current setting — invisible to Shifts/payroll until migrated.
-            "misaligned_weeks": repo.find_misaligned_week_folders(),
-            "long_open_shifts": long_open,
+            "misaligned_weeks": data.misaligned_weeks,
+            "long_open_shifts": [{
+                "name": o.name, "hours_open": o.hours_open, "role_title": o.shift.role_title or "—",
+                "clock_in": o.shift.clock_in.replace("T", " "),
+            } for o in data.long_open],
             "long_open_hours": repo.LONG_OPEN_HOURS,
-            # Clock-ins and clock-outs from the iPad and Mac app to look at.
-            "review": review.rows(names),
-            "overdue": overdue,
-            "published_conflicts": schedule_changes.published_conflicts(settings, employees),
-            "employment_reminders": [r for r in employment.reminders(employees, today)
-                                     if r.due and (show_pay or not r.pay)],
-            # Gaps in the next 7 days and whether staff can see those weeks
-            # (next week's status included); no pay in it.
-            "coming": coming_up.coming_up(now, settings, employees),
+            "review": data.review,
+            "overdue": [{
+                "name": o.item.name, "role_title": o.item.scheduled.role_title,
+                "start": f"{o.item.sched_start:%a} {format_ampm(o.item.sched_start)}",
+                "minutes": o.minutes, "no_show": o.no_show,
+            } for o in data.overdue],
+            "published_conflicts": data.published_conflicts,
+            "employment_reminders": data.reminders,
+            "coming": data.coming,
         },
     )
 
@@ -238,11 +189,6 @@ def review_dismiss(request: Request, item: str = Form(...), _: str = Depends(req
 
 # --- Employees ---------------------------------------------------------------
 
-def _min_wage_today(settings, employee: Employee, today: date) -> float:
-    """The minimum wage that applies to ``employee`` today."""
-    return settings.min_wage.rate_on(today, student=employee.student)
-
-
 @router.get("/employees")
 def employees_page(
     request: Request, ok: str | None = None, err: str | None = None,
@@ -251,77 +197,69 @@ def employees_page(
     settings = repo.load_settings()
     # Name order, as on the schedule, payroll and kiosk (file order is just
     # the order people were added).
-    employees = sorted(repo.load_employees(), key=lambda e: (e.name.casefold(), not e.active))
+    everyone = sorted(repo.load_employees(), key=lambda e: (e.name.casefold(), not e.active))
     # Taken from the saved records: a manager's copies below have no rates.
-    record_versions = {e.id: versions.of(e) for e in employees}
+    record_versions = {e.id: versions.of(e) for e in everyone}
     if not can_see_pay(role):
         # The roles editor's data goes into the page source: blank the rates
         # (and vacation %) rather than relying on the template to hide them.
-        employees = [e.model_copy(update={
+        everyone = [e.model_copy(update={
             "vacation_pay_percent": 0.0,
             "roles": [r.model_copy(update={"hourly_rate": 0.0}) for r in e.roles],
             "fixed_hours": [f.model_copy(update={"hourly_rate": 0.0}) for f in e.fixed_hours],
-        }) for e in employees]
+        }) for e in everyone]
     today = now_local().date()
     show_pay = can_see_pay(role)
     return templates.TemplateResponse(
         request,
         "admin_employees.html",
         {
-            "employees": employees,
+            "employees": everyone,
             "versions": record_versions,
-            "service": {e.id: employment.service_label(e, today) for e in employees},
-            "reminders": [r for r in employment.reminders(employees, today)
+            "service": {e.id: employment.service_label(e, today) for e in everyone},
+            "reminders": [r for r in employment.reminders(everyone, today)
                           if show_pay or not r.pay],
             # Each employee's minimum wage today (student rate if flagged).
-            "min_wages": {e.id: _min_wage_today(settings, e, today) for e in employees},
+            "min_wages": {e.id: home.min_wage_today(settings, e, today) for e in everyone},
             "min_wage_today": settings.min_wage.in_effect(today),
-            "salaried": _salaried_view(employees, record_versions, settings),
+            "salaried": _salaried_view(everyone, record_versions, settings),
             "role_catalog": settings.role_catalog,
             # Future scheduled shifts that no longer work for the employee.
             "schedule_problems": schedule_changes.employee_problems(
-                employees, now_local(), settings.overtime.week_start_weekday),
+                everyone, now_local(), settings.overtime.week_start_weekday),
             "ok": ok,
             "err": err,
         },
     )
 
 
-def _salaried_view(employees: list[Employee], record_versions: dict[str, str],
+def _salaried_view(everyone: list[Employee], record_versions: dict[str, str],
                    settings: Settings) -> dict:
     """The Salaried employees section: who's paid fixed weekly hours, and what
-    its forms need. ``employees`` as the page shows them (a manager's have no
+    its forms need. ``everyone`` as the page shows them (a manager's have no
     pay rates)."""
     week = salaried.pay_week(settings)
-    names = repo.display_names(employees)
+    names = repo.display_names(everyone)
 
     def day(iso: str) -> str:
         d = date.fromisoformat(iso)
         return f"{d:%b} {d.day}, {d.year}"
 
     people = []
-    for e in employees:
+    for e in everyone:
         if not e.fixed_hours:
             continue
-        now = {f.role_id: f for f in salaried.in_effect(e, week)}
-        positions = []
-        for role_id in dict.fromkeys(f.role_id for f in e.fixed_hours):
-            mine = [f for f in e.fixed_hours if f.role_id == role_id]
-            current = now.get(role_id)
-            positions.append({
-                "role_id": role_id,
-                "title": mine[-1].role_title, "department": mine[-1].department,
-                "current": current,
-                "coming": [{"hours": f.hours, "day": day(f.start)}
-                           for f in salaried.coming(e, week) if f.role_id == role_id],
-                "since": day(current.start) if current else "",
-                # Still one of their positions, so its hours can be changed.
-                "held": e.active and any(r.id == role_id for r in e.roles),
-                "history": [{"id": f.id, "hours": f.hours, "rate": f.hourly_rate,
-                             "day": day(f.start)} for f in reversed(mine)],
-            })
+        positions = [{
+            "role_id": p.role_id, "title": p.title, "department": p.department,
+            "current": p.current,
+            "coming": [{"hours": f.hours, "day": day(f.start)} for f in p.coming],
+            "since": day(p.current.start) if p.current else "",
+            "held": p.held,
+            "history": [{"id": f.id, "hours": f.hours, "rate": f.hourly_rate,
+                         "day": day(f.start)} for f in p.history],
+        } for p in salaried.positions(e, week)]
         people.append({"employee": e, "name": names[e.id], "positions": positions,
-                       "paid": bool(now)})
+                       "paid": any(p["current"] for p in positions)})
     return {
         "people": sorted(people, key=lambda p: not p["paid"]),
         "paid_ids": {p["employee"].id for p in people if p["paid"]},
@@ -335,17 +273,8 @@ def _salaried_view(employees: list[Employee], record_versions: dict[str, str],
         # For the form: who can be set up, with their positions.
         "choices": [{"id": e.id, "name": names[e.id], "version": record_versions[e.id],
                      "roles": [{"id": r.id, "label": f"{r.title} ({r.department})"} for r in e.roles]}
-                    for e in employees if e.active and e.roles],
+                    for e in everyone if e.active and e.roles],
     }
-
-
-def _schedule_note(employee_id: str) -> str:
-    """" — N future scheduled shift(s) need someone else" after an edit."""
-    settings = repo.load_settings()
-    problems = schedule_changes.employee_problems(
-        repo.load_employees(), now_local(), settings.overtime.week_start_weekday)
-    n = len(problems.get(employee_id, []))
-    return f". {n} future scheduled shift(s) now need someone else (see the note above)" if n else ""
 
 
 def _parse_roles(raw: str) -> list[Role]:
@@ -375,30 +304,15 @@ def _parse_roles(raw: str) -> list[Role]:
     return roles
 
 
-def _keep_rates(roles: list[Role], old_roles: list[Role]) -> list[Role]:
-    """For a manager's edit: each role keeps the rate it already had (matched
-    by id within this employee); a new role has none until the admin sets it."""
-    old = {r.id: r.hourly_rate for r in old_roles}
-    return [r.model_copy(update={"hourly_rate": old.get(r.id, 0.0)}) for r in roles]
-
-
 def _employment_details(hire_date: str, end_date: str, birth_date: str, phone: str,
                         email: str, emergency_contact: str,
                         excess_hours_agreement: str | None) -> dict:
     """The employment-details fields of the employee forms, checked."""
-    out: dict = {"phone": phone.strip()[:40], "email": email.strip()[:120],
-                 "emergency_contact": emergency_contact.strip()[:200],
-                 "excess_hours_agreement": excess_hours_agreement is not None}
-    for key, label, value in (("hire_date", "Hire date", hire_date),
-                              ("end_date", "Last day", end_date),
-                              ("birth_date", "Date of birth", birth_date)):
-        try:
-            out[key] = date.fromisoformat(value.strip()).isoformat() if value.strip() else ""
-        except ValueError:
-            raise ValueError(f"{label} isn't a valid date.") from None
-    if out["hire_date"] and out["end_date"] and out["end_date"] < out["hire_date"]:
-        raise ValueError("The last day can't be before the hire date.")
-    return out
+    out = employees.details({
+        "hire_date": hire_date, "end_date": end_date, "birth_date": birth_date, "phone": phone,
+        "email": email, "emergency_contact": emergency_contact}).values
+    employees.check_dates(out["hire_date"], out["end_date"])
+    return {**out, "excess_hours_agreement": excess_hours_agreement is not None}
 
 
 @router.post("/employees/add")
@@ -420,47 +334,28 @@ def employee_add(
     excess_hours_agreement: str | None = Form(None),
     role: str = Depends(require_staff),
 ):
-    first_name = first_name.strip()
-    last_name = last_name.strip()
+    first_name, last_name = first_name.strip(), last_name.strip()
     if not first_name or not last_name:
-        return redirect("/admin/employees?err=First+and+last+name+required")
+        return _employees_page(err=employees.NAMES_REQUIRED)
     roles = _parse_roles(roles_json)
     if not roles:
-        return redirect("/admin/employees?err=At+least+one+role+is+required")
+        return _employees_page(err=employees.ROLE_REQUIRED)
     try:
         details = _employment_details(hire_date, end_date, birth_date, phone, email,
                                       emergency_contact, excess_hours_agreement)
-    except ValueError as exc:
-        return redirect("/admin/employees?err=" + quote_plus(str(exc)))
-    if not can_see_pay(role):
+    except Invalid as exc:
+        return _employees_page(err=str(exc))
+    values = {"first_name": first_name, "last_name": last_name,
+              "preferred_name": preferred_name.strip(), "active": active is not None,
+              "roles": roles, **details}
+    if can_see_pay(role):
+        values |= {"vacation_pay_percent": employees.vacation_percent(vacation_pay_percent).values,
+                   "student": student is not None}
+    else:
         # Pay fields are the admin's: no rates, and the usual defaults.
-        roles = _keep_rates(roles, [])
-        vacation_pay_percent = Employee.model_fields["vacation_pay_percent"].default
-        student = None
-
-    employees = repo.load_employees()
-    new_employee = Employee(
-        id=repo.new_id(),
-        first_name=first_name,
-        last_name=last_name,
-        preferred_name=preferred_name.strip(),
-        active=active is not None,
-        roles=roles,
-        vacation_pay_percent=max(0.0, vacation_pay_percent),
-        student=student is not None,
-        **details,
-    )
-    employees.append(new_employee)
-    repo.save_employees(employees)
-    audit.log(
-        "employee_added", "admin",
-        employee_id=new_employee.id, first_name=first_name, last_name=last_name,
-        preferred_name=new_employee.preferred_name,
-        active=new_employee.active, roles=[r.model_dump() for r in roles],
-        vacation_pay_percent=new_employee.vacation_pay_percent,
-        student=new_employee.student, **details,
-    )
-    return redirect("/admin/employees?ok=Employee+added")
+        values["roles"] = employees.keep_rates(roles, [])
+    employees.add(values)
+    return _employees_page(ok="Employee added")
 
 
 @router.post("/employees/{employee_id}/edit")
@@ -486,100 +381,31 @@ def employee_edit(
 ):
     roles = _parse_roles(roles_json)
     if not roles:
-        return redirect("/admin/employees?err=At+least+one+role+is+required")
+        return _employees_page(err=employees.ROLE_REQUIRED)
     try:
         details = _employment_details(hire_date, end_date, birth_date, phone, email,
                                       emergency_contact, excess_hours_agreement)
-    except ValueError as exc:
-        return redirect("/admin/employees?err=" + quote_plus(str(exc)))
+    except Invalid as exc:
+        return _employees_page(err=str(exc))
 
-    employees = repo.load_employees()
-    current = next((e for e in employees if e.id == employee_id), None)
+    everyone = repo.load_employees()
+    current = next((e for e in everyone if e.id == employee_id), None)
     if versions.stale(version, current):
-        what = current.name if current else "This employee"
-        return redirect("/admin/employees?err=" + quote_plus(versions.message(what)))
-    changes: dict[str, list] = {}
-    fixed_note = ""
-    renamed_roles: list[tuple[tuple[str, str], tuple[str, str]]] = []
-    for e in employees:
-        if e.id == employee_id:
-            if not can_see_pay(role):
-                # A manager's form has no pay fields: keep the admin's.
-                roles = _keep_rates(roles, e.roles)
-                vacation_pay_percent = e.vacation_pay_percent
-                student = "on" if e.student else None
-            old_fixed = [f.model_dump() for f in e.fixed_hours]
-            new_by_id = {r.id: r for r in roles}
-            for r in e.roles:
-                n = new_by_id.get(r.id)
-                if n and (n.department, n.title) != (r.department, r.title):
-                    renamed_roles.append(((r.department, r.title), (n.department, n.title)))
-            new_first = first_name.strip() or e.first_name
-            new_last = last_name.strip() or e.last_name
-            new_preferred = preferred_name.strip()
-            new_active = active is not None
-            new_vacation = max(0.0, vacation_pay_percent)
-            new_student = student is not None
-            if e.first_name != new_first:
-                changes["first_name"] = [e.first_name, new_first]
-            if e.last_name != new_last:
-                changes["last_name"] = [e.last_name, new_last]
-            if e.preferred_name != new_preferred:
-                changes["preferred_name"] = [e.preferred_name, new_preferred]
-            if e.active != new_active:
-                changes["active"] = [e.active, new_active]
-            if e.vacation_pay_percent != new_vacation:
-                changes["vacation_pay_percent"] = [e.vacation_pay_percent, new_vacation]
-            if e.student != new_student:
-                changes["student"] = [e.student, new_student]
-            old_roles = [r.model_dump() for r in e.roles]
-            new_roles = [r.model_dump() for r in roles]
-            if old_roles != new_roles:
-                changes["roles"] = [old_roles, new_roles]
-            for key, value in details.items():
-                if getattr(e, key) != value:
-                    changes[key] = [getattr(e, key), value]
-                    setattr(e, key, value)
-            e.first_name = new_first
-            e.last_name = new_last
-            e.preferred_name = new_preferred
-            e.active = new_active
-            e.vacation_pay_percent = new_vacation
-            e.student = new_student
-            e.roles = roles
-            week = salaried.pay_week(repo.load_settings())
-            salaried.follow_roles(e, week)
-            if "active" in changes and not new_active:
-                salaried.stop(e, week + timedelta(days=7))
-            new_fixed = [f.model_dump() for f in e.fixed_hours]
-            if old_fixed != new_fixed:
-                changes["fixed_hours"] = [old_fixed, new_fixed]
-                fixed_note = _fixed_stopping(e, week)
-    repo.save_employees(employees)
-    if changes:
-        audit.log("employee_modified", "admin", employee_id=employee_id, changes=changes)
-    msg = "Employee updated"
-    if renamed_roles:
-        wsw = repo.load_settings().overtime.week_start_weekday
-        who = schedule_undo.Names(employees).person(employee_id)
-        with schedule_undo.recording(f"Renamed the role on {who}'s shifts") as rec:
-            # Undo of the shifts alone would put them back on a role the
-            # person no longer holds: the role is changed back here instead.
-            rec.refuse = (f"Can't undo \"{rec.label}\" here: change {who}'s role back "
-                          f"on the Employees page, and the shifts follow it.")
-            moved = sum(schedule_changes.rename_role(employee_id, old, new, now_local(), wsw)
-                        for old, new in renamed_roles)
-        if moved:
-            msg += f"; {moved} scheduled shift(s) moved to the renamed role"
-    return redirect("/admin/employees?ok=" + quote_plus(msg + fixed_note + _schedule_note(employee_id)))
-
-
-def _fixed_stopping(e: Employee, week: date) -> str:
-    """What to say when an edit ends fixed weekly hours after ``week``."""
-    after = {f.role_id for f in salaried.in_effect(e, week + timedelta(days=7))}
-    ending = [f.role_title for f in salaried.in_effect(e, week) if f.role_id not in after]
-    return (f". Fixed weekly hours as {', '.join(ending)} stop after this pay week"
-            if ending else "")
+        return _employees_page(err=versions.message(current.name if current else "This employee"))
+    if current is None:
+        return _employees_page(ok="Employee updated")
+    values = {"first_name": first_name.strip() or current.first_name,
+              "last_name": last_name.strip() or current.last_name,
+              "preferred_name": preferred_name.strip(), "active": active is not None,
+              "roles": roles, **details}
+    if can_see_pay(role):
+        values |= {"vacation_pay_percent": employees.vacation_percent(vacation_pay_percent).values,
+                   "student": student is not None}
+    else:
+        # A manager's form has no pay fields: keep the admin's.
+        values["roles"] = employees.keep_rates(roles, current.roles)
+    saved = employees.edit(everyone, current, values, repo.load_settings(), now_local())
+    return _employees_page(ok=saved.message)
 
 
 @router.post("/employees/{employee_id}/set-active")
@@ -595,60 +421,44 @@ def employee_set_active(
     list, and all their shift history is preserved. (Employees are never hard
     deleted — historical shifts must always resolve to a name.)
     """
-    want_active = active == "true"
-    employees = repo.load_employees()
-    target = next((e for e in employees if e.id == employee_id), None)
+    everyone = repo.load_employees()
+    target = next((e for e in everyone if e.id == employee_id), None)
     if target is None:
-        return redirect("/admin/employees?err=Unknown+employee")
-    fixed_note = ""
-    if target.active != want_active:
-        target.active = want_active
-        if not want_active:
-            week = salaried.pay_week(repo.load_settings())
-            salaried.stop(target, week + timedelta(days=7))
-            fixed_note = _fixed_stopping(target, week)
-        repo.save_employees(employees)
-        audit.log(
-            "employee_activated" if want_active else "employee_deactivated",
-            "admin", employee_id=employee_id,
-            first_name=target.first_name, last_name=target.last_name,
-        )
-    verb = "reactivated" if want_active else "deactivated"
-    return redirect("/admin/employees?ok=" + quote_plus(
-        f"Employee {verb}" + fixed_note + _schedule_note(employee_id)))
+        return _employees_page(err=employees.UNKNOWN)
+    saved = employees.set_active(everyone, target, active == "true", repo.load_settings(),
+                                 now_local())
+    return _employees_page(ok=saved.message)
+
+
+def _employees_page(**msg: str) -> RedirectResponse:
+    """Back to the Employees page, with what to say there (ok= or err=)."""
+    return redirect("/admin/employees?" + "&".join(f"{k}={quote_plus(v)}" for k, v in msg.items()))
 
 
 # --- Salaried employees (fixed weekly hours, app/salaried.py) ----------------
 
 def _fixed_hours_change(employee_id: str, version: str, change) -> RedirectResponse:
-    """Load the employee, let ``change(employee, settings)`` edit their fixed
-    hours (it returns the message to show, or raises ValueError with why not),
-    then save and log it."""
-    employees = repo.load_employees()
-    target = next((e for e in employees if e.id == employee_id), None)
+    """Load the employee and let ``change(everyone, employee, settings)`` edit
+    their fixed hours (it returns the message to show, or raises Invalid with
+    why not)."""
+    everyone = repo.load_employees()
+    target = next((e for e in everyone if e.id == employee_id), None)
     if target is None:
-        return redirect("/admin/employees?err=Unknown+employee")
+        return _employees_page(err=employees.UNKNOWN)
     if versions.stale(version, target):
-        return redirect("/admin/employees?err=" + quote_plus(versions.message(target.name)))
-    before = [f.model_dump() for f in target.fixed_hours]
+        return _employees_page(err=versions.message(target.name))
     try:
-        message = change(target, repo.load_settings())
-    except ValueError as exc:
-        return redirect("/admin/employees?err=" + quote_plus(str(exc)))
-    after = [f.model_dump() for f in target.fixed_hours]
-    if after != before:
-        repo.save_employees(employees)
-        audit.log("fixed_hours_changed", "admin", employee_id=target.id, old=before, new=after)
-    return redirect("/admin/employees?ok=" + quote_plus(message))
+        return _employees_page(ok=change(everyone, target, repo.load_settings()))
+    except Invalid as exc:
+        return _employees_page(err=str(exc))
 
 
-def _chosen_week(value: str, settings: Settings) -> date:
-    """The pay week picked in a form, as its first day."""
+def _chosen_day(value: str) -> date | None:
+    """The pay week picked in a form (None: it isn't a date)."""
     try:
-        day = date.fromisoformat(value.strip())
+        return date.fromisoformat(value.strip())
     except ValueError:
-        raise ValueError("Choose the pay week to start from.") from None
-    return salaried.pay_week(settings, datetime.combine(day, parse_hhmm(settings.pay_week.start_time)))
+        return None
 
 
 @router.post("/employees/fixed-hours")
@@ -662,23 +472,13 @@ def fixed_hours_save(
     _: str = Depends(require_staff),
 ):
     """Pay someone fixed hours every pay week, from the chosen one on."""
-    def change(e: Employee, settings: Settings) -> str:
-        role = next((r for r in e.roles if r.id == role_id), None)
-        if role is None:
-            raise ValueError(f"Choose one of {e.name}'s positions.")
-        if not e.active:
-            raise ValueError(f"{e.name} is inactive: activate them first.")
-        try:
-            amount = round(float(hours), 2)
-        except ValueError:
-            amount = 0.0
-        if not 0 < amount <= salaried.MAX_HOURS:      # (also refuses "nan")
-            raise ValueError(f"Hours a week must be more than 0 and at most {salaried.MAX_HOURS:g}.")
-        start = _chosen_week(week, settings)
-        salaried.set_hours(e, role, start, amount)
-        return (f"{e.name} is paid {amount:g} hours a week as {role.title}, "
-                f"from the pay week of {start:%b} {start.day}")
-    return _fixed_hours_change(employee_id, version, change)
+    try:
+        amount = float(hours)
+    except ValueError:
+        amount = 0.0
+    return _fixed_hours_change(employee_id, version, lambda everyone, e, settings:
+                               employees.set_fixed_hours(everyone, e, role_id, amount,
+                                                         _chosen_day(week), settings))
 
 
 @router.post("/employees/fixed-hours/stop")
@@ -691,13 +491,9 @@ def fixed_hours_stop(
     _: str = Depends(require_staff),
 ):
     """No more fixed hours in a position from the chosen pay week on."""
-    def change(e: Employee, settings: Settings) -> str:
-        start = _chosen_week(week, settings)
-        if not salaried.stop(e, start, role_id):
-            raise ValueError(f"{e.name} has no fixed weekly hours to stop from the pay week of "
-                             f"{start:%b} {start.day}.")
-        return f"{e.name}'s fixed weekly hours stop from the pay week of {start:%b} {start.day}"
-    return _fixed_hours_change(employee_id, version, change)
+    return _fixed_hours_change(employee_id, version, lambda everyone, e, settings:
+                               employees.stop_fixed_hours(everyone, e, role_id, _chosen_day(week),
+                                                          settings))
 
 
 @router.post("/employees/fixed-hours/remove")
@@ -710,11 +506,11 @@ def fixed_hours_remove(
 ):
     """Take back one entry, as if it had never been made. Unlike stopping, that
     changes the payroll of the weeks it covered."""
-    def change(e: Employee, settings: Settings) -> str:
-        if not any(f.id == entry_id for f in e.fixed_hours):
-            raise ValueError("That entry was already removed.")
-        e.fixed_hours = [f for f in e.fixed_hours if f.id != entry_id]
-        return f"Removed that entry from {e.name}'s fixed weekly hours"
+    def change(everyone: list[Employee], e: Employee, _settings: Settings) -> str:
+        done = employees.remove_fixed_hours(everyone, e, entry_id)
+        if done is None:
+            raise Invalid({"entry_id": employees.ENTRY_GONE})
+        return done
     return _fixed_hours_change(employee_id, version, change)
 
 
@@ -754,58 +550,8 @@ def shifts_page(
         }
         for e in all_employees if e.active
     ]
-    overrides = repo.load_adjustments(ws)
-    shifts = repo.load_week_shifts(ws)
     now = now_local()
-    # The weeks around it too: a shift split for a break can cross into them.
-    short_ids = payroll.short_shift_ids(
-        repo.load_week_shifts(ws - timedelta(days=7)) + shifts
-        + repo.load_week_shifts(ws + timedelta(days=7)))
-
-    view = []
-    for s in shifts:
-        # Duration text for closed shifts; open shifts are flagged.
-        duration = round(hours_between(s.clock_in, s.clock_out), 2) if s.clock_out else None
-        ci = parse_iso(s.clock_in)
-        co = parse_iso(s.clock_out) if s.clock_out else None
-        taken = breaks.taken_minutes(s)
-        # What payroll takes off (nothing is known yet for an open shift).
-        deducted = payroll._break_minutes_for_shift(
-            duration, s.id, overrides, settings, taken) if s.clock_out else 0
-        view.append({
-            "id": s.id,
-            "employee_id": s.employee_id,
-            "name": names.get(s.employee_id, f"(unknown {s.employee_id})"),
-            "clock_in": s.clock_in,
-            "clock_out": s.clock_out,
-            "open": s.clock_out is None,
-            # Open for less than LONG_OPEN_HOURS: they're on shift right now,
-            # not a forgotten clock-out (same cut-off as the admin home page).
-            "working": (s.clock_out is None and not s.voided
-                        and timedelta(0) <= elapsed(ci, now) < timedelta(hours=repo.LONG_OPEN_HOURS)),
-            "clock_in_label": _shift_time_label(ci),
-            "clock_out_label": (_shift_time_label(co) if co.date() != ci.date()
-                                else _clock(co)) if co else "",
-            "duration": duration,
-            # Hours less the unpaid break, None when there's none to take off.
-            "paid": round(max(0.0, duration - deducted / 60), 2) if deducted else None,
-            # Ontario ESA three-hour rule: closed shifts under 3h may owe a
-            # top-up (badge in the details popup; also flagged in payroll).
-            "short": s.id in short_ids,
-            "clock_in_input": _to_input(s.clock_in),
-            "clock_out_input": _to_input(s.clock_out) if s.clock_out else "",
-            "break_override": overrides.get(s.id, {}).get("minutes"),
-            # Breaks taken at the kiosk, and when.
-            "break_taken": taken,
-            "break_times": ", ".join(b.label for b in breaks.taken(s)),
-            "role_title": s.role_title or "—",
-            "department": s.department or "—",
-            "auto_clocked_out": s.auto_clocked_out,
-            "edited": s.edited,
-            "voided": s.voided,
-            "version": versions.of(_shift_record(s, overrides.get(s.id, {}).get("minutes"))),
-        })
-
+    week = shift_records.week(ws, settings, all_employees, now)
     return templates.TemplateResponse(
         request,
         "admin_shifts.html",
@@ -813,19 +559,38 @@ def shifts_page(
             "week_start": ws, "week_end": we,
             "prev_week_start": ws - timedelta(days=7),
             "next_week_start": ws + timedelta(days=7),
-            "shifts": view,
+            "shifts": [_shift_view(r) for r in week.rows],
             "add_employees": add_employees,
             # "Add shift" defaults to the week on screen: today if it's in
             # that week, else the week's first day.
             "add_date": (now.date() if ws <= now.date() <= we else ws).isoformat(),
-            "summary": _employee_summary(view),
-            # Open shifts that need fixing (voided ones are operationally
-            # "removed"; people on shift right now are counted separately).
-            "open_count": sum(1 for v in view if v["open"] and not v["voided"] and not v["working"]),
-            "working_count": sum(1 for v in view if v["working"]),
+            "summary": week.summary,
+            "open_count": week.open_count,
+            "working_count": week.working_count,
             "ok": ok, "err": err,
         },
     )
+
+
+def _shift_view(r: shift_records.Row) -> dict:
+    """A shift as the page shows it: duration text for closed ones, a flag
+    for open ones."""
+    s, ci, co = r.shift, r.clock_in, r.clock_out
+    return {
+        "id": s.id, "employee_id": s.employee_id, "name": r.name,
+        "clock_in": s.clock_in, "clock_out": s.clock_out, "open": r.open, "working": r.working,
+        "clock_in_label": _shift_time_label(ci),
+        "clock_out_label": (_shift_time_label(co) if co.date() != ci.date()
+                            else _clock(co)) if co else "",
+        "duration": r.hours, "paid": r.paid_hours, "short": r.short,
+        "clock_in_input": _to_input(s.clock_in),
+        "clock_out_input": _to_input(s.clock_out) if s.clock_out else "",
+        "break_override": r.break_override, "break_taken": r.break_taken,
+        "break_times": ", ".join(b.label for b in r.breaks),
+        "role_title": s.role_title or "—", "department": s.department or "—",
+        "auto_clocked_out": s.auto_clocked_out, "edited": s.edited, "voided": s.voided,
+        "version": r.version,
+    }
 
 
 def _shift_time_label(dt: datetime) -> str:
@@ -843,49 +608,6 @@ def _clock(dt: datetime) -> str:
 def _to_input(iso: str) -> str:
     """Convert a stored timestamp to a datetime-local input value."""
     return parse_iso(iso).strftime(TS_FORMAT_MINUTE)
-
-
-def _employee_summary(view: list[dict]) -> list[dict]:
-    """Per-employee totals for the week: raw hours (unadjusted for breaks,
-    matching the per-shift "Hours" column), those hours less unpaid breaks
-    (None when there are none), shift count, and the counts behind
-    the Flags column (open, auto clock-out, edited). Voided shifts don't count
-    toward any total but are tallied separately so the employee still shows
-    up (and their details popup stays reachable to un-void from)."""
-    by_employee: dict[str, dict] = {}
-    for v in view:
-        agg = by_employee.setdefault(v["employee_id"], {
-            "employee_id": v["employee_id"],
-            "name": v["name"],
-            "total_hours": 0.0,
-            "paid_hours": 0.0,
-            "shift_count": 0,
-            "open_count": 0,
-            "working_count": 0,
-            "auto_count": 0,
-            "edited_count": 0,
-            "voided_count": 0,
-        })
-        if v["voided"]:
-            agg["voided_count"] += 1
-            continue
-        agg["shift_count"] += 1
-        agg["auto_count"] += bool(v["auto_clocked_out"] and not v["open"])
-        agg["edited_count"] += bool(v["edited"])
-        if v["working"]:
-            agg["working_count"] += 1
-        elif v["open"]:
-            agg["open_count"] += 1
-        elif v["duration"] is not None:
-            agg["total_hours"] += v["duration"]
-            agg["paid_hours"] += v["duration"] if v["paid"] is None else v["paid"]
-
-    summary = sorted(by_employee.values(), key=lambda a: a["name"].lower())
-    for agg in summary:
-        agg["total_hours"] = round(agg["total_hours"], 2)
-        paid = round(agg["paid_hours"], 2)
-        agg["paid_hours"] = paid if paid != agg["total_hours"] else None
-    return summary
 
 
 def _entered_times(clock_in: str, clock_out: str | None,
@@ -926,62 +648,34 @@ def shift_edit(
     # Held to the end: a clock-out at the kiosk or an automatic one can't
     # land between the check below and this save.
     with storage.locked():
-        return _shift_edit(ws, week_start, shift_id, clock_in, clock_out, break_override, version)
+        before, override = shift_records.find(ws, shift_id)
+        if versions.stale(version, shift_records.record(before, override) if before else None):
+            return _shifts_page(week_start, err=versions.message("This shift"))
+        # Break override: empty => clear (auto rule); otherwise fixed minutes.
+        # Parsed BEFORE the shift is updated so a bad value changes nothing at all.
+        ov = break_override.strip() if break_override else ""
+        try:
+            new_override = int(ov) if ov else None
+        except ValueError:
+            return _shifts_page(week_start,
+                                err="Break override must be a whole number of minutes")
+        try:
+            shift_records.check_break(new_override)
+            ci, co = _entered_times(clock_in, clock_out or None, before)
+            shift_records.edit(ws, shift_id, ci, co, new_override)
+        except ValueError as exc:
+            return _shifts_page(week_start, err=str(exc))
+    return _shifts_page(week_start, ok="Shift updated")
 
 
-def _shift_record(shift, override):
-    """What the shift edit form changes: the shift and its break override."""
-    return {"shift": shift, "break": override}
+# What a version on the shift edit form covers.
+_shift_record = shift_records.record
 
 
-def _shift_edit(ws, week_start, shift_id, clock_in, clock_out, break_override, version):
-    # Snapshot the pre-edit state for the audit log.
-    before = next(
-        (s for s in repo.load_week_shifts(ws) if s.id == shift_id), None
-    )
-    before_override = repo.load_adjustments(ws).get(shift_id, {}).get("minutes")
-    if versions.stale(version, _shift_record(before, before_override) if before else None):
-        return redirect(f"/admin/shifts?week_start={week_start}&err="
-                        + quote_plus(versions.message("This shift")))
-
-    # Break override: empty => clear (auto rule); otherwise fixed minutes.
-    # Parsed BEFORE the shift is updated so a bad value changes nothing at all.
-    ov = break_override.strip() if break_override else ""
-    try:
-        new_override = int(ov) if ov else None
-    except ValueError:
-        return redirect(
-            f"/admin/shifts?week_start={week_start}&err=Break+override+must+be+a+whole+number+of+minutes"
-        )
-    if new_override is not None and new_override < 0:
-        return redirect(
-            f"/admin/shifts?week_start={week_start}&err=Break+override+cannot+be+negative"
-        )
-
-    changes: dict[str, list] = {}
-    try:
-        ci, co = _entered_times(clock_in, clock_out or None, before)
-        if before is not None:
-            if before.clock_in != ci:
-                changes["clock_in"] = [before.clock_in, ci]
-            if before.clock_out != co:
-                changes["clock_out"] = [before.clock_out, co]
-            if before_override != new_override:
-                changes["break_override"] = [before_override, new_override]
-        # Anything changed marks the shift edited (flagged on this page).
-        repo.update_shift(ws, shift_id, ci, co, edited=bool(changes))
-    except ValueError as exc:
-        return redirect(f"/admin/shifts?week_start={week_start}&err={str(exc).replace(' ', '+')}")
-
-    repo.set_break_override(ws, shift_id, new_override)
-
-    if changes:
-        audit.log(
-            "shift_edited", "admin", shift_id=shift_id,
-            employee_id=before.employee_id, changes=changes,
-        )
-
-    return redirect(f"/admin/shifts?week_start={week_start}&ok=Shift+updated")
+def _shifts_page(week_start: str, **msg: str) -> RedirectResponse:
+    """Back to a week on the Shifts page, with what to say there (ok= or err=)."""
+    return redirect(f"/admin/shifts?week_start={week_start}&"
+                    + "&".join(f"{k}={quote_plus(v)}" for k, v in msg.items()))
 
 
 @router.post("/shifts/add")
@@ -997,27 +691,18 @@ def shift_add(
     """Admin manual entry of a completed historical shift. No past-date bound
     (the admin is correcting the record); files into the week of the clock-in
     and redirects there so the new shift is visible."""
-    wsw = repo.load_settings().overtime.week_start_weekday
+    settings = repo.load_settings()
     try:
         ci, co = _entered_times(clock_in, clock_out, None)
     except (ValueError, TypeError):
-        return redirect(f"/admin/shifts?week_start={week_start}&err=Invalid+time")
-
+        return _shifts_page(week_start, err="Invalid time")
     try:
-        shift = repo.add_shift(employee_id, ci, co, role_id, wsw=wsw)
+        shift_records.add(employee_id, role_id, ci, co, settings)
     except ValueError as exc:
-        return redirect(
-            f"/admin/shifts?week_start={week_start}&err={str(exc).replace(' ', '+')}"
-        )
-
-    audit.log(
-        "shift_added", "admin", shift_id=shift.id, employee_id=employee_id,
-        role_id=role_id, role_title=shift.role_title, department=shift.department,
-        clock_in=ci, clock_out=co,
-    )
+        return _shifts_page(week_start, err=str(exc))
     # Land on the week the shift was filed in (may differ from the viewed week).
-    landed = week_start_for(parse_iso(ci), wsw).isoformat()
-    return redirect(f"/admin/shifts?week_start={landed}&ok=Shift+added")
+    landed = week_start_for(parse_iso(ci), settings.overtime.week_start_weekday).isoformat()
+    return _shifts_page(landed, ok="Shift added")
 
 
 @router.post("/shifts/void")
@@ -1028,28 +713,12 @@ def shift_void(
     voided: str = Form(...),  # "true" | "false"
     _: str = Depends(require_staff),
 ):
-    """
-    Soft delete / restore a shift. Voided shifts stay on disk (kept for the
-    record) but are excluded from payroll, the summary, and clock-state logic.
-    Break overrides are left intact so un-voiding restores the shift exactly.
-    """
+    """Soft delete / restore a shift (see shift_records.set_voided)."""
     try:
         ws = date.fromisoformat(week_start)
     except ValueError:
         return redirect("/admin/shifts?err=Invalid+week")
-    want_voided = voided == "true"
-    before = next(
-        (s for s in repo.load_week_shifts(ws) if s.id == shift_id), None
-    )
-    repo.set_shift_voided(ws, shift_id, want_voided)
-    if before is not None and before.voided != want_voided:
-        audit.log(
-            "shift_voided" if want_voided else "shift_unvoided", "admin",
-            shift_id=shift_id, employee_id=before.employee_id,
-            clock_in=before.clock_in, clock_out=before.clock_out,
-        )
-    verb = "voided" if want_voided else "restored"
-    return redirect(f"/admin/shifts?week_start={week_start}&ok=Shift+{verb}")
+    return _shifts_page(week_start, ok=shift_records.set_voided(ws, shift_id, voided == "true"))
 
 
 @router.post("/shifts/import")
@@ -1061,30 +730,24 @@ def shift_import_preview(
 ):
     """Step 1 of a CSV import: read the uploaded payroll CSV and show what
     would be added / skipped. Nothing is saved here."""
-    back = f"/admin/shifts?week_start={week_start}"
-    data = file.file.read(shift_import.MAX_UPLOAD_BYTES + 1)
-    if not data:
-        return redirect(f"{back}&err=Choose+a+CSV+file+to+import")
-    if len(data) > shift_import.MAX_UPLOAD_BYTES:
-        return redirect(f"{back}&err=That+file+is+too+large+(5+MB+max)")
-    text = shift_import.decode_upload(data)
     try:
-        plan = shift_import.plan_import(text)
+        pending = shift_import.read_upload(
+            file.filename, file.file.read(shift_import.MAX_UPLOAD_BYTES + 1))
     except ValueError as exc:
-        return redirect(f"{back}&err={quote_plus(str(exc))}")
-    return _import_preview(request, plan, file.filename or "upload.csv", text, week_start)
+        return _shifts_page(week_start, err=str(exc))
+    return _import_preview(request, pending, week_start)
 
 
-def _import_preview(request, plan, filename, text, week_start, ok=None):
-    """Render the import preview, stashing the file text under a fresh token
-    for the confirm / add-missing steps."""
+def _import_preview(request, pending, week_start, ok=None):
+    """Render the import preview, keeping the file under a fresh token for
+    the confirm / add-missing steps."""
     return templates.TemplateResponse(
         request,
         "admin_shifts_import.html",
         {
-            "plan": plan,
-            "filename": filename,
-            "token": shift_import.stash_upload(filename, text),
+            "plan": pending.plan,
+            "filename": pending.filename,
+            "token": pending.stash(),
             "week_start": week_start,
             "ok": ok,
         },
@@ -1106,43 +769,14 @@ def shift_import_add_missing(
     """From the import preview: create the ticked employees (with the roles
     and rates the file shows for them) and add ticked roles to existing
     employees, then re-plan the same file so their rows become importable."""
-    back = f"/admin/shifts?week_start={week_start}"
-    pending = shift_import.take_upload(token)
-    if pending is None:
-        return redirect(f"{back}&err=Import+expired+—+please+upload+the+file+again")
-    filename, text = pending
-    try:
-        plan = shift_import.plan_import(text)
-    except ValueError as exc:
-        return redirect(f"{back}&err={quote_plus(str(exc))}")
-
     chosen = set(emp_add)
     names = [(k, f, l) for k, f, l in zip(emp_key, emp_first, emp_last) if k in chosen]
-    created, added = shift_import.add_missing(plan, names, role_add)
-    for e in created:
-        audit.log(
-            "employee_added", "admin", employee_id=e.id, first_name=e.first_name,
-            last_name=e.last_name, active=e.active,
-            roles=[r.model_dump() for r in e.roles],
-            vacation_pay_percent=e.vacation_pay_percent, source="csv_import",
-        )
-    for e, role in added:
-        audit.log(
-            "employee_role_added", "admin", employee_id=e.id,
-            role=role.model_dump(), source="csv_import",
-        )
-
-    parts = []
-    if created:
-        parts.append(f"Added {len(created)} employee(s)")
-    if added:
-        parts.append(f"added {len(added)} role(s)")
-    skipped = len(names) - len(created)
-    msg = (", ".join(parts) or "Nothing added") + " — preview updated."
-    if skipped:
-        msg += f" {skipped} name(s) skipped: first and last name are both required."
-    return _import_preview(request, shift_import.plan_import(text), filename, text,
-                           week_start, ok=msg[0].upper() + msg[1:])
+    try:
+        pending = shift_import.take(token)
+        done = shift_import.add_chosen(pending, names, role_add)
+    except ValueError as exc:
+        return _shifts_page(week_start, err=str(exc))
+    return _import_preview(request, pending, week_start, ok=done.message)
 
 
 @router.post("/shifts/import/confirm")
@@ -1155,30 +789,11 @@ def shift_import_confirm(
     """Step 2: re-plan the stashed upload against the data as it is NOW (so
     anything recorded since the preview is still caught as a duplicate) and
     save only the new shifts."""
-    back = f"/admin/shifts?week_start={week_start}"
-    pending = shift_import.take_upload(token)
-    if pending is None:
-        return redirect(f"{back}&err=Import+expired+—+please+upload+the+file+again")
-    filename, text = pending
     try:
-        plan = shift_import.plan_import(text)
+        done = shift_import.confirm(shift_import.take(token))
     except ValueError as exc:
-        return redirect(f"{back}&err={quote_plus(str(exc))}")
-
-    added = shift_import.apply_import(plan)
-    skipped = len(plan.rows) - len(added)
-    if added:
-        audit.log(
-            "shifts_imported", "admin", filename=filename, count=len(added),
-            skipped=skipped, shift_ids=[s.id for s in added],
-            first_clock_in=min(s.clock_in for s in added),
-            last_clock_in=max(s.clock_in for s in added),
-        )
-        wsw = repo.load_settings().overtime.week_start_weekday
-        first = min(parse_iso(s.clock_in) for s in added)
-        back = f"/admin/shifts?week_start={week_start_for(first, wsw).isoformat()}"
-    msg = f"Imported {len(added)} shift(s)" + (f", skipped {skipped}" if skipped else "")
-    return redirect(f"{back}&ok={quote_plus(msg)}")
+        return _shifts_page(week_start, err=str(exc))
+    return _shifts_page(done.week.isoformat() if done.week else week_start, ok=done.message)
 
 
 # --- Settings ----------------------------------------------------------------
@@ -1199,37 +814,19 @@ def settings_page(
     )
 
 
-def _settings_page_part(settings) -> dict:
-    """The settings this page saves (attendance thresholds and open hours
-    have their own pages)."""
-    return settings.model_dump(mode="json", exclude={"scheduling", "open_hours"})
+_settings_page_part = settings_rules.page_part
 
 
 def _parse_role_catalog(raw: str) -> dict[str, list[str]]:
     """
     Parse the Settings roles/departments editor's hidden JSON field
-    ({"Department": ["Title", ...]}) into a clean catalog: blank department
-    names are dropped, titles are stripped/deduped, empty departments dropped.
+    ({"Department": ["Title", ...]}) into a clean catalog.
     """
     try:
         items = json.loads(raw)
     except (ValueError, TypeError):
         return {}
-    catalog: dict[str, list[str]] = {}
-    if not isinstance(items, dict):
-        return catalog
-    for dept, titles in items.items():
-        dept = str(dept).strip()
-        if not dept or not isinstance(titles, list):
-            continue
-        seen: list[str] = []
-        for t in titles:
-            t = str(t).strip()
-            if t and t not in seen:
-                seen.append(t)
-        if seen:
-            catalog[dept] = seen
-    return catalog
+    return settings_rules.role_catalog(items).values
 
 
 @router.post("/settings")
@@ -1293,8 +890,7 @@ def settings_save(
             MinWageRate(effective=d, general=float(g), student=float(s)) for d, g, s in rows
         ]) if rows else repo.load_settings().min_wage)
     except (ValidationError, ValueError):
-        return redirect("/admin/settings?err=Minimum+wage:+each+row+needs+a+start+date+and+both+"
-                        "rates,+with+no+two+rows+on+the+same+date")
+        return redirect("/admin/settings?err=" + quote_plus(settings_rules.BAD_MIN_WAGE))
     try:
         settings = _settings_from_form(
             break_enabled=break_enabled, break_duration_minutes=break_duration_minutes,
@@ -1312,11 +908,11 @@ def settings_save(
             holiday_enabled=holiday_enabled, holiday_premium_multiplier=holiday_premium_multiplier,
         )
     except ValidationError:
-        return redirect("/admin/settings?err=Enter+times+as+hours+and+minutes+(e.g.+6:00+AM)")
+        return redirect("/admin/settings?err=" + quote_plus(settings_rules.BAD_TIME))
     # Edited on Schedule > Attendance, not on this form.
     settings.scheduling = repo.load_settings().scheduling
-    settings.business_name = " ".join(business_name.split())[:60]
-    repo.save_settings(settings)
+    settings.business_name = settings_rules.business_name(business_name).values
+    repo.save_settings(settings_rules.in_range(settings).values)
     return redirect("/admin/settings?ok=Settings+saved")
 
 
@@ -1331,7 +927,7 @@ def _settings_from_form(
     holiday_enabled, holiday_premium_multiplier,
 ) -> Settings:
     """Build Settings from the settings form (raises ValidationError on a
-    malformed time)."""
+    malformed time), not yet brought into range."""
     return Settings(
         break_rules=BreakSettings(
             enabled=break_enabled is not None,
@@ -1345,7 +941,7 @@ def _settings_from_form(
             week_start_weekday=ot_week_start_weekday,
         ),
         pay_week=PayWeekSettings(
-            weekday=max(0, min(6, pay_week_weekday)),
+            weekday=pay_week_weekday,
             start_time=pay_week_start_time.strip()[:5] or "00:00",
         ),
         min_wage=min_wage,
@@ -1356,19 +952,16 @@ def _settings_from_form(
             schedule_enabled=auto_schedule_enabled is not None,
             schedule=[t.strip()[:5] for t in auto_schedule],
             follow_open_hours=auto_follow_open_hours is not None,
-            after_close_minutes=max(0, min(600, auto_after_close_minutes)),
+            after_close_minutes=auto_after_close_minutes,
         ),
         open_hours=open_hours,
         clock_safety=ClockSafetySettings(
             enabled=clock_safety_enabled is not None,
-            # Hard-capped at 60: any shift shorter than the buffer is removed on
-            # clock-out, so an oversized value would start deleting real short
-            # shifts. Keep it to a few minutes (mis-tap correction only).
-            buffer_minutes=max(0, min(60, clock_buffer_minutes)),
+            buffer_minutes=clock_buffer_minutes,
         ),
         holiday_pay=HolidayPaySettings(
             enabled=holiday_enabled is not None,
-            premium_multiplier=max(1.0, holiday_premium_multiplier),
+            premium_multiplier=holiday_premium_multiplier,
         ),
     )
 

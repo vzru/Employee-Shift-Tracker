@@ -24,6 +24,7 @@ from pydantic import ValidationError
 from .. import (assign, attendance, audit, availability, hours, quick_fill, repo, schedule,
                schedule_changes, schedule_copy, schedule_undo, versions)
 from ..deps import can_see_pay, redirect, require_staff, templates
+from ..employees import release_shifts
 from ..models import ScheduledShift, TemplateShift
 from ..timeutil import (
     elapsed_hours, format_ampm, now_local, parse_hhmm, parse_iso, to_iso, week_start_for,
@@ -1107,11 +1108,7 @@ def employee_release(request: Request, employee_id: str = Form(...),
     if emp is None:
         msg = "err=" + quote_plus("Unknown employee.")
         return redirect(f"{dest}?{msg}") if dest else _back(return_to, err="Unknown employee.")
-    with _recording(f"Made {_names().person(emp.id)}'s shifts open", return_to):
-        n = schedule_changes.release_problem_shifts(
-            emp, now_local(), repo.load_settings().overtime.week_start_weekday)
-    audit.log("schedule_shifts_released", "admin", employee_id=emp.id, count=n)
-    text = f"{n} of {emp.name}'s future shift(s) are now open shifts"
+    text = release_shifts(emp, repo.load_settings(), now_local(), _page_weeks(return_to)).message
     return redirect(f"{dest}?ok={quote_plus(text)}") if dest else _back(return_to, ok=text)
 
 

@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 
 from . import audit, paths, storage
+from .checks import Invalid
 from .models import AdminData, Employee, Settings, Shift, ShiftBreak
 from .timeutil import (
     elapsed, elapsed_hours, hours_between, instant, now_local, parse_iso,
@@ -311,16 +312,18 @@ def long_open_shifts(
     return out
 
 
-def find_misaligned_week_folders() -> list[str]:
+def find_misaligned_week_folders(wsw: int | None = None) -> list[str]:
     """
     Week folders on disk whose start date doesn't fall on the configured
-    week-start weekday. This happens when Settings > "Week starts on" is
-    changed after shifts exist: lookups compute keys under the NEW scheme, so
-    files stored under the old scheme silently stop being found by the Shifts
-    page and payroll. Surfaced as a warning banner in the admin panel; the fix
-    is to re-bucket the files (tools/migrate_weeks.py).
+    week-start weekday (or on ``wsw``, one being considered). This happens
+    when Settings > "Week starts on" is changed after shifts exist: lookups
+    compute keys under the NEW scheme, so files stored under the old scheme
+    silently stop being found by the Shifts page and payroll. Surfaced as a
+    warning banner in the admin panel; the fix is to re-bucket the files
+    (tools/rebucket_weeks.py).
     """
-    wsw = _week_start_weekday()
+    if wsw is None:
+        wsw = _week_start_weekday()
     misaligned: list[str] = []
     root = paths.data_dir()
     if not root.exists():
@@ -561,12 +564,12 @@ def add_shift(
     if employee is None:
         employee = get_employee(employee_id)
     if employee is None:
-        raise ValueError("Unknown employee.")
+        raise Invalid({"employee_id": "Unknown employee."})
     role = next((r for r in employee.roles if r.id == role_id), None)
     if role is None:
-        raise ValueError("Unknown role.")
+        raise Invalid({"role_id": "Unknown role."})
     if elapsed(parse_iso(clock_in_iso), parse_iso(clock_out_iso)) < timedelta(0):
-        raise ValueError("Clock-out time cannot be before clock-in time.")
+        raise Invalid({"clock_out": "Clock-out time cannot be before clock-in time."})
 
     when = parse_iso(clock_in_iso)
     week_start = week_start_for(when, wsw)
@@ -729,7 +732,7 @@ def update_shift(
     the stored "hours" field to match the corrected times. ``edited`` marks
     the shift as changed by hand (see Shift.edited); it's never cleared."""
     if clock_out_iso and elapsed(parse_iso(clock_in_iso), parse_iso(clock_out_iso)) < timedelta(0):
-        raise ValueError("Clock-out time cannot be before clock-in time.")
+        raise Invalid({"clock_out": "Clock-out time cannot be before clock-in time."})
 
     hours = round(hours_between(clock_in_iso, clock_out_iso), 2) if clock_out_iso else None
     now_iso = to_iso(now_local())

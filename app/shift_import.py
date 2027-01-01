@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 import threading
 import unicodedata
@@ -45,11 +46,17 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
-from . import payroll, repo
+from . import audit, payroll, repo
 from .models import Employee, Role, Shift
 from .timeutil import hours_between, now_local, parse_iso, to_iso, week_start_for
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
+NO_FILE = "Choose a CSV file to import"
+TOO_LARGE = "That file is too large (5 MB max)"
+EXPIRED = "Import expired — please upload the file again"
+NO_SHIFTS = ("No itemized shifts found. Upload a payroll CSV from this app (Payroll → Download CSV); "
+             "it needs Employee, Date, Clock in and Clock out columns.")
 
 # Placeholders the payroll export writes for shifts with no role snapshot.
 _NO_ROLE = "(no role)"
@@ -118,7 +125,7 @@ def decode_upload(data: bytes) -> str:
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return data.decode("cp1252")
+        return data.decode("cp1252", errors="replace")
 
 
 def _norm(text: str) -> str:
@@ -131,18 +138,17 @@ def _norm(text: str) -> str:
 def _itemized_rows(text: str) -> list[tuple[int, dict[str, str]]]:
     """(line number, {normalized header: cell}) for each row of the Itemized
     shifts table. Raises ValueError if the file has no such table."""
-    lines = list(csv.reader(io.StringIO(text)))
+    try:
+        lines = list(csv.reader(io.StringIO(text)))
+    except csv.Error:                               # not a CSV file at all
+        raise ValueError(NO_SHIFTS) from None
     required = {"employee", "date", "clock in", "clock out"}
     for i, row in enumerate(lines):
         header = [_norm(c) for c in row]
         if required <= set(header):
             break
     else:
-        raise ValueError(
-            "No itemized shifts found. Upload a payroll CSV from this app "
-            "(Payroll → Download CSV); it needs Employee, Date, Clock in and "
-            "Clock out columns."
-        )
+        raise ValueError(NO_SHIFTS)
 
     out = []
     for j in range(i + 1, len(lines)):
@@ -157,9 +163,11 @@ def _itemized_rows(text: str) -> list[tuple[int, dict[str, str]]]:
 def _parse_date(value: str) -> date:
     for fmt in ("%Y-%m-%d", "%Y/%m/%d"):
         try:
-            return datetime.strptime(value, fmt).date()
+            day = datetime.strptime(value, fmt).date()
         except ValueError:
             continue
+        if day.year >= 1900:
+            return day
     raise ValueError(f"Unreadable date “{value}” (expected YYYY-MM-DD)")
 
 
@@ -175,7 +183,12 @@ def _parse_time(value: str) -> tuple[int, int, int]:
 
 def _parse_money(value: str) -> float | None:
     cleaned = value.replace("$", "").replace(",", "").strip()
-    return float(cleaned) if cleaned else None
+    if not cleaned:
+        return None
+    amount = float(cleaned)
+    if not math.isfinite(amount):
+        raise ValueError(f"Unreadable amount “{value}”")
+    return amount
 
 
 # --- Employee matching ---------------------------------------------------------
@@ -331,6 +344,9 @@ def plan_import(text: str) -> ImportPlan:
         except ValueError as exc:
             row.status, row.reason = "error", str(exc)
             continue
+        except OverflowError:
+            row.status, row.reason = "error", "Unreadable clock-out or break"
+            continue
         if ci > now_local():
             row.status, row.reason = "error", "Clock-in is in the future"
             continue
@@ -471,3 +487,115 @@ def take_upload(token: str) -> tuple[str, str] | None:
     if item is None or item[0] < now_local() - _PENDING_TTL:
         return None
     return item[1], item[2]
+
+
+# --- The steps: upload, add what's missing, confirm -----------------------------
+# The same for the web page and the iPad and Mac app. A file that can't be read
+# and a token that's used or expired raise ValueError with what to say.
+
+class Expired(ValueError):
+    """The upload was used, or dropped after an hour."""
+
+    def __init__(self):
+        super().__init__(EXPIRED)
+
+
+@dataclass
+class Pending:
+    """An uploaded file and what importing it now would do."""
+    filename: str
+    text: str
+    plan: ImportPlan
+
+    def replan(self) -> None:
+        self.plan = plan_import(self.text)
+
+    def stash(self) -> str:
+        """Keep the file for the next step. Returns the token for it."""
+        return stash_upload(self.filename, self.text)
+
+
+def read_upload(filename: str | None, data: bytes) -> Pending:
+    if not data:
+        raise ValueError(NO_FILE)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise ValueError(TOO_LARGE)
+    text = decode_upload(data)
+    return Pending(filename or "upload.csv", text, plan_import(text))
+
+
+def take(token: str) -> Pending:
+    """The upload ``token`` is for, planned against the data as it is now."""
+    found = take_upload(token)
+    if found is None:
+        raise Expired()
+    filename, text = found
+    return Pending(filename, text, plan_import(text))
+
+
+@dataclass
+class Added:
+    created: list[Employee]
+    roles: list[tuple[Employee, Role]]
+    # Names asked for but not added: both names are needed.
+    skipped: list[str]
+    message: str
+
+
+def add_chosen(pending: Pending, names: list[tuple[str, str, str]], role_keys: list[str]) -> Added:
+    """Add the chosen missing employees and roles (see add_missing), then
+    plan the file again, so that their rows can be imported."""
+    created, added = add_missing(pending.plan, names, role_keys)
+    for e in created:
+        audit.log(
+            "employee_added", "admin", employee_id=e.id, first_name=e.first_name,
+            last_name=e.last_name, active=e.active,
+            roles=[r.model_dump() for r in e.roles],
+            vacation_pay_percent=e.vacation_pay_percent, source="csv_import",
+        )
+    for e, role in added:
+        audit.log(
+            "employee_role_added", "admin", employee_id=e.id,
+            role=role.model_dump(), source="csv_import",
+        )
+    parts = []
+    if created:
+        parts.append(f"Added {len(created)} employee(s)")
+    if added:
+        parts.append(f"added {len(added)} role(s)")
+    missing = pending.plan.missing_employees
+    skipped = [missing[key].name if key in missing else key for key, first, last in names
+               if key not in missing or not first.strip() or not last.strip()]
+    msg = (", ".join(parts) or "Nothing added") + " — preview updated."
+    if skipped:
+        msg += f" {len(skipped)} name(s) skipped: first and last name are both required."
+    pending.replan()
+    return Added(created, added, skipped, msg[0].upper() + msg[1:])
+
+
+@dataclass
+class Imported:
+    shifts: list[Shift]
+    skipped: int
+    # The week the first of them is in (None: nothing was new).
+    week: date | None
+    message: str
+
+
+def confirm(pending: Pending) -> Imported:
+    """Save the new shifts of the plan, just made (see take): anything
+    recorded since the preview is a duplicate in it."""
+    added = apply_import(pending.plan)
+    skipped = len(pending.plan.rows) - len(added)
+    week = None
+    if added:
+        audit.log(
+            "shifts_imported", "admin", filename=pending.filename, count=len(added),
+            skipped=skipped, shift_ids=[s.id for s in added],
+            first_clock_in=min(s.clock_in for s in added),
+            last_clock_in=max(s.clock_in for s in added),
+        )
+        wsw = repo.load_settings().overtime.week_start_weekday
+        week = week_start_for(min(parse_iso(s.clock_in) for s in added), wsw)
+    return Imported(added, skipped, week, f"Imported {len(added)} shift(s)"
+                    + (f", skipped {skipped}" if skipped else ""))

@@ -11,7 +11,8 @@ import asyncio
 
 from starlette.requests import ClientDisconnect, Request
 
-from .access import DEVICE_REQUESTS, LOGIN
+from ..shift_import import MAX_UPLOAD_BYTES, TOO_LARGE
+from .access import DEVICE_REQUESTS, LOGIN, V1
 from .errors import ApiError
 
 SMALL = 4 * 1024
@@ -21,25 +22,31 @@ READ_SECONDS = 10.0
 # What a body may be sent as, unless _LIMITS says otherwise.
 JSON = "application/json"
 
-# path -> (most bytes, content type). The CSV import joins these with its
-# own 5 MB (shift_import.MAX_UPLOAD_BYTES) and multipart type.
-_LIMITS = {DEVICE_REQUESTS: (SMALL, JSON), LOGIN: (SMALL, JSON)}
+IMPORT = V1 + "/admin/shifts/import"
+
+# path -> (most bytes, content type). What's around the file of a CSV import
+# is on top of its own 5 MB, which the route checks.
+_LIMITS = {DEVICE_REQUESTS: (SMALL, JSON), LOGIN: (SMALL, JSON),
+           IMPORT: (MAX_UPLOAD_BYTES + 16 * 1024, "multipart/form-data")}
 
 # Sent with a refusal that leaves some of the body unread.
 _CLOSE = {"Connection": "close"}
 
 
-def _too_large(limit: int) -> ApiError:
-    return ApiError(413, "body_too_large", "That's too much to send at once.",
-                    details={"limit_bytes": limit}, headers=_CLOSE)
+def _too_large(path: str, limit: int) -> ApiError:
+    message = "That's too much to send at once."
+    if path == IMPORT:
+        message, limit = TOO_LARGE, MAX_UPLOAD_BYTES
+    return ApiError(413, "body_too_large", message, details={"limit_bytes": limit},
+                    headers=_CLOSE)
 
 
-async def _read(request: Request, limit: int) -> bytes:
+async def _read(request: Request, path: str, limit: int) -> bytes:
     chunks, size = [], 0
     async for chunk in request.stream():
         size += len(chunk)
         if size > limit:
-            raise _too_large(limit)
+            raise _too_large(path, limit)
         chunks.append(chunk)
     return b"".join(chunks)
 
@@ -50,10 +57,10 @@ async def read(request: Request, path: str) -> None:
     limit, expected = _LIMITS.get(path, (DEFAULT, JSON))
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > limit:
-        raise _too_large(limit)
+        raise _too_large(path, limit)
     try:
         async with asyncio.timeout(READ_SECONDS):
-            body = await _read(request, limit)
+            body = await _read(request, path, limit)
     except (TimeoutError, ClientDisconnect):
         raise ApiError(408, "request_timeout", "The request didn't arrive in time. Try again.",
                        headers=_CLOSE) from None

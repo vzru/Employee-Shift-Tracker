@@ -15,6 +15,7 @@ for it.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from . import repo
@@ -57,6 +58,31 @@ def in_effect(e: Employee, week: date) -> list[FixedHours]:
 def coming(e: Employee, week: date) -> list[FixedHours]:
     """Changes set to start in a pay week after ``week``, soonest first."""
     return sorted((f for f in e.fixed_hours if f.start > week.isoformat()), key=lambda f: f.start)
+
+
+@dataclass
+class Position:
+    """One of someone's salaried positions, now or before."""
+    role_id: str
+    title: str
+    department: str
+    current: FixedHours | None      # what the week given pays
+    coming: list[FixedHours]        # set to start later, soonest first
+    held: bool                      # its hours can be changed
+    history: list[FixedHours]       # every entry, latest first
+
+
+def positions(e: Employee, week: date) -> list[Position]:
+    """The positions ``e`` has ever had fixed hours in, as of a pay week."""
+    now = {f.role_id: f for f in in_effect(e, week)}
+    out = []
+    for role_id in dict.fromkeys(f.role_id for f in e.fixed_hours):
+        mine = [f for f in e.fixed_hours if f.role_id == role_id]
+        out.append(Position(
+            role_id, mine[-1].role_title, mine[-1].department, now.get(role_id),
+            [f for f in coming(e, week) if f.role_id == role_id],
+            e.active and any(r.id == role_id for r in e.roles), mine[::-1]))
+    return out
 
 
 def set_hours(e: Employee, role: Role, week: date, hours: float) -> None:
