@@ -417,11 +417,24 @@ page stays open in the first tab while a drawer is counted.
 
 **Calculator only, for now.** Cash settings has a **Keep records** switch,
 off to start. While it's off, **Cash** opens straight to a count calculator:
-pick the drawer, type the count, line items, POS figures and actual non-cash
-amounts, and the summary works it out as you type (cash over/short, each
-payment type, the non-cash total, the POS check, the bank deposit). Nothing
-is saved: leaving or reloading the page, or switching drawers, clears it (the
-page asks first), and no backups are made. One thing outside the app: Edge's
+pick the drawer, type the count, line items, the POS grand total and what was
+paid without cash, and the over/short works itself out as you type, with the
+expected and counted cash under it. Below that the summary shows what each is
+made of: the float, every POS, each payment type (Interac with what came off
+it), safe drops and payouts by kind, and the bills, coins and rolls.
+**+ Add POS** adds another grand total for
+a drawer that ran on more than one (up to 10); they're added together. The
+grand total is the only POS figure, so there's one over/short, for cash and
+non-cash together: it doesn't say which payment type is off. There's no bank
+deposit or change fund, since all the cash is collected and a new float is made
+up each time. **Deposits for today** are the envelopes of parties that are
+here today, each marked *Cash in* (its cash is counted with the drawer) or
+*Missing* (the envelope is empty, with a note, so less cash is expected).
+**Deposits for another day** and **Gift certificates sold** aren't in the POS
+total. They take only the ones paid by Interac, which come off the Interac
+total; cash stays in its envelope and isn't counted. Nothing is saved: leaving or reloading
+the page, or switching drawers, clears it (the page asks first), and no
+backups are made. One thing outside the app: Edge's
 own form history ("Save and fill basic info") keeps values typed into web
 pages, ignoring the page's autocomplete settings, when the page is reloaded,
 left with Back or the window is closed. Links in the calculator empty the
@@ -454,12 +467,9 @@ back to the page. **Cash settings** are the admin's.
    together) as each card terminal's batch total, added up and checked against
    the one POS Interac figure (Bowling starts with two terminals, each bar
    one; set them per drawer in Cash settings, and **+ Add terminal** on the
-   sheet adds another for that count); cheques, gift certificates and booking
-   deposits one row each. Each booking deposit says how it was paid: **Cash**
-   is sealed in an envelope right away, so it's never in the drawer and isn't
-   in the bank deposit; **Interac** is in the Interac batch totals, so it's
-   taken off them before they're checked against the POS Interac figure (the
-   POS has it as a booking deposit). The cash line items sit under the cash
+   sheet adds another for that count); cheques customers paid with, gift
+   certificates and booking deposits one row each (see *Gift certificates and
+   booking deposits* below). The cash line items sit under the cash
    count. On busy nights Bowling can have a second cashier on the same
    drawer: **+ Add cashier** adds a quantity column and a float (the
    drawer's default, change it if it was different) for them, up to three
@@ -476,6 +486,21 @@ back to the page. **Cash settings** are the admin's.
 5. *Daily summary* puts every drawer side by side with totals and the night's
    **total bank deposit** in large type, for the deposit bag. Drawers still in
    draft, or not counted, are flagged.
+
+**Gift certificates and booking deposits.** Each has two lists, because money
+in and money used count differently against the POS total:
+
+| List | In the POS total? | What the sheet does |
+|---|---|---|
+| Gift certificates used | Yes, the sale is | Counts as a payment, like a cheque |
+| Gift certificates sold | No | The same as deposits for another day, below |
+| Deposits for today (booking deposits paid on an earlier day) | Yes, the party's full price | Counts as a payment. **Cash in**: the envelope's cash goes in the drawer and is counted, so it's added to the starting cash. **Missing**: the envelope is empty, however the deposit was paid, so that much less cash is expected |
+| Deposits for another day (booking deposits taken today) | No | **Cash**: sealed in an envelope and not counted, so nothing changes. **Interac**: in today's batch totals, so it comes off them |
+
+The two that aren't payments today are under *Also taken today*, outside the
+non-cash total. "Counts as" in Cash settings sets which kind a payment type is.
+Settings saved before these lists existed get them when they're next read;
+sheets already saved keep the math they were made with.
 
 **Shift change counts.** When the drawer changes hands during the day (once or
 twice), use **+ Shift change count** on the count page or the drawer's card.
@@ -735,6 +760,10 @@ This rebuilds the CSS and runs PyInstaller (one-file). The result is:
 dist\EmployeeShiftTracker.exe
 ```
 
+Only that file is replaced: `dist\data` and `dist\demo` are left as they are.
+If the app is running from `dist`, close it first; the build stops without
+changing anything until you do.
+
 ### Test the exe
 
 1. Copy **just that one file** somewhere (e.g. a fresh folder or the target PC).
@@ -760,10 +789,6 @@ A forgotten manager password is simply set again by the admin in Settings.
 ## Tech
 
 FastAPI + uvicorn · Jinja2 templates · Tailwind CSS (standalone CLI, no Node) ·
-Only that file is replaced: `dist\data` and `dist\demo` are left as they are.
-If the app is running from `dist`, close it first; the build stops without
-changing anything until you do.
-
 Alpine.js (vendored, offline) · bcrypt via passlib · packaged with PyInstaller.
 
 ## Notes on the payroll math
@@ -780,6 +805,10 @@ Alpine.js (vendored, offline) · bcrypt via passlib · packaged with PyInstaller
   unpaid break is only lawful if the employee actually took it and was free of
   duties.
 - **Open shifts** (no clock-out) are flagged and **excluded** from totals.
+- **Salaried employees' fixed hours** are never overtime themselves, but come
+  first in their pay week, so shifts on top of them count toward the weekly
+  threshold. Whoever leaves partway through a week is paid the whole week:
+  to pay only part of it, stop them from that week and add a shift for those days.
 - **Vacation pay** accrues at each employee's configured percent of gross
   wages (regular + overtime) and is reported separately from wages — it is
   not added into "Total wages".
@@ -790,7 +819,3 @@ Alpine.js (vendored, offline) · bcrypt via passlib · packaged with PyInstaller
   rest periods and the schedule alike). In the hour that happens twice in
   November, the kiosk records which one it was; on the Shifts page those
   times say "before" or "after clocks went back".
-- **Salaried employees' fixed hours** are never overtime themselves, but come
-  first in their pay week, so shifts on top of them count toward the weekly
-  threshold. Whoever leaves partway through a week is paid the whole week:
-  to pay only part of it, stop them from that week and add a shift for those days.

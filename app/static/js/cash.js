@@ -13,6 +13,16 @@
  * find these functions.
  */
 
+/* Puts the cursor in the last matching field, just added. Alpine's x-show
+   shows a list that was empty on the next animation frame, after $nextTick,
+   and a hidden field can't take the cursor, so this waits for that frame. */
+function cashFocusLast(page, selector) {
+  page.$nextTick(() => requestAnimationFrame(() => {
+    const fields = page.$root.querySelectorAll(selector);
+    if (fields.length) fields[fields.length - 1].focus();
+  }));
+}
+
 function cashNewId() {
   return Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4);
 }
@@ -448,6 +458,35 @@ function countSheet(cfg) {
       this.changed();
     },
 
+    // The calculator: every other POS on the drawer has its own grand total,
+    // added to the first one's.
+    canAddPos() { return this.form.more_pos.length + 1 < (cfg.maxPos || 10); },
+    addPos() {
+      if (!this.canAddPos()) return;
+      this.form.more_pos.push('');
+      this.changed();
+      this.$nextTick(() => {
+        const fields = this.$root.querySelectorAll('[data-more-pos]');
+        if (fields.length) fields[fields.length - 1].focus();
+      });
+    },
+    removePos(k) {
+      this.form.more_pos.splice(k, 1);
+      this.changed();
+    },
+    // Enough typed in for the over/short to mean something.
+    ready() {
+      return this.view.summary.counted_cash !== '$0.00'
+        && [this.form.pos_grand_total, ...this.form.more_pos].some((v) => String(v).trim());
+    },
+    resultBox() {
+      if (!this.ready()) return 'border-slate-200 bg-slate-50';
+      const status = this.view.summary.cash_status;
+      if (status === 'Over') return 'border-amber-400 bg-amber-50';
+      if (status === 'Short') return 'border-red-300 bg-red-50';
+      return 'border-emerald-300 bg-emerald-50';
+    },
+
     // Card terminals: the drawer's own, plus any added on this sheet. With
     // fewer than two, a per-terminal payment type is one actual field.
     maxTerminals: cfg.maxTerminals || 10,
@@ -469,10 +508,7 @@ function countSheet(cfg) {
         for (const x of xs) if (!e.terminals[x.id]) e.terminals[x.id] = { actual: '', tips: '' };
       }
       this.changed();
-      this.$nextTick(() => {
-        const inputs = this.$root.querySelectorAll('[data-terminal="' + tid + '"]');
-        if (inputs.length) inputs[inputs.length - 1].focus();
-      });
+      cashFocusLast(this, '[data-terminal="' + tid + '"]');
     },
     removeTerminal() {
       const xs = this.form.terminals;
@@ -491,12 +527,11 @@ function countSheet(cfg) {
       this.changed();
     },
     addItem(tid) {
-      this.form.tenders[tid].items.push({ id: cashNewId(), ref: '', amount: '', paid_by: '' });
-      this.changed();
-      this.$nextTick(() => {
-        const refs = this.$root.querySelectorAll('[data-item-ref="' + tid + '"]');
-        if (refs.length) refs[refs.length - 1].focus();
+      this.form.tenders[tid].items.push({
+        id: cashNewId(), ref: '', amount: '', paid_by: (cfg.paidBy || {})[tid] || '',
       });
+      this.changed();
+      cashFocusLast(this, '[data-item-ref="' + tid + '"]');
     },
     removeItem(tid, i) {
       this.form.tenders[tid].items.splice(i, 1);
@@ -554,7 +589,7 @@ function shiftSheet(cfg) {
 function cashSettings(cfg) {
   const blank = {
     drawers: () => ({ name: '', default_float: '500.00', default_mix: {}, terminals: 'Terminal 1', extra_cashiers: false, active: true }),
-    tenders: () => ({ name: '', itemized: false, includes_tips: false, per_terminal: false, in_deposit: false, paid_by: false, active: true }),
+    tenders: () => ({ name: '', itemized: false, includes_tips: false, per_terminal: false, in_deposit: false, paid_by: false, role: '', active: true }),
     categories: () => ({ name: '', type: 'SPENT', active: true }),
     denominations: () => ({ label: '', value: '', kind: 'roll', active: true }),
   };

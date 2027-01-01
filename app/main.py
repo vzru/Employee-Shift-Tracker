@@ -151,7 +151,9 @@ def create_app() -> FastAPI:
 
     # The Cash and Passes pages are open without a login, so they get a
     # strict content policy (STRICT_CSP); the Passes and schedule pages are
-    # never kept by the browser (NO_STORE_PATHS).
+    # never kept by the browser (NO_STORE_PATHS). Scripts and styles are kept,
+    # but the browser asks each time if they've changed: without that it can go
+    # on using the old ones with the new pages for days after an update.
     @app.middleware("http")
     async def _strict_csp(request: Request, call_next):
         response = await call_next(request)
@@ -160,6 +162,8 @@ def create_app() -> FastAPI:
             response.headers.setdefault("Content-Security-Policy", STRICT_CSP)
         if no_store_path(path):
             response.headers.setdefault("Cache-Control", "no-store")
+        elif path.startswith("/static/"):
+            response.headers.setdefault("Cache-Control", "no-cache")
         return response
 
     # Outermost, so it sees every cookie set (the session's included).

@@ -1,0 +1,33 @@
+{#- The float on a count sheet's summary: the drawer's own (typed over or
+    filled in), then each added cashier's. -#}
+<div class="mt-2 rounded-lg bg-slate-50 px-3 py-2">
+  <div class="flex items-center justify-between gap-2">
+    <label for="float-input" class="text-sm font-medium text-slate-700"{% if multi_cashier %} x-text="form.cashiers.length ? 'Float, cashier 1' : 'Float'"{% endif %}>Float</label>
+    <input id="float-input" type="text" inputmode="decimal" autocomplete="off" name="float" x-model="form.float" @input="floatTyped()"
+           x-show="!view.float_locked" :disabled="readOnly()"
+           class="h-8 w-28 text-sm {{ money_input }}" :class="err('float') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+    <span x-show="view.float_locked" x-cloak class="text-sm font-medium tabular-nums" x-text="view.first_float"></span>
+  </div>
+  <div class="mt-1 flex flex-wrap items-center justify-end gap-x-2 text-xs">
+    <span class="text-slate-500" x-text="form.float_source === 'entered' && !view.float_locked ? 'Entered' : (view.float_source_label || '')"></span>
+    <button type="button" x-show="form.float_source === 'entered' && !readOnly() && !view.float_locked" x-cloak @click="useAutoFloat()"
+            class="text-indigo-700 hover:underline">{{ "Use the float sheet / default" if records else "Use the default float" }}</button>
+  </div>
+  <p x-show="err('float')" x-cloak x-text="err('float')" class="mt-1 text-right text-xs text-red-700"></p>
+  <p x-show="view.float_locked" x-cloak class="mt-1 text-right text-xs text-slate-500">Change it on the first shift change count.</p>
+  {% if multi_cashier %}
+  <template x-for="(c, k) in form.cashiers" :key="c.id">
+    <div class="mt-2">
+      <div class="flex items-center justify-between gap-2">
+        <label :for="'float-' + c.id" class="text-sm font-medium text-slate-700" x-text="'Float, cashier ' + (k + 2)"></label>
+        <input :id="'float-' + c.id" type="text" inputmode="decimal" autocomplete="off" x-model="c.float" @input="changed()" :disabled="readOnly()"
+               class="h-8 w-28 text-sm {{ money_input }}" :class="err('cashier.' + c.id + '.float') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+      </div>
+      <p x-show="err('cashier.' + c.id + '.float')" x-text="err('cashier.' + c.id + '.float')" class="mt-1 text-right text-xs text-red-700"></p>
+    </div>
+  </template>
+  <div x-show="form.cashiers.length" x-cloak class="mt-2 flex justify-between border-t border-slate-200 pt-1 text-sm">
+    <span class="font-medium text-slate-700">Total float</span><span class="font-medium tabular-nums" x-text="view.summary.float"></span>
+  </div>
+  {% endif %}
+</div>

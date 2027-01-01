@@ -11,13 +11,13 @@ rounding.
 The count-sheet formulas, all in cents (see compute_count):
 
     posCashSales      = posCashEntered + (posCashNetOfPaidOuts ? spent : 0)
-    expectedCash      = float + posCashSales + cashIn - toSafe - spent
+    expectedCash      = float + envelopeCash + posCashSales + cashIn - toSafe - spent
     cashVariance      = countedCash - expectedCash
     netActual[t]      = actual[t] - tips[t]
     tenderVariance[t] = netActual[t] - pos[t]
     posTenderSum      = posCashSales + sum(pos[t])
     posCheck          = posGrandTotal - posTenderSum
-    cashCollected     = countedCash + toSafe + spent - cashIn - float
+    cashCollected     = countedCash + toSafe + spent - cashIn - float - envelopeCash
     totalCollected    = cashCollected + sum(netActual[t])
     grandVariance     = totalCollected - posGrandTotal
     bankDeposit       = countedCash + toSafe - float - cashIn
@@ -28,8 +28,32 @@ The count-sheet formulas, all in cents (see compute_count):
 and countedCash + toSafe == bankDeposit + changeFundReturn always holds.
 bankDeposit is the CASH for the bank; nonCashDeposit is what else goes in
 the deposit bag with it (cheques), and totalDeposit is the bag's total.
+
+envelopeCash is cash from booking deposits paid on an earlier day and used
+today. The POS has the party's full price, so the whole deposit counts as a
+payment (a tender), and the envelope's cash starts the day in the drawer with
+the float. A deposit missing from its envelope (empty, with a note) is a
+payment with no envelope cash, so the drawer is expected to hold that much
+less. Envelope cash is today's sales money, so it's in the bank deposit and
+not in the change fund.
+
+Money taken today that isn't in the POS total (a booking deposit for another
+day, a gift certificate sold) never arrives here: its cash is sealed in an
+envelope, not counted, and a card payment is taken off that card's actual
+amount first.
+
 A tender entered per card terminal arrives here as one actual amount (the
 terminals' sum): its POS figure is one total for the drawer.
+
+The calculator (records off) has only the POS grand total, one per POS when
+several share the drawer, so there is one over/short (see compute_by_total):
+
+    posGrandTotal = sum(posGrandTotals)
+    posCashSales  = posGrandTotal - sum(netActual[t])
+    cashVariance  = grandVariance = totalCollected - posGrandTotal
+
+with expectedCash worked out as above. It shows no deposit: all the cash is
+collected and a new float is made up each time.
 
 A shift change count covers one shift: from the opening float (or the cash
 counted at the shift change before) to the handover (see compute_shift):
@@ -50,7 +74,7 @@ cashVariance.
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, time, timedelta
 from typing import Iterable, Mapping, Protocol, Sequence
 
@@ -316,6 +340,7 @@ class CountResult:
     mis_tender: bool
     offsetting: tuple[Offset, ...]
     warnings: tuple[str, ...]
+    envelope_cash: int = 0      # earlier booking deposits' cash, in the drawer with the float
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -329,16 +354,19 @@ def tender_actual(item_amounts: Iterable[int]) -> int:
 def compute_count(*, float_amount: int, counted_cash: int, to_safe: int, spent: int,
                   cash_in: int, pos_cash_entered: int, pos_grand_total: int,
                   tenders: Sequence[TenderIn], pos_cash_net_of_paid_outs: bool,
-                  tolerance: int, mis_tender_threshold: int) -> CountResult:
+                  tolerance: int, mis_tender_threshold: int,
+                  envelope_cash: int = 0) -> CountResult:
     """Everything the count sheet's summary shows, from its inputs."""
     for value, what in ((float_amount, "float"), (counted_cash, "counted cash"),
                         (to_safe, "to safe"), (spent, "spent"), (cash_in, "cash in"),
                         (pos_cash_entered, "POS cash"), (pos_grand_total, "POS grand total"),
-                        (tolerance, "tolerance"), (mis_tender_threshold, "mis-tender threshold")):
+                        (tolerance, "tolerance"), (mis_tender_threshold, "mis-tender threshold"),
+                        (envelope_cash, "envelope cash")):
         _cents(value, what)
 
     pos_cash_sales = pos_cash_entered + (spent if pos_cash_net_of_paid_outs else 0)
-    expected_cash = float_amount + pos_cash_sales + cash_in - to_safe - spent
+    expected_cash = (float_amount + envelope_cash + pos_cash_sales + cash_in
+                     - to_safe - spent)
     cash_variance = counted_cash - expected_cash
     cash_status = variance_status(cash_variance, tolerance)
 
@@ -354,7 +382,7 @@ def compute_count(*, float_amount: int, counted_cash: int, to_safe: int, spent: 
     pos_tender_sum = pos_cash_sales + sum(t.pos for t in outs)
     pos_check = pos_grand_total - pos_tender_sum
 
-    cash_collected = counted_cash + to_safe + spent - cash_in - float_amount
+    cash_collected = counted_cash + to_safe + spent - cash_in - float_amount - envelope_cash
     total_collected = cash_collected + sum(t.net_actual for t in outs)
     grand_variance = total_collected - pos_grand_total
     grand_status = variance_status(grand_variance, tolerance)
@@ -388,8 +416,27 @@ def compute_count(*, float_amount: int, counted_cash: int, to_safe: int, spent: 
         grand_variance=grand_variance, grand_status=grand_status, bank_deposit=bank_deposit,
         change_fund_return=change_fund_return, non_cash_deposit=non_cash_deposit,
         total_deposit=total_deposit, mis_tender=mis_tender, offsetting=offsetting,
-        warnings=tuple(warnings),
+        warnings=tuple(warnings), envelope_cash=envelope_cash,
     )
+
+
+def compute_by_total(*, float_amount: int, counted_cash: int, to_safe: int, spent: int,
+                     cash_in: int, pos_grand_totals: Iterable[int],
+                     tenders: Sequence[TenderIn], tolerance: int,
+                     envelope_cash: int = 0) -> CountResult:
+    """A count checked against the POS grand total alone (one per POS, added
+    up). What wasn't collected as another payment type should be cash, so
+    each tender's POS figure is taken to be what was collected (any ``pos``
+    passed in is ignored) and the cash variance is the whole over/short.
+    No warnings: they're about the POS figures and deposit it doesn't have."""
+    grand = sum(_cents(g, "POS grand total") for g in pos_grand_totals)
+    matched = [replace(t, pos=_cents(t.actual, t.name) - _cents(t.tips, t.name)) for t in tenders]
+    result = compute_count(
+        float_amount=float_amount, counted_cash=counted_cash, to_safe=to_safe, spent=spent,
+        cash_in=cash_in, pos_cash_entered=grand - sum(t.pos for t in matched),
+        pos_grand_total=grand, tenders=matched, pos_cash_net_of_paid_outs=False,
+        tolerance=tolerance, mis_tender_threshold=0, envelope_cash=envelope_cash)
+    return replace(result, warnings=())
 
 
 # --- Shift change count ------------------------------------------------------

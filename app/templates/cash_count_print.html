@@ -95,7 +95,7 @@
         <tr><td>Cash</td><td class="num">{{ s.pos_cash_sales }}{% if s.pos_net %}<span class="muted"> ({{ s.pos_cash_entered }} + spent)</span>{% endif %}</td>
           <td class="num"></td><td class="num"></td><td class="num"></td>
           <td class="num {{ s.cash_status }}">{{ s.cash_variance }} <span class="tag">{{ s.cash_status }}</span></td><td></td></tr>
-        {% for t in s.tenders %}
+        {% for t in s.tenders if t.payment %}
         <tr><td>{{ t.name }}</td><td class="num">{{ t.pos }}</td><td class="num">{{ t.actual }}</td>
           <td class="num">{{ t.tips if t.includes_tips else "" }}</td><td class="num">{{ t.net }}</td>
           <td class="num {{ t.status }}">{{ t.variance }} <span class="tag">{{ t.status }}</span></td>
@@ -105,7 +105,10 @@
           <td class="num {{ s.grand_status }}">{{ s.grand_variance }} <span class="tag">{{ s.grand_status }}</span></td><td></td></tr>
       </tbody>
     </table>
-    <p class="muted">Expected cash {{ s.expected_cash }} = float {{ s.float }} + POS cash sales {{ s.pos_cash_sales }} + cash in {{ s.cash_in }} &minus; to safe {{ s.to_safe }} &minus; spent {{ s.spent }}.
+    {% for t in s.tenders if not t.payment and tender_items.get(t.id) %}
+    <p class="muted">{{ t.name }} (not a payment today): {{ t.actual }}. {% for ref, amt in tender_items[t.id] %}{{ ref or "—" }} {{ amt }}{% if not loop.last %}; {% endif %}{% endfor %}</p>
+    {% endfor %}
+    <p class="muted">Expected cash {{ s.expected_cash }} = float {{ s.float }}{% if sheet.snapshot.tenders|selectattr("role", "equalto", "used")|list %} + deposits for today, cash in {{ s.envelope_cash }}{% endif %} + POS cash sales {{ s.pos_cash_sales }} + cash in {{ s.cash_in }} &minus; to safe {{ s.to_safe }} &minus; spent {{ s.spent }}.
       POS check: {% if s.pos_check_ok %}payments add up to the grand total.{% else %}payments add up to {{ s.pos_tender_sum }}, {{ s.pos_check }} off the grand total.{% endif %}</p>
     {% for w in s.warnings %}<div class="warn">{{ w }}{% if s.mis_tender and w.startswith('The payment types') %}
       ({% for o in s.offsetting %}{{ o.name }} {{ o.variance }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}</div>{% endfor %}

@@ -1,0 +1,142 @@
+{#- One non-cash payment type on the count sheet: t, with the page's form and
+    view. An empty list is only its heading, with the Add button. On the
+    calculator, set tender_hint to say what goes in it, and tender_title when
+    it's a box of its own, with its name as the box's heading. -#}
+{% set tid = t.id|tojson %}
+{% set out = "view.summary.tenders.find(x => x.id === " ~ tid ~ ")" %}
+{% set per_term = t.per_terminal and not t.itemized %}
+{% set multi = "form.terminals.length > 1" %}
+{% set key = ("tender." ~ t.id ~ ".actual")|tojson %}
+<div class="py-2 first:pt-0 last:pb-0">
+  <div class="flex items-center justify-between gap-2">
+    <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <{{ "h2" if tender_title else "h3" }} class="{{ "text-base font-semibold text-slate-900" if tender_title else "text-sm font-medium text-slate-800" }}">{{ t.name }}{% if t.in_deposit and records %} <span class="text-xs font-normal text-emerald-700">(in the bank deposit)</span>{% endif %}
+        {% if records and t.is_payment %}<span class="block text-xs font-normal text-slate-500">POS <span class="tabular-nums" x-text='{{ out }}.pos'></span></span>{% endif %}</{{ "h2" if tender_title else "h3" }}>
+      {% if t.itemized %}
+      <button type="button" x-show="!readOnly()" @click='addItem({{ tid }})' data-tabstop
+              class="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-50" aria-label="Add a {{ t.name }} row">+ Add</button>
+      {% elif per_term %}
+      <button type="button" x-show="!readOnly() && form.terminals.length < maxTerminals" @click='addTerminal({{ tid }})' tabindex="-1"
+              class="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-50">+ Add terminal</button>
+      {% endif %}
+    </div>
+    {% if t.role == "used" and not records %}
+    {# Only the missing ones change anything. #}
+    <p class="whitespace-nowrap text-sm"><span class="text-slate-500">Missing</span> <span class="font-medium tabular-nums" x-text='{{ out }}.missing'></span></p>
+    {% elif t.itemized %}
+    <p class="text-sm font-medium tabular-nums" x-text='{{ out }}.actual'></p>
+    {% else %}
+    {% if per_term %}<p class="text-sm" x-show="{{ multi }}" x-cloak><span class="font-medium tabular-nums" x-text='{{ out }}.typed'></span></p>{% endif %}
+    <label class="flex items-center gap-2 text-xs text-slate-600" {% if per_term %}x-show="!({{ multi }})"{% endif %}>Actual{% if t.includes_tips %} (with tips){% endif %}
+      <input type="text" inputmode="decimal" autocomplete="off" x-model='form.tenders[{{ tid }}].actual' @input="changed()" :disabled="readOnly()"
+             class="h-8 w-28 text-sm {{ money_input }}" :class='err({{ key }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
+    </label>
+    {% endif %}
+  </div>
+  {% if tender_hint %}<p class="text-xs text-slate-500">{{ tender_hint }}</p>{% endif %}
+  {% if not t.itemized %}
+  <p x-show='err({{ key }})' x-cloak x-text='err({{ key }})' class="text-right text-xs text-red-700"></p>{% endif %}
+  {% if per_term %}
+  <div class="mt-1.5 space-y-1" x-show="{{ multi }}" x-cloak>
+    {% if t.includes_tips %}
+    <div class="flex justify-end gap-2 text-xs text-slate-500">
+      <span class="w-24 text-right">Batch total</span><span class="w-20 text-right">Tips in it</span>
+    </div>
+    {% endif %}
+    <template x-for="(x, k) in form.terminals" :key="x.id">
+      <div>
+        <div class="flex items-center justify-between gap-2" x-show='form.tenders[{{ tid }}].terminals[x.id]'>
+          <span class="flex items-center gap-1 text-sm text-slate-700"><span x-text="x.name"></span>
+            <button type="button" x-show="canRemoveTerminal(k)" @click="removeTerminal()" tabindex="-1"
+                    class="rounded px-1.5 text-lg leading-none text-slate-400 hover:bg-red-50 hover:text-red-700" :aria-label="'Remove ' + x.name">&times;</button></span>
+          <span class="flex items-center gap-2">
+            <template x-if='form.tenders[{{ tid }}].terminals[x.id]'>
+              <span class="flex items-center gap-2">
+                <input type="text" inputmode="decimal" autocomplete="off" x-model='form.tenders[{{ tid }}].terminals[x.id].actual' @input="changed()" :disabled="readOnly()"
+                       :aria-label='{{ (t.name ~ ", ")|tojson }} + x.name + ": batch total"' data-terminal="{{ t.id }}"
+                       class="h-8 w-24 text-sm {{ money_input }}" :class='err("tterm." + {{ tid }} + "." + x.id + ".actual") ? "border-red-500 bg-red-50" : "border-slate-300"'>
+                {% if t.includes_tips %}
+                <input type="text" inputmode="decimal" autocomplete="off" x-model='form.tenders[{{ tid }}].terminals[x.id].tips' @input="changed()" :disabled="readOnly()"
+                       :aria-label='{{ (t.name ~ ", ")|tojson }} + x.name + ": tips"'
+                       class="h-8 w-20 text-sm {{ money_input }}" :class='err("tterm." + {{ tid }} + "." + x.id + ".tips") ? "border-red-500 bg-red-50" : "border-slate-300"'>
+                {% endif %}
+              </span>
+            </template>
+          </span>
+        </div>
+        <p x-show='err("tterm." + {{ tid }} + "." + x.id + ".actual") || err("tterm." + {{ tid }} + "." + x.id + ".tips")' x-cloak
+           x-text='err("tterm." + {{ tid }} + "." + x.id + ".actual") || err("tterm." + {{ tid }} + "." + x.id + ".tips")' class="text-right text-xs text-red-700"></p>
+      </div>
+    </template>
+    {% if t.includes_tips %}
+    <p class="text-right text-xs text-slate-600">Tips <span class="tabular-nums" x-text='{{ out }}.tips'></span></p>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if not t.itemized %}
+  <p x-show='{{ out }}.taken_off' x-cloak class="mt-1 text-right text-xs text-slate-600">
+    <span x-text='{{ out }}.taken_off_label'></span> <span class="whitespace-nowrap tabular-nums" x-text='"−" + {{ out }}.taken_off'></span>,
+    leaves <span class="font-medium tabular-nums" x-text='{{ out }}.actual'></span></p>
+  {% endif %}
+  {% if t.itemized %}
+  {% set cards = card_tenders.get(t.id, []) %}
+  {% set says = row_choices.get(t.id, {}) %}
+  <div class="mt-1.5 space-y-1.5" x-show='form.tenders[{{ tid }}].items.length' x-cloak>
+    <template x-for='(it, i) in form.tenders[{{ tid }}].items' :key="it.id">
+      <div>
+        <div class="flex items-center gap-2">
+          <input type="text" autocomplete="off" x-model="it.ref" @input="changed()" :disabled="readOnly()" data-item-ref="{{ t.id }}"
+                 placeholder="# or name" aria-label="{{ t.name }} reference"
+                 class="h-8 min-w-0 flex-1 rounded-md border border-slate-300 px-2 text-sm disabled:bg-slate-50">
+          {% if says and (records or t.role == "used" or cards|length > 1) %}
+          <select x-model="it.paid_by" @change="changed()" :disabled="readOnly()" aria-label="{{ t.name }}: {{ 'cash in or missing' if t.role == 'used' else 'paid by' }}"
+                  class="h-8 w-24 rounded-md border border-slate-300 px-1 text-sm disabled:bg-slate-50">
+            {% for k, label in says.items() if k or records or t.role == "used" %}<option value="{{ k }}">{{ label }}</option>{% endfor %}
+          </select>
+          {% endif %}
+          <input type="text" inputmode="decimal" autocomplete="off" x-model="it.amount" @input="changed()" :disabled="readOnly()" aria-label="Amount"
+                 class="h-8 w-24 text-sm {{ money_input }}" :class='err("titem." + {{ tid }} + "." + it.id + ".amount") ? "border-red-500 bg-red-50" : "border-slate-300"'>
+          <button type="button" x-show="!readOnly()" @click='removeItem({{ tid }}, i)' tabindex="-1" class="rounded px-1.5 text-lg leading-none text-slate-400 hover:bg-red-50 hover:text-red-700" aria-label="Remove this row">&times;</button>
+        </div>
+        <p x-show='err("titem." + {{ tid }} + "." + it.id + ".amount")' x-text='err("titem." + {{ tid }} + "." + it.id + ".amount")' class="text-right text-xs text-red-700"></p>
+      </div>
+    </template>
+    {% if says and records %}
+    {% set card_names = cards|map(attribute="name")|join(" or ") %}
+    {% if t.role == "used" %}
+    <p class="text-xs text-slate-500">Paid earlier; the POS has the full price. Cash in: count it with the drawer. Missing: the envelope is empty, so less cash is expected.</p>
+    {% elif t.role == "taken" %}
+    <p class="text-xs text-slate-500">Not in the POS total. Cash: sealed in an envelope, so don't count it with the drawer. {{ card_names }}: it's in the batch totals, so it comes off them.</p>
+    {% else %}
+    <p class="text-xs text-slate-500">Paid in cash: sealed in an envelope right away, so it's never in the drawer. Paid by {{ card_names }}: it's in the batch totals, so it comes off them.</p>
+    {% endif %}
+    <div x-show='form.tenders[{{ tid }}].items.length' x-cloak class="rounded-lg bg-slate-50 px-2 py-1 text-xs text-slate-600">
+      <template x-for='p in {{ out }}.split' :key="p.name">
+        <div class="flex justify-between gap-2"><span x-text="p.name"></span><span class="tabular-nums" x-text="p.amount"></span></div>
+      </template>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if t.includes_tips and not per_term %}
+  {% set tkey = ("tender." ~ t.id ~ ".tips")|tojson %}
+  <div class="mt-1.5 flex items-center justify-between gap-2">
+    <p class="text-xs text-slate-600">Less tips <span class="font-medium tabular-nums" x-text='{{ out }}.net'></span></p>
+    <label class="flex items-center gap-2 text-xs text-slate-600">Tips included
+      <input type="text" inputmode="decimal" autocomplete="off" x-model='form.tenders[{{ tid }}].tips' @input="changed()" :disabled="readOnly()"
+             class="h-8 w-28 text-sm {{ money_input }}" :class='err({{ tkey }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
+    </label>
+  </div>
+  <p x-show='err({{ tkey }})' x-cloak x-text='err({{ tkey }})' class="text-right text-xs text-red-700"></p>
+  {% elif t.includes_tips %}
+  <div x-show="!({{ multi }})" class="mt-1.5 flex items-center justify-between gap-2">
+    {% set tkey = ("tender." ~ t.id ~ ".tips")|tojson %}
+    <p class="text-xs text-slate-600">Less tips <span class="font-medium tabular-nums" x-text='{{ out }}.net'></span></p>
+    <label class="flex items-center gap-2 text-xs text-slate-600">Tips included
+      <input type="text" inputmode="decimal" autocomplete="off" x-model='form.tenders[{{ tid }}].tips' @input="changed()" :disabled="readOnly()"
+             class="h-8 w-28 text-sm {{ money_input }}" :class='err({{ tkey }}) ? "border-red-500 bg-red-50" : "border-slate-300"'>
+    </label>
+  </div>
+  <p x-show="{{ multi }}" class="text-right text-xs text-slate-600">Less tips <span class="font-medium tabular-nums" x-text='{{ out }}.net'></span></p>
+  {% endif %}
+</div>

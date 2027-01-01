@@ -34,10 +34,12 @@ from typing import Iterable, Optional
 
 from . import audit, cash_calc as cc, changes, paths, repo, storage
 from .cash_models import (
-    BILL, COIN, DENOM_KINDS, DRAFT, ENTERED, FINAL, FROM_DEFAULT, FROM_FLOAT_SHEET, ROLL,
-    CashDay, CashierCount, CashSettings, CountSheet, CountSnapshot, Denomination, Drawer, FloatSheet,
-    FloatSnapshot, LineCategory, LineItem, LogEntry, ShiftCount, ShiftSnapshot, Tender,
+    BILL, COIN, DENOM_KINDS, DRAFT, ENTERED, FINAL, FROM_DEFAULT, FROM_FLOAT_SHEET,
+    MISSING, NOT_IN_POS, PAYMENT, ROLL, TENDER_ROLES, USED_DEPOSIT,
+    CalcSheet, CashDay, CashierCount, CashSettings, CountSheet, CountSnapshot, Denomination, Drawer,
+    FloatSheet, FloatSnapshot, LineCategory, LineItem, LogEntry, ShiftCount, ShiftSnapshot, Tender,
     TenderEntry, TenderItem, Terminal, TerminalAmount, default_settings,
+    upgrade_settings,
 )
 from .timeutil import now_local, to_iso
 
@@ -49,6 +51,7 @@ MAX_NAMES_KEPT = 100
 MAX_SHIFTS = 10         # shift change counts per drawer per business date
 MAX_TERMINALS = 10      # card terminals at one drawer
 MAX_TERMINAL_NAME = 40
+MAX_POS = 10            # POS grand totals added together in the calculator
 MAX_CASHIERS = 3        # cashiers sharing one drawer's count (the first plus 2 more)
 
 FLOAT_SOURCE_LABELS = {
@@ -94,7 +97,7 @@ def _now_iso() -> str:
 
 def load_settings() -> CashSettings:
     raw = storage.read_json(paths.cash_settings_file(), default=None)
-    return CashSettings(**raw) if raw else default_settings()
+    return CashSettings(**upgrade_settings(raw)) if raw else default_settings()
 
 
 def save_settings(settings: CashSettings) -> None:
@@ -171,10 +174,11 @@ def new_float_sheet(d: date, drawer: Drawer, settings: CashSettings) -> FloatShe
     )
 
 
-def new_count_sheet(d: date, drawer: Drawer, settings: CashSettings) -> CountSheet:
+def new_count_sheet(d: date, drawer: Drawer, settings: CashSettings,
+                    cls: type[CountSheet] = CountSheet) -> CountSheet:
     now = _now_iso()
     tenders = [t.model_copy() for t in settings.tenders if t.active]
-    return CountSheet(
+    return cls(
         drawer_id=drawer.id, business_date=d.isoformat(),
         snapshot=CountSnapshot(
             drawer_name=drawer.name, default_float=drawer.default_float,
@@ -190,6 +194,11 @@ def new_count_sheet(d: date, drawer: Drawer, settings: CashSettings) -> CountShe
         tenders={t.id: TenderEntry() for t in tenders},
         created_at=now, updated_at=now,
     )
+
+
+def new_calc_sheet(d: date, drawer: Drawer, settings: CashSettings) -> CalcSheet:
+    """A blank sheet for the calculator (keep_records off)."""
+    return new_count_sheet(d, drawer, settings, CalcSheet)
 
 
 def _float_total(fs: FloatSheet) -> int:
@@ -344,9 +353,11 @@ def closing_shift_result(sheet: CountSheet, shifts: list[ShiftCount]) -> Optiona
         return None
     last, snap = shifts[-1], sheet.snapshot
     totals = _items_totals(sheet.line_items, snap.categories)
-    # Another cashier's float joins the drawer in the last shift.
+    # Another cashier's float joins the drawer in the last shift, and so does
+    # the cash of the deposits for today: they're on the closing sheet only.
     return cc.compute_shift(
-        start_cash=_shift_counted(last) + sum(c.float_amount for c in sheet.cashiers),
+        start_cash=(_shift_counted(last) + sum(c.float_amount for c in sheet.cashiers)
+                    + envelope_cash(sheet)),
         counted_cash=sheet_counted(sheet),
         pos_cash_now=sheet.pos_cash, pos_cash_before=last.pos_cash,
         to_safe=totals[cc.TO_SAFE], spent=totals[cc.SPENT], cash_in=totals[cc.CASH_IN],
@@ -403,16 +414,29 @@ def tender_terminals(t: Tender, snap: CountSnapshot) -> list[Terminal]:
 
 def card_tenders(t: Tender, snap: CountSnapshot) -> list[Tender]:
     """The payment types a row of ``t`` can say it was paid with, when ``t``
-    has paid_by: the sheet's other tenders that aren't itemized (Interac)."""
-    if not (t.paid_by and t.itemized):
+    has paid_by: the sheet's other tenders that aren't itemized (Interac).
+    None for deposits for today: how they were paid doesn't matter by then,
+    only whether the cash is there (see row_choices)."""
+    if not (t.paid_by and t.itemized) or t.role == USED_DEPOSIT:
         return []
     return [c for c in snap.tenders if c.id != t.id and not c.itemized]
 
 
+def row_choices(t: Tender, snap: CountSnapshot) -> dict[str, str]:
+    """What each row of ``t`` can say about its money, {paid_by: label}: a
+    deposit for today has its cash in or missing, another tender with paid_by
+    was paid in cash or by card. Empty when rows don't say."""
+    if t.role == USED_DEPOSIT:
+        return {"": "Cash in", MISSING: "Missing"}
+    cards = card_tenders(t, snap)
+    return {"": "Cash", **{c.id: c.name for c in cards}} if cards else {}
+
+
 def card_rows(sheet: CountSheet) -> dict[str, int]:
-    """{card tender id: total of other tenders' rows paid with it}. A booking
-    deposit paid by Interac is in the Interac batch totals, but the POS has
-    it as a booking deposit, so it comes off the Interac actual amount."""
+    """{card tender id: total of other tenders' rows paid with it today}. A
+    booking deposit for another day, or a gift certificate sold, that was paid
+    by Interac is in the Interac batch totals, but it's no part of today's
+    sales, so it comes off the Interac actual amount."""
     snap = sheet.snapshot
     out: dict[str, int] = {}
     for t in snap.tenders:
@@ -422,6 +446,13 @@ def card_rows(sheet: CountSheet) -> dict[str, int]:
             if i.paid_by in cards:
                 out[i.paid_by] = out.get(i.paid_by, 0) + i.amount
     return out
+
+
+def envelope_cash(sheet: CountSheet) -> int:
+    """Cash that came out of deposit envelopes into the drawer: the deposits
+    for today that have their cash in. The others' envelopes were empty."""
+    return sum(i.amount for t in sheet.snapshot.tenders if t.role == USED_DEPOSIT
+               for i in (sheet.tenders.get(t.id) or TenderEntry()).items if not i.paid_by)
 
 
 def _tender_actual_tips(t: Tender, e: TenderEntry, snap: CountSnapshot) -> tuple[int, int]:
@@ -454,18 +485,25 @@ def count_result(sheet: CountSheet, shifts: Iterable[ShiftCount] = ()) -> cc.Cou
     taken_off = card_rows(sheet)
     tenders = []
     for t in snap.tenders:
+        if not t.is_payment:
+            continue        # not in the POS total: only card_rows counts
         e = sheet.tenders.get(t.id) or TenderEntry()
         actual, tips = _tender_actual_tips(t, e, snap)
         tenders.append(cc.TenderIn(id=t.id, name=t.name, pos=e.pos,
                                    actual=actual - taken_off.get(t.id, 0), tips=tips,
                                    in_deposit=t.in_deposit))
-    return cc.compute_count(
-        float_amount=sheet_float(sheet),
-        counted_cash=sheet_counted(sheet),
+    counted = dict(
+        float_amount=sheet_float(sheet), counted_cash=sheet_counted(sheet),
         to_safe=totals[cc.TO_SAFE], spent=totals[cc.SPENT], cash_in=totals[cc.CASH_IN],
+        tenders=tenders, tolerance=snap.tolerance, envelope_cash=envelope_cash(sheet),
+    )
+    if isinstance(sheet, CalcSheet):
+        return cc.compute_by_total(
+            pos_grand_totals=[sheet.pos_grand_total, *sheet.more_pos], **counted)
+    return cc.compute_count(
         pos_cash_entered=sheet.pos_cash, pos_grand_total=sheet.pos_grand_total,
-        tenders=tenders, pos_cash_net_of_paid_outs=snap.pos_cash_net_of_paid_outs,
-        tolerance=snap.tolerance, mis_tender_threshold=snap.mis_tender_threshold,
+        pos_cash_net_of_paid_outs=snap.pos_cash_net_of_paid_outs,
+        mis_tender_threshold=snap.mis_tender_threshold, **counted,
     )
 
 
@@ -542,7 +580,7 @@ def count_form(sheet: CountSheet) -> dict:
                           for x in tender_terminals(t, snap)
                           for a in [e.terminals.get(x.id) or TerminalAmount()]},
         }
-    return {
+    form = {
         "float": cc.plain_dollars(sheet.float_amount), "float_source": sheet.float_source,
         "counts": _counts_form(sheet.counts, snap.denominations),
         "cashiers": [{"id": c.id, "float": cc.plain_dollars(c.float_amount),
@@ -556,6 +594,72 @@ def count_form(sheet: CountSheet) -> dict:
         "counted_by": sheet.counted_by, "second_person": sheet.second_person,
         "notes": sheet.notes,
     }
+    if isinstance(sheet, CalcSheet):
+        # Only the grand total, with one more for each other POS.
+        del form["pos_cash"]
+        for entry in tenders.values():
+            del entry["pos"]
+        form["more_pos"] = [cc.input_dollars(p) for p in sheet.more_pos]
+    return form
+
+
+def card_sources(sheet: CountSheet) -> dict[str, list[tuple[str, int]]]:
+    """What card_rows takes off each card tender, by where it was typed in:
+    {card tender id: [(payment type's name, amount), ...]}."""
+    snap = sheet.snapshot
+    out: dict[str, list[tuple[str, int]]] = {}
+    for t in snap.tenders:
+        rows = (sheet.tenders.get(t.id) or TenderEntry()).items
+        for c in card_tenders(t, snap):
+            if amount := sum(i.amount for i in rows if i.paid_by == c.id):
+                out.setdefault(c.id, []).append((t.name, amount))
+    return out
+
+
+def calc_steps(sheet: CalcSheet, r: cc.CountResult) -> list[dict]:
+    """How the calculator gets from the float to the expected cash, as
+    display text: each amount added or taken off, and what it's made of.
+    The POS total and what was paid without cash are always there, the rest
+    only when there's something in them. An "under" part explains the one
+    above it, so it isn't added up with the others."""
+    snap, f = sheet.snapshot, cc.format_cad
+    used_ids = {t.id for t in snap.tenders if t.role == USED_DEPOSIT}
+    sources = card_sources(sheet)
+
+    def part(name: str, amount: str, under: bool = False) -> dict:
+        return {"name": name, "amount": amount, "under": under}
+
+    pos = [sheet.pos_grand_total, *sheet.more_pos]
+    paid, paid_parts = 0, []
+    for o in r.tenders:
+        if o.id in used_ids:
+            continue
+        paid += o.net_actual
+        paid_parts.append(part(o.name, f(o.net_actual)))
+        off = sources.get(o.id, [])
+        less = off + ([("tips", o.tips)] if o.tips else [])
+        if less:
+            paid_parts.append(part("Entered", f(o.actual + sum(a for _, a in off)), under=True))
+            paid_parts += [part(f"Less {name.lower()}", f"−{f(a)}", under=True) for name, a in less]
+    missing = sum(o.net_actual for o in r.tenders if o.id in used_ids) - r.envelope_cash
+
+    def line_parts(kind: str) -> list[dict]:
+        totals = [(c.name, sum(li.amount for li in sheet.line_items if li.category_id == c.id))
+                  for c in snap.categories if c.type == kind]
+        return [part(name, f(amount)) for name, amount in totals if amount]
+
+    steps = [
+        ("+", "POS total", r.pos_grand_total,
+         [part(f"POS {k}", f(p)) for k, p in enumerate(pos, 1)] if len(pos) > 1 else []),
+        ("−", "Paid without cash", paid, paid_parts),
+    ] + [s for s in (
+        ("−", "Missing deposits", missing, []),
+        ("+", "Cash in (from safe)", r.cash_in, line_parts(cc.CASH_IN)),
+        ("−", "To safe", r.to_safe, line_parts(cc.TO_SAFE)),
+        ("−", "Spent", r.spent, line_parts(cc.SPENT)),
+    ) if s[2]]
+    return [{"sign": sign, "name": name, "amount": f(amount), "parts": parts}
+            for sign, name, amount, parts in steps]
 
 
 def count_view(sheet: CountSheet, shifts: list[ShiftCount] = ()) -> dict:
@@ -567,31 +671,41 @@ def count_view(sheet: CountSheet, shifts: list[ShiftCount] = ()) -> dict:
     f = cc.format_cad
     taken_off = card_rows(sheet)
     names = {t.id: t.name for t in snap.tenders}
-    # Which payment types' rows were paid with each card tender.
-    sources: dict[str, list[str]] = {}
-    for t in snap.tenders:
-        for c in card_tenders(t, snap):
-            sources.setdefault(c.id, []).append(t.name.lower())
+    sources = card_sources(sheet)
     tenders = []
-    for t, out in zip(snap.tenders, r.tenders):
+    outs = {out.id: out for out in r.tenders}
+    for t in snap.tenders:
         e = sheet.tenders.get(t.id) or TenderEntry()
-        # A paid_by tender's rows by how they were paid: cash first.
-        split = []
+        # A paid_by tender's rows by what they say: cash first.
+        split, by = [], {}
         if t.paid_by and t.itemized:
-            cards = {c.id for c in card_tenders(t, snap)}
-            by: dict[str, int] = {}
+            choices = row_choices(t, snap)
             for i in e.items:
-                key = i.paid_by if i.paid_by in cards else ""
+                key = i.paid_by if i.paid_by in choices else ""
                 by[key] = by.get(key, 0) + i.amount
-            split = [{"name": "Cash, sealed envelopes", "amount": f(by.get("", 0))}] + [
-                {"name": f"By {names[k]}", "amount": f(v)} for k, v in by.items() if k]
+            used = t.role == USED_DEPOSIT
+            split = [{"name": "Cash in, counted in the drawer" if used else "Cash, sealed envelopes",
+                      "amount": f(by.get("", 0))}] + [
+                {"name": "Missing" if used else f"By {names[k]}", "amount": f(v)}
+                for k, v in by.items() if k]
+        out = outs.get(t.id)
+        if out is None:         # not a payment: only what was typed
+            total = f(_tender_actual_tips(t, e, snap)[0])
+            tenders.append({
+                "id": t.id, "name": t.name, "itemized": t.itemized, "includes_tips": False,
+                "payment": False, "pos": "", "actual": total, "tips": "", "net": total,
+                "variance": "", "status": "", "typed": total, "taken_off": "",
+                "taken_off_label": "", "split": split,
+            })
+            continue
         tenders.append({
             "id": t.id, "name": t.name, "itemized": t.itemized, "includes_tips": t.includes_tips,
+            "payment": True, "missing": f(by.get(MISSING, 0)),
             "pos": f(out.pos), "actual": f(out.actual), "tips": f(out.tips),
             "net": f(out.net_actual), "variance": signed(out.variance), "status": out.status,
             "typed": f(out.actual + taken_off.get(t.id, 0)),
             "taken_off": f(taken_off[t.id]) if taken_off.get(t.id) else "",
-            "taken_off_label": (f"Less {' and '.join(sources.get(t.id, []))} paid by {t.name}"
+            "taken_off_label": (f"Less {' and '.join(n.lower() for n, _ in sources[t.id])}"
                                 if taken_off.get(t.id) else ""),
             "split": split,
         })
@@ -605,6 +719,11 @@ def count_view(sheet: CountSheet, shifts: list[ShiftCount] = ()) -> dict:
         "variance": signed(non_cash_variance),
         "status": cc.variance_status(non_cash_variance, snap.tolerance),
     }
+    # The calculator shows deposits for today apart from today's payments
+    # (see calc_steps), and only the missing ones: one with its cash in is in
+    # the drawer count, so it comes and goes.
+    used = sum(o.net_actual for o in r.tenders
+               if any(t.id == o.id and t.role == USED_DEPOSIT for t in snap.tenders))
     # What goes in the deposit bag, when that's more than the cash.
     deposit_parts = []
     if any(out.in_deposit for out in r.tenders):
@@ -629,13 +748,16 @@ def count_view(sheet: CountSheet, shifts: list[ShiftCount] = ()) -> dict:
         "shift_items": _shift_item_rows(shifts),
         "shifts": shift_segments(sheet, shifts),
         "summary": {
-            "float": f(r.float_amount), "counted_cash": f(r.counted_cash),
+            "float": f(r.float_amount), "envelope_cash": f(r.envelope_cash),
+            "counted_cash": f(r.counted_cash),
             "to_safe": f(r.to_safe), "spent": f(r.spent), "cash_in": f(r.cash_in),
             "pos_cash_entered": f(r.pos_cash_entered), "pos_cash_sales": f(r.pos_cash_sales),
             "pos_net": snap.pos_cash_net_of_paid_outs,
             "expected_cash": f(r.expected_cash),
             "cash_variance": signed(r.cash_variance), "cash_status": r.cash_status,
             "tenders": tenders, "non_cash": non_cash,
+            "paid_today": f(sum(o.net_actual for o in r.tenders) - used),
+            "steps": calc_steps(sheet, r) if isinstance(sheet, CalcSheet) else [],
             "pos_tender_sum": f(r.pos_tender_sum), "pos_grand_total": f(r.pos_grand_total),
             "pos_check": signed(r.pos_check), "pos_check_ok": r.pos_check == 0,
             "cash_collected": f(r.cash_collected), "total_collected": f(r.total_collected),
@@ -801,9 +923,14 @@ def apply_count_form(sheet: CountSheet, form: dict, auto_float: tuple[int, str])
     sheet.line_items = _read_line_items(rd, form.get("line_items"), sheet.line_items,
                                         snap.categories)
 
-    sheet.pos_cash = rd.money("pos_cash", form.get("pos_cash"), sheet.pos_cash)
+    by_total = isinstance(sheet, CalcSheet)     # only the POS grand total is typed
     sheet.pos_grand_total = rd.money("pos_grand_total", form.get("pos_grand_total"),
                                      sheet.pos_grand_total)
+    if by_total:
+        sheet.more_pos = [rd.money(f"more_pos.{k}", raw, 0)
+                          for k, raw in enumerate(_list(form.get("more_pos"))[:MAX_POS - 1])]
+    else:
+        sheet.pos_cash = rd.money("pos_cash", form.get("pos_cash"), sheet.pos_cash)
 
     # Terminals added (or taken back off) on this sheet. Only the count
     # comes from the form; the names are the sheet's own or "Terminal N".
@@ -818,21 +945,24 @@ def apply_count_form(sheet: CountSheet, form: dict, auto_float: tuple[int, str])
     for t in snap.tenders:
         raw = _dict(raw_tenders.get(t.id))
         e = sheet.tenders.get(t.id) or TenderEntry()
-        e.pos = rd.money(f"tender.{t.id}.pos", raw.get("pos"), e.pos)
+        if not by_total and t.is_payment:
+            e.pos = rd.money(f"tender.{t.id}.pos", raw.get("pos"), e.pos)
         if t.itemized:
             old_rows = {i.id: i for i in e.items}
-            cards = {c.id for c in card_tenders(t, snap)}
+            choices = row_choices(t, snap)
             rows = []
             for item in _list(raw.get("items"))[:MAX_ROWS]:
                 item = _dict(item)
                 iid = _clean_id(item.get("id"))
                 prev = old_rows.get(iid)
                 paid_by = str(item.get("paid_by") or "")
+                if t.role == USED_DEPOSIT and paid_by:
+                    paid_by = MISSING
                 rows.append(TenderItem(
                     id=iid, ref=_text(item.get("ref"), MAX_REF),
                     amount=rd.money(f"titem.{t.id}.{iid}.amount", item.get("amount"),
                                     prev.amount if prev else 0),
-                    paid_by=paid_by if paid_by in cards else "",
+                    paid_by=paid_by if paid_by in choices else "",
                 ))
             e.items = rows
             if t.includes_tips:
@@ -860,7 +990,7 @@ def apply_count_form(sheet: CountSheet, form: dict, auto_float: tuple[int, str])
     return rd.errors
 
 
-def calc_count(d: date, drawer_id: str, form: dict) -> tuple[CountSheet, dict[str, str]]:
+def calc_count(d: date, drawer_id: str, form: dict) -> tuple[CalcSheet, dict[str, str]]:
     """The calculator (keep_records off): a fresh count sheet from the
     current settings with the typed form on it, worked out and never
     written anywhere. The float is the drawer's default unless typed."""
@@ -868,7 +998,7 @@ def calc_count(d: date, drawer_id: str, form: dict) -> tuple[CountSheet, dict[st
     drawer = drawer_by_id(settings, drawer_id)
     if drawer is None or not drawer.active:
         raise CashError("That drawer isn't set up. Reload the page.")
-    sheet = new_count_sheet(d, drawer, settings)
+    sheet = new_calc_sheet(d, drawer, settings)
     errors = apply_count_form(sheet, form, (drawer.default_float, FROM_DEFAULT))
     return sheet, errors
 
@@ -932,10 +1062,11 @@ def _fields(sheet: CountSheet) -> dict[str, tuple[str, str]]:
     out["pos_grand_total"] = ("POS grand total", f(sheet.pos_grand_total))
     for t in snap.tenders:
         e = sheet.tenders.get(t.id) or TenderEntry()
-        out[f"tender.{t.id}.pos"] = (f"{t.name}: POS", f(e.pos))
+        if t.is_payment:
+            out[f"tender.{t.id}.pos"] = (f"{t.name}: POS", f(e.pos))
         terms = tender_terminals(t, snap)
         if t.itemized:
-            paid = {"": "cash", **{c.id: c.name for c in card_tenders(t, snap)}}
+            paid = row_choices(t, snap) or {"": "Cash"}
             for i in e.items:
                 how = paid.get(i.paid_by, "") if t.paid_by else ""
                 out[f"titem.{t.id}.{i.id}"] = (f"{t.name}: item",
@@ -1501,7 +1632,8 @@ def daily_summary(d: date) -> dict:
     names: dict[str, str] = {}
     for c in counted:
         for t in c["sheet"].snapshot.tenders:
-            names.setdefault(t.id, t.name)
+            if t.is_payment:
+                names.setdefault(t.id, t.name)
     tender_ids = sorted(names, key=lambda tid: (order.get(tid, len(order)), names[tid].lower()))
 
     def row(label, getter, kind="money", strong=False):
@@ -1522,6 +1654,8 @@ def daily_summary(d: date) -> dict:
     sections = [
         ("Cash", [
             row("Float", lambda c: c["result"].float_amount),
+            *([row("Deposits for today, cash in", lambda c: c["result"].envelope_cash)]
+              if any(c["result"].envelope_cash for c in counted) else []),
             row("Counted cash", lambda c: c["result"].counted_cash),
             row("To safe (drops)", lambda c: c["result"].to_safe),
             row("Spent (payouts)", lambda c: c["result"].spent),
@@ -1775,7 +1909,12 @@ def settings_from_form(data: dict, current: CashSettings) -> tuple[Optional[Cash
                    itemized=bool(raw.get("itemized")), includes_tips=bool(raw.get("includes_tips")),
                    per_terminal=bool(raw.get("per_terminal")),
                    in_deposit=bool(raw.get("in_deposit")), paid_by=bool(raw.get("paid_by")),
+                   role=raw.get("role") if raw.get("role") in TENDER_ROLES else PAYMENT,
                    active=bool(raw.get("active", True)))
+        if t.role != PAYMENT and not t.itemized:
+            errors[f"tenders.{i}.role"] = "Only itemized types can be this"
+        if t.role != PAYMENT:
+            t.paid_by = t.itemized      # their rows always say where the money is
         if t.itemized and t.per_terminal:
             errors[f"tenders.{i}.per_terminal"] = "Itemized or per terminal, not both"
         if t.paid_by and not t.itemized:
@@ -1843,7 +1982,7 @@ def settings_form(settings: CashSettings) -> dict:
                      "active": d.active, "saved": True} for d in settings.drawers],
         "tenders": [{"id": t.id, "name": t.name, "itemized": t.itemized,
                      "includes_tips": t.includes_tips, "per_terminal": t.per_terminal,
-                     "in_deposit": t.in_deposit, "paid_by": t.paid_by,
+                     "in_deposit": t.in_deposit, "paid_by": t.paid_by, "role": t.role,
                      "active": t.active, "saved": True}
                     for t in settings.tenders],
         "categories": [{"id": c.id, "name": c.name, "type": c.type, "active": c.active,
@@ -1881,11 +2020,19 @@ names.json            names typed on earlier sheets (for suggestions).
                       terminals than the drawer starts with). Cheques go in
                       the bank deposit ("in_deposit"); "bank_deposit" in a
                       summary is the cash and "total_deposit" includes them.
-                      A booking deposit row's "paid_by" is "" when it was
-                      paid in cash (sealed in an envelope, never in the
-                      drawer) or the payment type it was paid with
-                      ("interac"); a card row is taken off that payment
-                      type's actual amount, as it's in the batch totals.
+                      A payment type's "role" is "" for a payment towards
+                      the day's sales, "used" for booking deposits from an
+                      earlier day used that day (also payments) and "taken"
+                      for money taken that day that isn't in the POS total:
+                      booking deposits for another day and gift certificates
+                      sold. A row's "paid_by" is "" when it was paid in cash
+                      or the payment type it was paid with ("interac").
+                      Taken: cash is sealed in an
+                      envelope and never in the drawer, and a card row comes
+                      off that payment type's actual amount, as it's in the
+                      batch totals. Used: the envelope's cash is in the
+                      drawer with the float ("envelope_cash" in a summary),
+                      or "paid_by" is "missing" and the envelope was empty.
                       "cashiers" are any cashiers after the first sharing
                       the drawer (a drawer with "extra_cashiers"), each with
                       a "float_amount" and "counts"; their cash and floats

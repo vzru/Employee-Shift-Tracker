@@ -17,7 +17,7 @@ import pytest
 from app import backup, cash, cash_backup, storage
 from app.cash_models import FINAL
 
-from tests.test_cash import booking_by_interac_form, bowling_form, example_a_form
+from tests.test_cash import bowling_form, example_a_form, new_deposits_form
 from tests.test_manager import MANAGER_PASSWORD, _login, _write_admin
 
 D = "2026-12-04"
@@ -129,16 +129,25 @@ class TestOpenPages:
 
     def test_booking_deposits_say_how_they_were_paid(self, client):
         page = client.get(f"/cash/count?date={D}&drawer=bowling").text
-        assert 'aria-label="Booking deposits: paid by"' in page
+        assert 'aria-label="Deposits for today: cash in or missing"' in page
+        assert 'aria-label="Deposits for another day: paid by"' in page
         assert '<option value="interac">Interac</option>' in page
-        assert 'aria-label="Gift certificates: paid by"' not in page
-        out = save(client, booking_by_interac_form(), drawer="bowling").json()
+        assert 'aria-label="Gift certificates used: paid by"' not in page
+        assert 'aria-label="Gift certificates sold: paid by"' in page
+        # Money that isn't a payment today has its own card and no POS figure.
+        assert page.index("Total non-cash") < page.index("Also taken today") < page.index(
+            'aria-label="Add a Deposits for another day row"')
+        assert "POS Deposits for today" in page
+        assert "POS Deposits for another day" not in page
+        out = save(client, new_deposits_form(), drawer="bowling").json()
         assert out["errors"] == {}
         assert out["view"]["summary"]["grand_variance"] == "$0.00"
-        save(client, booking_by_interac_form(), rev=out["rev"], drawer="bowling",
+        save(client, new_deposits_form(), rev=out["rev"], drawer="bowling",
              url="/cash/count/finalize")
         printed = client.get(f"/cash/count/print?date={D}&drawer=bowling").text
-        assert "Smith party (cash) $100.00" in printed and "Jones (by Interac) $50.00" in printed
+        assert "Smith party (missing) $100.00" in printed
+        assert "Deposits for another day (not a payment today): $110.00" in printed
+        assert "Jones (by Interac) $50.00; Brown (cash) $60.00" in printed
 
     def test_second_cashier_at_bowling(self, client):
         page = client.get(f"/cash/count?date={D}&drawer=bowling").text
@@ -172,6 +181,17 @@ class TestOpenPages:
         r = client.post("/cash/count/save", content=b"not json",
                         headers={"content-type": "application/json"})
         assert r.status_code == 400
+
+
+class TestScriptsAndStyles:
+    def test_the_browser_asks_if_they_changed(self, client):
+        """Or it would use the old ones with the new pages after an update."""
+        for url in ("/static/js/cash.js", "/static/css/tailwind.css"):
+            r = client.get(url)
+            assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", url
+            again = client.get(url, headers={"If-None-Match": r.headers["etag"]})
+            assert again.status_code == 304 and again.headers["cache-control"] == "no-cache", url
+        assert "cache-control" not in client.get("/cash/count").headers
 
 
 class TestSignedInPages:
@@ -478,7 +498,62 @@ class TestCalculator:
         for gone in ("Counted by", "Finalize", "Float sheets", "History", "Daily summary",
                      "Backups", "+ Shift change count", "Credit card"):
             assert gone not in page
-        assert "Total non-cash" in page
+
+    def test_the_focus_is_the_over_short(self, client):
+        page = client.get("/cash/count?drawer=bowling").text
+        assert page.index("Over/short") < page.index("Expected cash") < page.index("Counted cash</dt>")
+        assert (page.index("How expected cash is worked out") < page.index("= Expected cash")
+                < page.index("What was counted") < page.index("= Counted cash"))
+        # All the cash is collected and a new float is made up each time.
+        for gone in ("Bank deposit", "Return to change fund", "in the bank deposit"):
+            assert gone not in page
+
+    def test_booking_deposits(self, client):
+        page = client.get("/cash/count?drawer=bowling").text
+        assert (page.index("Add a Deposits for today row")
+                < page.index("Taken today, not in the POS")
+                < page.index("Add a Deposits for another day row")
+                < page.index("Add a Gift certificates sold row"))
+        # An envelope for today has its cash or it doesn't, however it was paid.
+        assert ('<option value="">Cash in</option><option value="missing">Missing</option>') in page
+        assert "Only ones paid by Interac; they come off the Interac total." in page
+        assert '"paidBy": {"booking_new": "interac", "gift_sold": "interac"}' in page
+        for gone in (": paid by", "Also taken today", 'value="">Cash<', "Party is",
+                     "Already in the POS total"):
+            assert gone not in page
+
+    def test_deposits_for_today_need_no_card_type(self, client):
+        s = cash.load_settings()
+        s.tenders[0].active = False
+        cash.save_settings(s)
+        page = client.get("/cash/count?drawer=bowling").text
+        assert "Add a Deposits for today row" in page
+        assert "Add a Deposits for another day row" not in page
+        assert "Taken today, not in the POS" not in page
+
+    def test_the_pos_section_is_only_the_grand_total(self, client):
+        page = client.get("/cash/count?drawer=bar1").text
+        assert 'name="pos_grand_total"' in page and "+ Add POS" in page and '"maxPos": 10' in page
+        for gone in ("POS figures", "POS cash total", "POS Interac", "POS check",
+                     "POS payments add up to", 'name="pos_cash"'):
+            assert gone not in page
+
+    def test_records_on_has_every_pos_figure(self, client):
+        s = cash.load_settings()
+        s.keep_records = True
+        cash.save_settings(s)
+        page = client.get(f"/cash/count?date={D}&drawer=bar1").text
+        for there in ("POS figures", "POS cash total", "POS Interac", "POS check"):
+            assert there in page
+        assert "+ Add POS" not in page and "Bank deposit" in page
+
+    def test_calc_with_more_pos(self, client):
+        form = example_a_form(pos_grand_total="2000", more_pos=["500", "300"])
+        out = client.post("/cash/count/calc", json={"date": D, "drawer": "bar1",
+                                                    "form": form}).json()
+        s = out["view"]["summary"]
+        assert (s["pos_grand_total"], s["cash_variance"], s["cash_status"]) == (
+            "$2,800.00", "+$25.50", "Over")
 
     @pytest.mark.parametrize("url", [
         "/cash/float", "/cash/summary", "/cash/history", "/cash/history.csv", "/cash/backups",
@@ -516,15 +591,15 @@ class TestCalculator:
             "t1": {"actual": "1000"}, "t2": {"actual": "800.50"}}}
         out = client.post("/cash/count/calc", json={"date": D, "drawer": "bar1",
                                                     "form": form}).json()
-        interac = out["view"]["summary"]["tenders"][0]
-        assert (interac["actual"], interac["variance"]) == ("$1,800.50", "-$50.00")
+        s = out["view"]["summary"]
+        assert (s["tenders"][0]["actual"], s["cash_variance"]) == ("$1,800.50", "-$50.00")
 
     def test_calc_errors(self, client):
         bad = client.post("/cash/count/calc", json={"date": D, "drawer": "nope", "form": {}})
         assert bad.status_code == 400
         out = client.post("/cash/count/calc", json={
-            "date": D, "drawer": "bar1", "form": example_a_form(pos_cash="x")}).json()
-        assert out["errors"] == {"pos_cash": "Enter an amount, like 12.50"}
+            "date": D, "drawer": "bar1", "form": example_a_form(pos_grand_total="x")}).json()
+        assert out["errors"] == {"pos_grand_total": "Enter an amount, like 12.50"}
 
     def test_admin_turns_records_back_on(self, admin_client):
         page = admin_client.get("/admin/settings/cash").text

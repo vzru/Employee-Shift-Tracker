@@ -27,7 +27,9 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import JSONResponse, Response
 
 from .. import audit, cash, cash_backup, cash_calc as cc, paths, security
-from ..cash_models import ENTERED, FINAL, CashDay, TenderEntry, TerminalAmount
+from ..cash_models import (
+    ENTERED, FINAL, USED_DEPOSIT, CashDay, TenderEntry, TerminalAmount,
+)
 from ..deps import _RedirectException, redirect, require_admin, templates
 
 router = APIRouter()
@@ -296,6 +298,7 @@ def count_page(request: Request, drawer: str = "", err: str | None = None):
         "groups": cash.denomination_groups(snap.denominations),
         "categories": snap.categories, "tenders": snap.tenders,
         "card_tenders": {t.id: cash.card_tenders(t, snap) for t in snap.tenders},
+        "row_choices": {t.id: cash.row_choices(t, snap) for t in snap.tenders},
         "line_types": [(t, cc.LINE_TYPE_LABELS[t]) for t in cc.LINE_TYPES],
         "names": cash.name_suggestions(), "log": _log_rows(sheet),
         "pos_net_note": snap.pos_cash_net_of_paid_outs,
@@ -318,7 +321,7 @@ def _terminal_cfg(snap, drawer_obj) -> dict:
     return {
         "maxCashiers": cash.MAX_CASHIERS, "defaultFloat": cc.plain_dollars(snap.default_float),
         "perTerminal": [t.id for t in snap.tenders if t.per_terminal and not t.itemized],
-        "maxTerminals": cash.MAX_TERMINALS,
+        "maxTerminals": cash.MAX_TERMINALS, "maxPos": cash.MAX_POS,
         "baseTerminals": len(drawer_obj.terminals) if drawer_obj is not None else 0,
     }
 
@@ -332,7 +335,7 @@ def _calc_page(request: Request, settings, d: date, drawer: str):
         return templates.TemplateResponse(request, "cash_missing.html", {
             **ctx, "what": "count sheet", "d": d}, status_code=404)
     did, name, _, drawer_obj = picked
-    sheet = cash.new_count_sheet(d, drawer_obj, settings)
+    sheet = cash.new_calc_sheet(d, drawer_obj, settings)
     snap = sheet.snapshot
     tabs = [{**t, "status": ""} for t in _tabs(settings, CashDay(), d, "count")]
     return templates.TemplateResponse(request, "cash_count.html", {
@@ -342,14 +345,18 @@ def _calc_page(request: Request, settings, d: date, drawer: str):
         "groups": cash.denomination_groups(snap.denominations),
         "categories": snap.categories, "tenders": snap.tenders,
         "card_tenders": {t.id: cash.card_tenders(t, snap) for t in snap.tenders},
+        "row_choices": {t.id: cash.row_choices(t, snap) for t in snap.tenders},
         "line_types": [(t, cc.LINE_TYPE_LABELS[t]) for t in cc.LINE_TYPES],
-        "names": [], "log": [], "pos_net_note": snap.pos_cash_net_of_paid_outs,
+        "names": [], "log": [],
         "cfg": {
             "date": d.isoformat(), "drawer": did, "rev": 0, "final": False, "calcOnly": True,
             "form": cash.count_form(sheet), "view": cash.count_view(sheet),
             "categories": [{"id": c.id, "name": c.name, "type": c.type} for c in snap.categories],
             "lineTypes": {t: cc.LINE_TYPE_LABELS[t] for t in cc.LINE_TYPES},
             "saveUrl": "/cash/count/calc", "pageUrl": "/cash/count",
+            # Its deposits for another day are only the ones paid by card.
+            "paidBy": {t.id: cards[0].id for t in snap.tenders
+                       if (cards := cash.card_tenders(t, snap))},
             "loginUrl": ctx["login_url"], "signedIn": bool(_role(request)),
             **_terminal_cfg(snap, drawer_obj),
         },
@@ -483,10 +490,10 @@ def _tender_items(sheet) -> dict[str, list[tuple[str, str]]]:
     for t in sheet.snapshot.tenders:
         e = sheet.tenders.get(t.id) or TenderEntry()
         if t.itemized:
-            paid = {c.id: c.name for c in cash.card_tenders(t, sheet.snapshot)}
-            out[t.id] = [(i.ref + (f" (by {paid[i.paid_by]})" if i.paid_by in paid
-                                   else " (cash)" if paid else ""), cc.format_cad(i.amount))
-                         for i in e.items]
+            said = {k: (f"by {label}" if k and t.role != USED_DEPOSIT else label.lower())
+                    for k, label in cash.row_choices(t, sheet.snapshot).items()}
+            out[t.id] = [(i.ref + (f" ({said[i.paid_by]})" if i.paid_by in said else ""),
+                          cc.format_cad(i.amount)) for i in e.items]
         elif terms := cash.tender_terminals(t, sheet.snapshot):
             out[t.id] = [(x.name, cc.format_cad((e.terminals.get(x.id) or TerminalAmount()).actual))
                          for x in terms]

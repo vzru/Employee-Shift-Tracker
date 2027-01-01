@@ -1,0 +1,124 @@
+{#- The calculator's middle and right columns (records off). Only what the
+    over/short needs: the POS totals, what was paid without cash, and booking
+    deposits. No bank deposit: all the cash is collected. -#}
+{% set tips = tenders|selectattr("includes_tips")|list %}
+<div class="space-y-4">
+  <section class="{{ card }}" aria-labelledby="pos-h">
+    <div class="flex items-center justify-between gap-2">
+      <h2 id="pos-h" class="text-base font-semibold text-slate-900">POS total</h2>
+      <button type="button" x-show="canAddPos()" @click="addPos()" tabindex="-1"
+              class="rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-50">+ Add POS</button>
+    </div>
+    <div class="mt-2 space-y-1.5">
+      <div>
+        <div class="flex items-center justify-between gap-2">
+          <label for="pos-1" class="text-sm text-slate-700" x-text="form.more_pos.length ? 'POS 1' : 'Grand total'">Grand total</label>
+          <input id="pos-1" type="text" inputmode="decimal" autocomplete="off" name="pos_grand_total" x-model="form.pos_grand_total" @input="changed()"
+                 class="h-8 w-28 text-sm {{ money_input }}" :class="err('pos_grand_total') ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+        </div>
+        <p x-show="err('pos_grand_total')" x-cloak x-text="err('pos_grand_total')" class="text-right text-xs text-red-700"></p>
+      </div>
+      <template x-for="(p, k) in form.more_pos" :key="k">
+        <div>
+          <div class="flex items-center justify-between gap-2">
+            <span class="flex items-center gap-1 text-sm text-slate-700"><label :for="'pos-' + (k + 2)" x-text="'POS ' + (k + 2)"></label>
+              <button type="button" @click="removePos(k)" tabindex="-1" :aria-label="'Remove POS ' + (k + 2)"
+                      class="rounded px-1.5 text-lg leading-none text-slate-400 hover:bg-red-50 hover:text-red-700">&times;</button></span>
+            <input :id="'pos-' + (k + 2)" type="text" inputmode="decimal" autocomplete="off" data-more-pos x-model="form.more_pos[k]" @input="changed()"
+                   class="h-8 w-28 text-sm {{ money_input }}" :class="err('more_pos.' + k) ? 'border-red-500 bg-red-50' : 'border-slate-300'">
+          </div>
+          <p x-show="err('more_pos.' + k)" x-text="err('more_pos.' + k)" class="text-right text-xs text-red-700"></p>
+        </div>
+      </template>
+      <div x-show="form.more_pos.length" x-cloak class="flex justify-between border-t border-slate-200 pt-1 text-sm">
+        <span class="font-medium text-slate-700">All POS</span><span class="font-semibold tabular-nums" x-text="view.summary.pos_grand_total"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="{{ card }}" aria-labelledby="actual-h">
+    <h2 id="actual-h" class="text-base font-semibold text-slate-900">Paid without cash</h2>
+    <p class="text-xs text-slate-500">Card batch totals, cheques and gift certificates.</p>
+    <div class="mt-2 divide-y divide-slate-100">
+      {% for t in tenders if t.role == "" %}{% include "_cash_tender.html" %}
+      {% endfor %}
+    </div>
+    <div class="mt-2 flex items-center justify-between gap-2 border-t-2 border-slate-200 pt-2">
+      <h3 class="text-sm font-semibold text-slate-900">Total{% if tips %} <span class="text-xs font-normal text-slate-500">(less tips)</span>{% endif %}</h3>
+      <p class="font-semibold tabular-nums" x-text="view.summary.paid_today"></p>
+    </div>
+  </section>
+
+  {% for t in tenders if t.role == "used" %}
+  <section class="{{ card }}" aria-label="{{ t.name }}">
+    {% with tender_title = True, tender_hint = "Cash in: count it with the drawer. Missing: the envelope is empty, so less cash is expected." %}{% include "_cash_tender.html" %}{% endwith %}
+  </section>
+  {% endfor %}
+
+  {# Deposits for another day and gift certificates sold. Only a card payment
+     changes anything, so without a card type there's nothing to enter. #}
+  {% set new = [] %}
+  {% for t in tenders if t.role == "taken" and card_tenders[t.id] %}{% set _ = new.append(t) %}{% endfor %}
+  {% if new %}
+  {% set cards = card_tenders[new[0].id]|map(attribute="name")|join(" or ") %}
+  <section class="{{ card }}" aria-labelledby="new-h">
+    <h2 id="new-h" class="text-base font-semibold text-slate-900">Taken today, not in the POS</h2>
+    <p class="text-xs text-slate-500">Only ones paid by {{ cards }}; they come off the {{ cards }} total. Cash stays in its envelope, not counted.</p>
+    <div class="mt-2 divide-y divide-slate-100">
+      {% for t in new %}{% include "_cash_tender.html" %}
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+
+<aside class="md:col-span-2 lg:sticky lg:top-4 lg:col-span-1" aria-labelledby="summary-h">
+  <div class="{{ card }} lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+    <h2 id="summary-h" class="sr-only">Summary</h2>
+    <div class="rounded-lg border-2 p-4" :class="resultBox()" data-result>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-base font-semibold text-slate-900">Over/short</span>
+        <span x-show="ready()" x-cloak class="rounded px-2 py-0.5 text-sm font-semibold ring-1" :class="badge(view.summary.cash_status)" x-text="view.summary.cash_status"></span>
+      </div>
+      <p x-show="ready()" x-cloak class="mt-1 text-3xl font-bold tabular-nums text-slate-900" x-text="view.summary.cash_variance"></p>
+      <p x-show="!ready()" class="mt-1 text-sm text-slate-500">Enter the cash count and the POS total.</p>
+      <dl class="mt-3 space-y-1 border-t border-slate-200 pt-3">
+        <div class="flex items-baseline justify-between"><dt class="text-slate-700">Expected cash</dt><dd class="text-xl font-semibold tabular-nums" x-text="view.summary.expected_cash"></dd></div>
+        <div class="flex items-baseline justify-between"><dt class="text-slate-700">Counted cash</dt><dd class="text-xl font-semibold tabular-nums" x-text="view.summary.counted_cash"></dd></div>
+      </dl>
+    </div>
+
+    <h3 class="mt-4 text-sm font-semibold text-slate-900">How expected cash is worked out</h3>
+    {% include "_cash_float_box.html" %}
+    <div class="mt-2 space-y-2 text-sm" data-steps>
+      <template x-for="s in view.summary.steps" :key="s.name">
+        <div>
+          <div class="flex justify-between gap-2 text-slate-800"><span x-text="s.sign + ' ' + s.name"></span><span class="tabular-nums" x-text="s.amount"></span></div>
+          <template x-for="(p, k) in s.parts" :key="k">
+            <div class="flex justify-between gap-2 text-xs" :class="p.under ? 'pl-8 pr-4 text-slate-500' : 'pl-4 pr-4 text-slate-600'"><span x-text="p.name"></span><span class="tabular-nums" x-text="p.amount"></span></div>
+          </template>
+        </div>
+      </template>
+      <div class="flex justify-between border-t border-slate-200 pt-1 font-semibold text-slate-900"><span>= Expected cash</span><span class="tabular-nums" x-text="view.summary.expected_cash"></span></div>
+    </div>
+
+    <h3 class="mt-4 text-sm font-semibold text-slate-900">What was counted</h3>
+    <div class="mt-1 space-y-1 text-sm" data-counted>
+      {% for g in groups %}
+      <div class="flex justify-between gap-2 text-slate-800"><span>{{ g.title }}</span><span class="tabular-nums" x-text='view.group_totals[{{ g.kind|tojson }}]'></span></div>
+      {% endfor %}
+      <div class="flex justify-between border-t border-slate-200 pt-1 font-semibold text-slate-900"><span>= Counted cash</span><span class="tabular-nums" x-text="view.summary.counted_cash"></span></div>
+      <p x-show="view.summary.envelope_cash !== '$0.00'" x-cloak class="text-xs text-slate-500">This should include <span class="tabular-nums" x-text="view.summary.envelope_cash"></span> from the envelopes of deposits for today marked Cash in.</p>
+    </div>
+
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+      <p class="text-xs text-slate-500">Nothing is saved.</p>
+      <button type="button" x-show="!clearAsk" @click="clearAsk = true" class="rounded-lg border border-slate-300 bg-white px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-50">Clear the sheet…</button>
+      <span x-show="clearAsk" x-cloak class="flex flex-wrap items-center gap-2 text-sm">
+        <span class="text-slate-700">Clear everything typed here?</span>
+        <button type="button" @click="clearSheet()" class="rounded-lg bg-red-600 px-3 py-1 font-medium text-white hover:bg-red-500">Clear it</button>
+        <button type="button" @click="clearAsk = false" class="rounded-lg border border-slate-300 px-3 py-1 hover:bg-slate-50">Keep it</button>
+      </span>
+    </div>
+  </div>
+</aside>

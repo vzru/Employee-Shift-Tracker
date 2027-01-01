@@ -371,6 +371,66 @@ class TestDeposit:
         assert (r.total_deposit, r.tenders[0].variance, r.tenders[0].status) == (10000, -2000, cc.SHORT)
 
 
+class TestByTotal:
+    """The calculator: only the POS grand total, from one POS or two."""
+
+    def run(self, *totals, counted=60500, tolerance=0, tenders=None, to_safe=40000, spent=4500):
+        return cc.compute_by_total(
+            float_amount=20000, counted_cash=counted, to_safe=to_safe, spent=spent, cash_in=0,
+            pos_grand_totals=totals, tolerance=tolerance,
+            tenders=tenders if tenders is not None else [
+                cc.TenderIn("interac", "Interac", pos=0, actual=185050),
+                cc.TenderIn("gift", "Gift", pos=0, actual=12500)])
+
+    def test_one_over_short_against_the_grand_total(self):
+        r = self.run(282550)            # Example A's figures
+        assert (r.pos_cash_sales, r.expected_cash) == (85000, 60500)
+        assert (r.cash_variance, r.grand_variance, r.cash_status) == (0, 0, cc.BALANCED)
+        assert (r.bank_deposit, r.change_fund_return) == (80500, 20000)
+        assert_invariant(r)
+
+    @pytest.mark.parametrize("counted, variance, status", [
+        (60000, -500, cc.SHORT), (61025, 525, cc.OVER)])
+    def test_cash_and_grand_variance_are_the_same(self, counted, variance, status):
+        r = self.run(282550, counted=counted)
+        assert (r.cash_variance, r.grand_variance) == (variance, variance)
+        assert (r.cash_status, r.grand_status) == (status, status)
+
+    def test_two_pos_are_added_together(self):
+        assert self.run(200000, 82550) == self.run(282550)
+
+    def test_tips_come_off_and_the_payment_types_never_warn(self):
+        tenders = [cc.TenderIn("interac", "Interac", pos=999, actual=190050, tips=5000),
+                   cc.TenderIn("gift", "Gift", pos=1, actual=12500)]
+        r = self.run(282550, tenders=tenders)       # any pos passed in is ignored
+        assert r.cash_variance == 0
+        assert [t.variance for t in r.tenders] == [0, 0]
+        assert (r.pos_check, r.mis_tender, r.warnings) == (0, False, ())
+
+    def test_only_whole_cents(self):
+        with pytest.raises(TypeError):
+            self.run(2825.50)
+
+    def test_envelope_cash_starts_the_day_with_the_float(self):
+        """A $300.00 party that paid a $100.00 cash deposit earlier and the
+        rest by Interac today, on a $200.00 float."""
+        def party(**over):
+            args = dict(float_amount=20000, counted_cash=30000, to_safe=0, spent=0, cash_in=0,
+                        pos_grand_totals=[30000], tolerance=0, envelope_cash=10000,
+                        tenders=[cc.TenderIn("interac", "Interac", pos=0, actual=20000),
+                                 cc.TenderIn("booking", "Deposits", pos=0, actual=10000)])
+            return cc.compute_by_total(**{**args, **over})
+        r = party()
+        assert (r.expected_cash, r.cash_variance, r.grand_variance) == (30000, 0, 0)
+        assert (r.bank_deposit, r.change_fund_return) == (10000, 20000)
+        assert_invariant(r)
+        # Paid by Interac instead: the envelope is empty and only the float is left.
+        r = party(envelope_cash=0, counted_cash=20000)
+        assert (r.expected_cash, r.cash_variance, r.bank_deposit) == (20000, 0, 0)
+        with pytest.raises(TypeError):
+            party(envelope_cash=100.0)
+
+
 class TestShiftChange:
     """A shift change count: from the float (or the last handover) to a handover."""
 
