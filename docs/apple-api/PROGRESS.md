@@ -9,7 +9,7 @@ has its Cash screens). The spec is
 | 1 | Foundations | **Done** (2026-12-25) |
 | 2 | The kiosk: board, staff schedule, punches, batch, undo, review list, sweep lock and timer | **Done** (2026-12-26) |
 | 3 | The change feed and Bonjour | **Done** (2026-12-26). The app can test the kiosk now |
-| 4 | ENDPOINTS.md; employees, shifts, CSV import, settings, home | Next |
+| 4 | [ENDPOINTS.md](ENDPOINTS.md); employees, shifts, CSV import, settings, home | The list is done (2027-01-01); the endpoints are next |
 | 5 | Schedule editing and templates | Question 1 first |
 | 6 | Schedule setup and attendance | |
 | 7 | Payroll and holiday pay | |

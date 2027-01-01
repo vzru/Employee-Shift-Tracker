@@ -3,7 +3,8 @@
 The main PC runs the Employee Shift Tracker and keeps all the data. This is
 the guide to its JSON API, everything under `/api/v1`. The exact shapes are in
 [openapi.json](openapi.json); the rules both sides work to are in
-[CONTRACT.md](CONTRACT.md); what's built so far is in [PROGRESS.md](PROGRESS.md).
+[CONTRACT.md](CONTRACT.md); every admin endpoint, built or planned, is in
+[ENDPOINTS.md](ENDPOINTS.md); what's built so far is in [PROGRESS.md](PROGRESS.md).
 
 The server listens for other devices on one HTTPS port (8765 unless the admin
 changed it), and only while **Admin > Settings > Other PCs** is on.
