@@ -1,8 +1,8 @@
 # Progress
 
-One step of the contract's "Order of work" per session, and Cash early (the app
-has its Cash screens). The spec is
-[CONTRACT.md](CONTRACT.md) (never edit it); start here and there.
+Every step of the contract's "Order of work" is done. The spec is
+[CONTRACT.md](CONTRACT.md) (never edit it). To change something, start with what the step
+that built it left ready, below.
 
 | Step | | |
 |---|---|---|
@@ -15,7 +15,7 @@ has its Cash screens). The spec is
 | 6 | Schedule setup and attendance | **Done** (2027-01-01) |
 | 7 | Payroll and holiday pay | **Done** (2027-01-01) |
 | 8 | Cash | **Done** (2026-12-31), before steps 4 to 7, from the app developer's longer spec |
-| 9 | Final docs, README section, Windows build | Next |
+| 9 | Final docs, README section, Windows build | **Done** (2027-01-01) |
 
 ## Answered by the user
 
@@ -138,9 +138,6 @@ On 2027-01-01, all yes:
 - `app/payroll_pages.py` is what Payroll and Holiday pay show, and the saving of who isn't
   eligible, for the web's routes and `app/api/payroll.py` alike. The sums stay in
   `app/payroll.py`.
-- Every admin endpoint of the contract is built. For step 9: the README's section about the
-  API in the repository's own README, a last look through the contract for anything left
-  out, and the Windows build.
 - Tests: `tests/test_api_payroll.py`, whose fixture `setup` is a week with a public holiday
   and one of everything in it. `test_same_as_the_web` compares the preview with what the
   web page puts in its tables.
@@ -156,11 +153,21 @@ On 2027-01-01, all yes:
 - A shared type whose schema comes from `WithJsonSchema` can't be used with
   different defaults: pydantic writes the default into the one dict. See `_Text`.
 - `ENDPOINTS.md` in step 4 needn't cover Cash: it's in the README.
-- Not built, as the spec leaves it out: a count's print data, which section 7 of
-  the contract has. Ask the user in step 9.
+- A count's print data, which section 7 of the contract has, needs no endpoint: it's all
+  in the count's own answer. The guide says where.
 - Tests: the fixture `ipad` and the helpers `at`, `saved`, `finalized` and
   `started` in `tests/test_api_cash.py`. `together` in
   `tests/test_api_cash_integrity.py` sends requests at the same moment.
+
+## What step 9 checked
+
+- Every web admin route has its endpoint, except what stays on the main PC: Passes, the
+  network settings, the Cash backups and the first admin password.
+- `tests/test_api_docs.py` keeps the docs in step with the code: the schema file, the
+  error codes, [ENDPOINTS.md](ENDPOINTS.md)'s list, the links, and the firewall commands.
+- The `.exe`, built from a clean checkout with the same spec file, answered every `GET`
+  with made-up data, asked on the same PC. The one built in step 3 was asked over the
+  network port too, and found by Bonjour.
 
 ## Things to know
 

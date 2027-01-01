@@ -403,6 +403,9 @@ payroll export.
   over HTTPS, while the main PC keeps all the data. Each PC is approved once
   by the admin at the main PC
   (see [Other PCs on the network](#other-pcs-on-the-network) below).
+- **An iPad and Mac app** can connect the same way: clocking in and out, the
+  staff schedule, and the admin and Cash screens if you allow them
+  (see [The iPad and Mac app](#the-ipad-and-mac-app) below).
 
 ---
 
@@ -605,8 +608,8 @@ later in its row under Approved PCs, without approving it again:
 **The Cash and Passes tabs and the network settings open on the main PC
 only**, and the Cash and Passes links are left out on other PCs.
 
-An iPad and Mac app that uses the same connection is being made. Its API is
-described in [docs/apple-api](docs/apple-api/README.md).
+The iPad and Mac app uses the same connection, and is set up a little
+differently: see [The iPad and Mac app](#the-ipad-and-mac-app).
 
 **Good to know:**
 
@@ -669,6 +672,83 @@ described in [docs/apple-api](docs/apple-api/README.md).
   has touched it for 30 seconds and no clock dialog or name search is open.
 - **Audit log:** anything done on another PC is logged with `"pc"`, the name
   it was approved under.
+
+---
+
+## The iPad and Mac app
+
+The app talks to the main PC over the business's own network. The main PC still
+keeps all the data, so it has to be on with the Shift Tracker running.
+
+**1. Put the new version on the main PC.**
+
+1. On the PC with this project, run `.\build.ps1`
+   (see [Build the Windows `.exe`](#build-the-windows-exe)). It makes
+   `dist\EmployeeShiftTracker.exe`.
+2. At the main PC, close the Shift Tracker's window.
+3. Copy the `data` folder and the old `EmployeeShiftTracker.exe` somewhere safe.
+   The copy holds private staff and pay details.
+4. Copy the new `EmployeeShiftTracker.exe` over the old one. Copy only that
+   file, never a `data` folder.
+5. Start it. To go back, close it and put the old exe back.
+
+**2. Turn on Other PCs.** Follow steps 1 to 3 under
+[Turning it on](#other-pcs-on-the-network). If other PCs already connect, it's on.
+
+**3. Let the app through the firewall.** There are two rules, and Admin >
+Settings > Other PCs shows both, ready to copy. Run each one once, in a Command
+Prompt opened with *Run as administrator*:
+
+- **The connection itself (TCP, port 8765).** Skip it if you clicked *Allow*
+  when Windows asked, or if other PCs already connect.
+
+  ```
+  netsh advfirewall firewall add rule name="Employee Shift Tracker" dir=in action=allow protocol=TCP localport=8765 profile=private remoteip=localsubnet
+  ```
+
+- **Finding the main PC by itself (UDP, port 5353).** Without it, type the main
+  PC's address in the app instead.
+
+  ```
+  netsh advfirewall firewall add rule name="Employee Shift Tracker (Bonjour)" dir=in action=allow protocol=UDP localport=5353 profile=private remoteip=localsubnet
+  ```
+
+**4. Approve each iPad and Mac, once.**
+
+1. Open the app on the same network as the main PC, and choose the main PC.
+2. The app shows a long fingerprint. Check that it's exactly the same as the
+   longer one (SHA-256) on the main PC's Other PCs page. If it isn't, stop:
+   something else on the network is answering.
+3. The app then shows a short code. At the main PC, Admin > Settings > Other PCs >
+   *Waiting for approval*: find the same code, name the device, and pick what it
+   can use:
+
+   | Device | Pick |
+   |---|---|
+   | The shop's iPad, for clocking in and out | **Kiosk** |
+   | A manager's or the owner's Mac | **Full** |
+   | Any of them, if it also counts cash | and tick **Cash** |
+
+4. Click *Approve*. The app carries on by itself.
+
+**5. Change or remove a device later.** On the same page, under *Approved PCs*,
+each device has its own row. Change what it can use and save: it counts from the
+device's next tap, with no new approval. *Remove* stops a lost or sold device
+straight away.
+
+**Good to know:**
+
+- **Full still needs the password.** Managers see hours and never pay, as on
+  the web. **Cash without Full** lets a device count, but reopening a sheet, the
+  summary and the history need a manager or the admin to sign in on it.
+- **Without a connection, clock-ins and clock-outs are kept on the iPad** and sent
+  when it's back. Ones that don't fit what's recorded show up on the admin home,
+  to fix on the Shifts page.
+- **These stay on the main PC only:** the Passes tab, the Other PCs settings, the
+  Cash backups, and setting the first admin password.
+- If the app stops trusting the main PC after its `data\https` folder was lost or
+  the PC was replaced, compare the fingerprint again, as in step 4.
+- The app's own developer works from [docs/apple-api](docs/apple-api/README.md).
 
 ---
 

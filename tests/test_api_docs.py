@@ -1,5 +1,6 @@
-"""docs/apple-api keeps up with the code: the schema file, and the error
-codes in the guide."""
+"""docs/apple-api keeps up with the code: the schema file, the error codes in
+the guide, and the list of admin endpoints. So does the main README's section
+for setting the app up."""
 
 from __future__ import annotations
 
@@ -9,10 +10,12 @@ from pathlib import Path
 
 from fastapi.routing import APIRoute
 
+from app import network
 from tests.conftest import new_client
 from tools import export_api_schema
 
 ROOT = Path(__file__).resolve().parents[1]
+GUIDE = ROOT / "docs" / "apple-api" / "README.md"
 
 
 def _app():
@@ -44,13 +47,51 @@ def test_the_schema_covers_every_endpoint(data_dir):
 
 
 def test_every_error_code_is_in_the_guide():
-    guide = (ROOT / "docs" / "apple-api" / "README.md").read_text(encoding="utf-8")
+    guide = GUIDE.read_text(encoding="utf-8")
     listed = set(re.findall(r"^\| \d{3} \| `([a-z_]+)`", guide, re.MULTILINE))
     code = "\n".join(p.read_text(encoding="utf-8")
                      for p in [*(ROOT / "app" / "api").glob("*.py"), ROOT / "app/routes/network.py"])
     used = set(re.findall(r"ApiError\(\s*\d{3},\s*\"([a-z_]+)\"", code))
     used |= set(re.findall(r"_refuse\(path, \"([a-z_]+)\"", code))
     assert len(used) > 20 and used - listed == set()
+
+
+def test_every_admin_endpoint_is_on_the_list():
+    def same(path: str) -> str:
+        return re.sub(r"{[^}]*}", "{}", path)
+
+    admin = "/api/v1/admin"
+    listed = [(method, same(path)) for method, path in re.findall(
+        r"^\| ([A-Z]+) \| `([^`?]+)", (GUIDE.parent / "ENDPOINTS.md").read_text(encoding="utf-8"), re.MULTILINE)]
+    built = [(method.upper(), same(path.removeprefix(admin)))
+             for path, methods in json.loads(export_api_schema.FILE.read_text(encoding="utf-8"))["paths"].items()
+             if path.startswith(admin) for method in methods]
+    assert len(built) > 80 and sorted(listed) == sorted(built)
+
+
+def _headings(text: str) -> set[str]:
+    """The anchors GitHub gives a page's headings."""
+    return {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-")
+            for h in re.findall(r"^#+ (.+)$", text, re.MULTILINE)}
+
+
+def test_links_in_the_guides_lead_somewhere():
+    for page in (ROOT / "README.md", GUIDE, GUIDE.parent / "ENDPOINTS.md", GUIDE.parent / "PROGRESS.md"):
+        text = page.read_text(encoding="utf-8")
+        for link in re.findall(r"\]\(([^)\s]+)\)", text):
+            if link.startswith("http"):
+                continue
+            file, _, anchor = link.partition("#")
+            there = (page.parent / file) if file else page
+            assert there.exists(), f"{page.name}: {link}"
+            if anchor:
+                assert anchor in _headings(there.read_text(encoding="utf-8")), f"{page.name}: {link}"
+
+
+def test_the_firewall_commands_are_the_settings_pages():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for command in (network.firewall_command(network.DEFAULT_PORT), network.mdns_firewall_command()):
+        assert f"  {command}\n" in readme
 
 
 def test_the_app_serves_no_schema(data_dir):

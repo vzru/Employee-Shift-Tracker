@@ -3,8 +3,10 @@
 The main PC runs the Employee Shift Tracker and keeps all the data. This is
 the guide to its JSON API, everything under `/api/v1`. The exact shapes are in
 [openapi.json](openapi.json); the rules both sides work to are in
-[CONTRACT.md](CONTRACT.md); every admin endpoint, built or planned, is in
-[ENDPOINTS.md](ENDPOINTS.md); what's built so far is in [PROGRESS.md](PROGRESS.md).
+[CONTRACT.md](CONTRACT.md), and where this differs is under
+[Deviations](#deviations); the admin endpoints are listed in
+[ENDPOINTS.md](ENDPOINTS.md). All of it is built. [PROGRESS.md](PROGRESS.md) is for
+whoever changes the server.
 
 The server listens for other devices on one HTTPS port (8765 unless the admin
 changed it), and only while **Admin > Settings > Other PCs** is on.
@@ -1064,6 +1066,19 @@ typed alone.
   drawer has one there already, or for a count with shift change counts
   (`can_move` is false).
 
+### Printing a count
+
+The app lays it out itself, from the sheet's `GET`. The web prints:
+
+- `drawer_name`, `status_label` and `finalized_at`;
+- the cash by denomination: the counts in `form.counts` and each of `form.cashiers`, with
+  the names and values in `snapshot.denominations`;
+- the floats, totals, over/short and shift change counts, in `view`;
+- the line items, which are `view.shift_items` and then `form.line_items`, with each
+  category's name from `snapshot.categories`;
+- each payment type's items or terminals, from `form.tenders` and `snapshot.tenders`;
+- `log`, for who finalized and reopened it, and why.
+
 ### Shift change counts
 
 - `POST .../shifts` starts the next one, timed now. **While one isn't signed off,
@@ -1170,7 +1185,9 @@ differ, this follows the spec:
     with `fields`. So is one before 2000 or after 2199.
 16. **`/days/{date}` has no drawer tabs.** Its cards have each drawer's statuses,
     and every sheet has the `tabs`.
-17. **No print data for a count.** The contract asks for it and the spec doesn't.
+17. **No endpoint of its own for a count's print data.** The contract asks for it and the
+    spec doesn't. The count's own answer has
+    [everything on the web's printout](#printing-a-count).
 18. **`pay_week_start` on the kiosk board** isn't in the contract.
 
 And where the spec left something open, or the code had moved on:
