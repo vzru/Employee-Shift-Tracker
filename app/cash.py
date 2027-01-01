@@ -29,6 +29,7 @@ import csv
 import io
 import re
 import uuid
+from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
@@ -70,6 +71,10 @@ class CashError(Exception):
 
 class Conflict(CashError):
     """The sheet was saved from another window since this one loaded it."""
+
+
+class ShiftGone(Conflict):
+    """That drawer has no such shift change count that day (any more)."""
 
 
 class Locked(CashError):
@@ -1298,6 +1303,18 @@ def reopen_count(d: date, drawer_id: str, reason: str, by: str) -> CountSheet:
     return sheet
 
 
+def _write_move(d: date, day: CashDay, new_d: date, target: CashDay, before: CashDay) -> None:
+    """Save both days of a move, the new one first so the sheet is never in
+    neither. If the old day then can't be saved, the new one is put back as
+    it was (``before``), so the sheet isn't left on both."""
+    _write_day(new_d, target)
+    try:
+        _write_day(d, day)
+    except BaseException:
+        _write_day(new_d, before)
+        raise
+
+
 def move_count(d: date, drawer_id: str, new_d: date, by: str = "") -> CountSheet:
     """Give a count sheet a different business date."""
     with storage.locked():
@@ -1312,7 +1329,7 @@ def move_count(d: date, drawer_id: str, new_d: date, by: str = "") -> CountSheet
         if day.shifts.get(drawer_id):
             raise CashError(f"{sheet.snapshot.drawer_name} has shift change counts on this date, so "
                             "its count sheet has to stay on this date too.")
-        target = load_day(new_d)
+        target, as_it_was = load_day(new_d), load_day(new_d)
         if drawer_id in target.counts:
             raise CashError(f"{sheet.snapshot.drawer_name} already has a count sheet for "
                             f"{long_date(new_d)}.")
@@ -1325,8 +1342,7 @@ def move_count(d: date, drawer_id: str, new_d: date, by: str = "") -> CountSheet
         sheet.updated_at = _now_iso()
         del day.counts[drawer_id]
         target.counts[drawer_id] = sheet
-        _write_day(new_d, target)
-        _write_day(d, day)
+        _write_move(d, day, new_d, target, as_it_was)
     audit.log("cash_sheet_moved", by or "kiosk", sheet="count", drawer=sheet.snapshot.drawer_name,
               old_date=d.isoformat(), new_date=new_d.isoformat())
     return sheet
@@ -1340,7 +1356,7 @@ def move_float(d: date, drawer_id: str, new_d: date, by: str = "") -> FloatSheet
             raise CashError("There's no float sheet to move.")
         if new_d == d:
             return sheet
-        target = load_day(new_d)
+        target, as_it_was = load_day(new_d), load_day(new_d)
         if drawer_id in target.floats:
             raise CashError(f"{sheet.snapshot.drawer_name} already has a float sheet for "
                             f"{long_date(new_d)}.")
@@ -1353,8 +1369,7 @@ def move_float(d: date, drawer_id: str, new_d: date, by: str = "") -> FloatSheet
             shifts_of(dday, drawer_id)
             if drawer_id in dday.counts:
                 _sync_float(dday.counts[drawer_id], dday)
-        _write_day(new_d, target)
-        _write_day(d, day)
+        _write_move(d, day, new_d, target, as_it_was)
     audit.log("cash_sheet_moved", by or "kiosk", sheet="float", drawer=sheet.snapshot.drawer_name,
               old_date=d.isoformat(), new_date=new_d.isoformat())
     return sheet
@@ -1362,13 +1377,18 @@ def move_float(d: date, drawer_id: str, new_d: date, by: str = "") -> FloatSheet
 
 # --- Shift change counts: writes ---------------------------------------------
 
+def can_delete(sh: ShiftCount) -> bool:
+    """Only one that was never signed off, not even before being reopened."""
+    return sh.status != FINAL and not sh.finalized_at
+
+
 def _find_shift(day: CashDay, drawer_id: str, sid: str) -> tuple[list[ShiftCount], int]:
     shifts = shifts_of(day, drawer_id)
     for i, sh in enumerate(shifts):
         if sh.id == sid:
             return shifts, i
-    raise Conflict("This shift change count has been deleted or replaced since the page was "
-                   "opened. Reload the page.")
+    raise ShiftGone("This shift change count has been deleted or replaced since the page was "
+                    "opened. Reload the page.")
 
 
 def _same_person(a: str, b: str) -> bool:
@@ -1533,7 +1553,7 @@ def delete_shift(d: date, drawer_id: str, sid: str, by: str = "") -> None:
         day = load_day(d)
         shifts, i = _find_shift(day, drawer_id, sid)
         sh = shifts[i]
-        if sh.status == FINAL or sh.finalized_at:
+        if not can_delete(sh):
             raise CashError("Only a shift change count that was never signed off can be deleted.")
         del shifts[i]
         if not shifts:
@@ -1746,7 +1766,7 @@ _KIND_ORDER = {"shift": 0, "count": 1, "float": 2}
 
 def history(start: date, end: date, drawer_id: str = "", kind: str = "") -> list[dict]:
     """Count, shift change and float sheets from start to end (inclusive),
-    newest first."""
+    newest first. ``id`` is a shift change count's, None for the others."""
     settings = load_settings()
     order = {d.id: i for i, d in enumerate(settings.drawers)}
     rows = []
@@ -1760,7 +1780,7 @@ def history(start: date, end: date, drawer_id: str = "", kind: str = "") -> list
                 _sync_float(s, day)
                 r = count_result(s, shifts_of(day, did))
                 group.append({
-                    "date": d, "drawer_id": did, "drawer": s.snapshot.drawer_name,
+                    "date": d, "drawer_id": did, "drawer": s.snapshot.drawer_name, "id": None,
                     "kind": "count", "sheet": "Count", "status": status_label(s),
                     "by": s.counted_by, "second": s.second_person,
                     "result": r, "float_result": None, "shift_result": None, "seq": 0,
@@ -1774,7 +1794,7 @@ def history(start: date, end: date, drawer_id: str = "", kind: str = "") -> list
                 for i, sh in enumerate(shifts):
                     group.append({
                         "date": d, "drawer_id": did, "drawer": sh.snapshot.drawer_name,
-                        "kind": "shift", "sheet": f"Shift change {sh.time}".rstrip(),
+                        "id": sh.id, "kind": "shift", "sheet": f"Shift change {sh.time}".rstrip(),
                         "status": shift_status(sh), "by": sh.counted_by, "second": sh.verified_by,
                         "result": None, "float_result": None,
                         "shift_result": shift_result(shifts, i), "seq": i,
@@ -1785,7 +1805,7 @@ def history(start: date, end: date, drawer_id: str = "", kind: str = "") -> list
                 if drawer_id and did != drawer_id:
                     continue
                 group.append({
-                    "date": d, "drawer_id": did, "drawer": s.snapshot.drawer_name,
+                    "date": d, "drawer_id": did, "drawer": s.snapshot.drawer_name, "id": None,
                     "kind": "float", "sheet": "Float", "status": "Built",
                     "by": s.built_by, "second": "", "result": None,
                     "float_result": float_result(s), "shift_result": None, "seq": 0,
@@ -1795,6 +1815,24 @@ def history(start: date, end: date, drawer_id: str = "", kind: str = "") -> list
                                   _KIND_ORDER[r["kind"]], r["seq"]))
         rows.extend(group)
     return rows
+
+
+# A result's amounts that are over or short by something, shown with a sign.
+_SIGNED = {"cash_variance", "grand_variance", "variance", "pos_check", "difference"}
+
+
+def result_text(result: cc.CountResult | cc.ShiftResult | cc.FloatResult) -> dict:
+    """A count, shift or float sheet's result with its amounts as the pages
+    show them: "$1,234.50", "+$20.00". The rest is left as it is."""
+    def show(key: str, value):
+        if isinstance(value, dict):
+            return {k: show(k, v) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [show(key, v) for v in value]
+        if isinstance(value, int) and not isinstance(value, bool):
+            return signed(value) if key in _SIGNED else cc.format_cad(value)
+        return value
+    return show("", asdict(result))
 
 
 def history_csv(rows: list[dict]) -> str:

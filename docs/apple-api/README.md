@@ -192,6 +192,7 @@ for clocking in and out are under
 | 400 | `bad_device_key` | The `Authorization` header isn't `Device` and a 43-character key, or it's missing from `device/requests` | No |
 | 400 | `validation_failed` | A value was read but isn't allowed: see `fields` | Once changed |
 | 400 | `unknown_field` | An update names a field that doesn't exist: see `fields` | No |
+| 400 | `invalid_request` | [Cash](#cash): a date that isn't one (`field` names it), or something the sheet's rules don't allow: show `message` | No |
 | 401 | `wrong_password` | | Once retyped |
 | 401 | `signed_out` | Nobody is signed in on this device, or it timed out | After signing in |
 | 403 | `cross_site` | Sent by another website | No |
@@ -206,7 +207,9 @@ for clocking in and out are under
 | 409 | `already_approved` | Asking for approval with an approved key: a success | No |
 | 409 | `admin_not_set_up` | The first admin password hasn't been set at the main PC | Later |
 | 409 | `manager_disabled` | Manager sign-in is turned off | Later |
-| 409 | `version_conflict` | Someone changed it first. `details.current` is the record now | From the new version |
+| 409 | `version_conflict` | Someone changed it first. `details.current` is the record now (not for a cash sheet: read it again) | From the new version |
+| 409 | `records_off` | Cash: nothing is saved while the Cash tab is only a calculator | After the admin turns on Keep records |
+| 409 | `sheet_final` | Cash: the sheet is final, or the shift change is signed off | Once it's reopened |
 | 413 | `body_too_large` | `details.limit_bytes` | Smaller |
 | 415 | `unsupported_media_type` | | No |
 | 422 | `invalid_request` | Something couldn't be read: see `fields` | No |
@@ -302,8 +305,8 @@ curl --cacert ca.pem -H "$K" \
 | `schedule_setup` | Special hours, staffing needs, availability, or time off | The staff schedule; the schedule editor; those setup screens |
 | `templates` | Schedule templates | The template list |
 | `holidays` | Who gets holiday pay | Holiday pay; payroll |
-| `cash:<date>` | A cash sheet of that business date | That day's cash; the summary and history |
-| `cash_settings` | Cash settings, or a new name for the suggestions | Cash settings; `/reference` and `/time` (the cutoff); an open day's drawers |
+| `cash:<date>` | A cash sheet of that business date | `/cash/days/{date}`, the open sheets of that day, its `/summary`, and `/cash/history` |
+| `cash_settings` | Cash settings, or a new name for the suggestions | `/cash/settings`; `/reference` and `/time` (the cutoff); `/cash/days/{date}`; `names` on an open sheet |
 | `review` | The review list | `/admin/home` |
 
 `<week_start>` is the week whose file holds it: a shift's `week_key`.
@@ -334,6 +337,9 @@ by department.
 - `week_shifts` is the pay week so far, in any role. **Show no total:** the web
   kiosk leaves it out on purpose. `started_earlier` marks an open shift from
   before this pay week.
+- `pay_week_start` is the date the current pay week began, by the day and time
+  the admin set: what `week_shifts` goes back to. Show it as "since ...". It
+  isn't in the change feed (nothing is saved when a week starts).
 - `scheduled_today` is for that card's role; `upcoming_shifts` is the next 7
   days in any role. Both are from the published schedule.
 - Reload it when [the change feed](#staying-up-to-date) says `board`, and every
@@ -512,6 +518,196 @@ drop off by themselves after 60 days. For now `/admin/home` has nothing else
 curl --cacert ca.pem -H "$K" -b jar https://main-pc.local:8765/api/v1/admin/home
 ```
 
+## Cash
+
+Every address here starts with `/api/v1/cash` and needs a device with `cash`.
+A **sheet** is one drawer's count, float or shift change count for one
+business date; `{date}` is `YYYY-MM-DD` and `{drawer}` a drawer's `id`.
+**S** in the last column needs a manager or the admin signed in, **A** the
+admin. The rest need no sign-in and don't keep one alive.
+
+| | Address | Send | Answers | |
+|---|---|---|---|---|
+| `GET` | `/settings` | | The settings, with `version` | |
+| `PATCH` | `/settings` | `version` and what changes | The settings | A |
+| `GET` | `/days/{date}` | | The Cash home: a card for each drawer | |
+| `GET` | `/days/{date}/drawers/{drawer}/count` | | The count sheet | |
+| `POST` | `.../count/calculate` | `form` | A save's answer; nothing is saved | |
+| `POST` | `.../count/save` | `rev`, `form` | A save's answer | |
+| `POST` | `.../count/finalize` | `rev`, `form` | A save's answer | |
+| `POST` | `.../count/reopen` | `reason` | `{"ok": true}` | S |
+| `POST` | `.../count/move` | `new_date` | `date`, `drawer` | |
+| `GET` | `/days/{date}/drawers/{drawer}/float` | | The float sheet | |
+| `POST` | `.../float/save` | `rev`, `form` | `rev`, `errors`, `view`, `saved_at` | |
+| `POST` | `.../float/move` | `new_date` | `date`, `drawer` | |
+| `POST` | `/days/{date}/drawers/{drawer}/shifts` | Nothing | 201 and the shift change count | |
+| `GET` | `.../shifts/{id}` | | The shift change count | |
+| `POST` | `.../shifts/{id}/save` | `rev`, `form` | A save's answer | |
+| `POST` | `.../shifts/{id}/finalize` | `rev`, `form` | A save's answer | |
+| `POST` | `.../shifts/{id}/reopen` | `reason` | `{"ok": true}` | S |
+| `DELETE` | `.../shifts/{id}` | | 204 | |
+| `GET` | `/days/{date}/summary` | | Every drawer side by side | S |
+| `GET` | `/history` | `start`, `end`, `drawer`, `kind` | The sheets in a range | S |
+| `GET` | `/history.csv` | The same | The web's CSV file | S |
+
+- The address says which sheet it is. A `date`, `drawer` or `id` in the body is
+  ignored.
+- The Cash backups have no endpoint: they're made, downloaded and restored at
+  the main PC.
+- 404 `not_found` is a drawer that isn't in the settings, or is inactive and has
+  no such sheet that day, or a shift change count of another drawer or day.
+  An inactive drawer's old sheets can still be opened and finished.
+- `status_label` is ready to show: `Not counted`, `Draft`, `Reopened`, `Final`,
+  or for a shift change count `Draft`, `Reopened`, `Signed off`.
+
+### Money
+
+**An amount is never a JSON number of dollars.** Which form a field takes:
+
+| Where | Money | Counts of bills and coins |
+|---|---|---|
+| Every `form`: `float`, `pos_cash`, `pos_grand_total`, `more_pos`, a line item's or a tender item's `amount`, a tender's and a terminal's `pos`, `actual` and `tips` | Typed text in dollars: `"12.50"`, `""` for none | Text: `"7"`, `""` for none |
+| `/settings`: `tolerance`, `mis_tender_threshold`, a drawer's `default_float`, a denomination's `value` | The same, but `"0.00"` for zero | `default_mix`: text |
+| `float_text`, `limits.default_float` | Plain text: `"200.00"` | |
+| `view`, `cards`, `mix_total`, history's results, the summary's `*_text`, `bank_deposit` and lists | Display text: `"$1,234.50"`, `"+$20.00"` | `mix`: text |
+| `snapshot`; the summary's `cells` and `total` | **Whole cents:** `20000` | `default_mix`: numbers |
+| `history.csv` | Plain dollars: `1234.50` | |
+
+Don't work amounts out on the device. Send the form, and show the `view` that
+comes back: that's the one place the rules are (what a payout does to the
+expected cash, tips, deposits, a second cashier).
+
+### Counting: saving as they type
+
+```sh
+curl --cacert ca.pem -H "$K" -H "Content-Type: application/json" \
+     -d '{"rev": 1, "form": {"counts": {"b20": "7"}, "pos_cash": "850", "counted_by": "Jane D."}}' \
+     https://main-pc.local:8765/api/v1/cash/days/2026-12-04/drawers/bar1/count/save
+```
+
+```json
+{"rev": 2, "errors": {}, "view": {"summary": {"cash_variance": "-$910.00"}},
+ "status": "draft", "saved_at": "10:42 PM", "float_text": "200.00"}
+```
+
+1. **`GET` the sheet.** One that was never saved comes blank, with `saved: false`
+   and `rev: 0`. Reading it makes nothing.
+2. **Send the whole `form` back every time**, as it came with what was typed put
+   in. What's left out counts as empty. A new row's `id` is made on the device
+   (letters, digits, `-` and `_`, up to 40), and has to stay the same.
+3. **Send the last `rev` you were given**, and use the answer's for the next one.
+   Send one save at a time: wait for the answer before the next.
+4. **Show `errors`.** The answer is 200 even when a field couldn't be read. That
+   field kept its last good value, and the rest was saved.
+
+- The keys in `errors` name the field: `counts.b20`, `pos_cash`, `float`,
+  `more_pos.0`, `cashier.c2.float`, `line.<id>.amount`, `tender.<id>.pos`,
+  `tterm.<tender>.<terminal>.actual`, `titem.<tender>.<item>.amount`,
+  `counted_by`. `_finalize` is about the whole sheet.
+- A JSON number, `true` or `null` for an amount is never read: its error is
+  `Send amounts as text, like 12.50`.
+- **The float.** While nobody has typed over it, it follows the drawer's float
+  sheet (or its default), and `float_text` in the answer is what to show. To
+  type over it, send `"float_source": "entered"` with `float`; from then on
+  `float_text` is missing. `"float_source": "auto"` goes back. When
+  `view.float_locked` is true the float is on the day's first shift change count,
+  and isn't typed on the closing count.
+- `limits` is what the form can hold: cashiers, card terminals, and `max_pos`
+  POS totals in the calculator.
+- A tender item's `paid_by`: for `role: "used"` in the snapshot (deposits for
+  today), empty when its cash is in and `"missing"` when it isn't; otherwise
+  empty for cash, or the id of the card payment type it was paid with.
+
+**When a save is refused:**
+
+| Code | What the app does |
+|---|---|
+| `version_conflict` | Someone else saved it. Read the sheet again and show theirs, and let the person type theirs in again. Never send the old form with the new `rev` by itself |
+| `sheet_final` | Read it again, and show it as final |
+| `records_off` | Go back to the calculator |
+| 404 `not_found` | Deleted or moved. Go back to the day |
+| 422 `invalid_request` | A bug in the app: the form was in the wrong shape. Nothing was saved |
+
+**If the answer was lost**, send the same request again. If the first one had got
+through it's refused with `version_conflict` or `sheet_final`, never done twice:
+read the sheet, and it's there. Cash requests take no `Idempotency-Key`.
+
+After a save, the change feed names `cash:<date>` for your own device too. Read
+the sheet again and compare `rev`: if it's the one you have, leave what's being
+typed alone.
+
+### Finalizing, reopening, moving
+
+- **`finalize` saves the form and then makes the sheet final if it's complete.**
+  Look at `status`: `"draft"` means it isn't, and `errors` says why. What was
+  typed was saved all the same. A count needs `counted_by`, no unreadable field,
+  and the day's shift change counts signed off.
+- When it does become final, the main PC makes the Cash backup, as for the web.
+- A final sheet can't be saved or moved. **`reopen`** needs a `reason`, and from
+  then on every change is kept in the sheet's `log`.
+- **`move`** is for a sheet counted under the wrong date. It's refused if that
+  drawer has one there already, or for a count with shift change counts
+  (`can_move` is false).
+
+### Shift change counts
+
+- `POST .../shifts` starts the next one, timed now. **While one isn't signed off,
+  that one comes back instead** (also with 201), so sending it twice is safe.
+- `finalize` signs it off: it needs a time, and `counted_by` and `verified_by` to
+  be two different people. They're signed off in order.
+- `first` is the day's first, which has the float. The others start from what was
+  counted at the one before, and never have `float_text`.
+- `DELETE` is for one started by mistake. One that was ever signed off can't be
+  deleted, not even after it's reopened: `can_delete` says so. It takes no
+  `If-Match`. Sent again, it answers 404.
+- A sheet's `steps` lists the drawer's counts of that day in order; `current` is
+  the one shown, and `can_start` whether another may be started.
+
+### Records off: the calculator
+
+Until the admin turns on **Keep records** (`keep_records` in `/settings`), the
+Cash tab only calculates, and nothing is kept:
+
+- `GET .../count` is a blank calculator sheet from the current settings:
+  `keep_records: false`, `steps: null`, no names, log or tab statuses. It never
+  shows a saved sheet.
+- `POST .../count/calculate` works it out. So do reading and changing the
+  settings. **Everything else is 409 `records_off`.**
+- **The calculator's `form` has different keys.** Only the POS grand totals are
+  typed, so there's no `pos_cash`, and no `pos` in a tender; sent anyway, they're
+  ignored without an error. `more_pos` holds the totals of any other POS.
+  They're optional in the schema: make them optional in the app.
+  `view.summary.steps` is the over/short step by step; on a kept sheet
+  it's empty.
+- **`calculate` always works like the calculator**, with records on too: it takes
+  only the POS grand totals. For a kept sheet, `save` is what gives its figures.
+
+### Cash settings
+
+Any device with `cash` can read these, since the screens need them. On the web
+only the admin sees them. Changing them is the admin's, with `version` in the
+body as for [any record](#changing-records):
+
+- A list (`drawers`, `tenders`, `categories`, `denominations`) is replaced
+  whole. Send each row with everything in it that can be edited: a missing field
+  is refused, so a drawer's float can't turn into $0.00. A new row has no `id`.
+- A saved row left out of a list isn't deleted: it's kept, with `active: false`.
+- `saved` and `mix_total` are only for showing, and are ignored when sent.
+- Sheets already saved keep the settings they were made with, in `snapshot`.
+
+### Summary and history
+
+- The summary's `columns` are the drawers, and each row in `sections` has a cell
+  for each column: in cents in `cells` (null when that drawer isn't counted), and
+  ready to show in `cells_text`. `sections`, `deposit_parts` and `warnings` are
+  lists of pairs, not objects.
+- History goes up to tomorrow unless told otherwise (a float is built the day
+  before), and back 30 days from its end. Dates the wrong way round are swapped.
+  `kind` is `count`, `shift` or `float`; anything else is every kind. The
+  filters as used come back in the answer.
+- Each row has exactly one of `result`, `shift_result` and `float_result`. To open
+  a shift change count use its `id`; it's null on the others.
+
 ## Deviations
 
 Where this differs from [CONTRACT.md](CONTRACT.md), and what it left open:
@@ -544,3 +740,39 @@ Where this differs from [CONTRACT.md](CONTRACT.md), and what it left open:
 11. **The Bonjour service is announced again when the main PC's addresses
     change,** checked every minute, so it's found after joining the network late
     or getting a new address.
+
+For Cash, the app's developer sent a longer spec on 2026-12-31, when the app's
+Cash screens were already written against it. Where it and the contract
+differ, this follows the spec:
+
+12. **Cash came before steps 4 to 7**, and its shapes are written down here and in
+    `openapi.json`, not in an `ENDPOINTS.md`.
+13. **A cash sheet's `version_conflict` has no `details.current`.** Its `rev` is a
+    plain number, not an opaque version, and the sheet is read again.
+14. **Deleting a shift change count needs no `If-Match`,** and neither do moving
+    and reopening. What may be done is checked again under the lock.
+15. **A Cash date that isn't one is 400 `invalid_request` with `field`,** not 422
+    with `fields`. So is one before 2000 or after 2199.
+16. **`/days/{date}` has no drawer tabs.** Its cards have each drawer's statuses,
+    and every sheet has the `tabs`.
+17. **No print data for a count.** The contract asks for it and the spec doesn't.
+18. **`pay_week_start` on the kiosk board** isn't in the contract.
+
+And where the spec left something open, or the code had moved on:
+
+19. **The calculator's `form` is the web's as it is now** (since 2026-12-31): POS
+    grand totals only, as [above](#records-off-the-calculator). The spec was
+    written for the one before it. `limits.max_pos` came with it.
+20. **A body in the wrong shape is 422 `invalid_request` with `fields`,** as
+    everywhere else: no `rev` or `form`, a list where an object belongs, a row
+    without an `id`, or too many rows. The web reads some of those as empty,
+    which would clear what was saved.
+21. **A shift change count that's gone is 404** when it's saved, where the web says
+    someone else changed it.
+22. **The summary's `columns` have only what the page shows of each sheet:** who
+    counted and who checked. The rest of a sheet has its own endpoint.
+23. **History's rows have the shift change count's `id`** in place of the web page's
+    address, and their results as display text.
+24. **A move that fails halfway puts the other day back as it was,** for the web
+    too. It wrote the new day first, so a full disk could leave the sheet on
+    both days.

@@ -5,8 +5,7 @@
 {% include "_cash_nav.html" %}
 <div class="rounded-xl border border-slate-200 bg-white p-6">
   <h1 class="text-lg font-semibold text-slate-900">No {{ what }} to show</h1>
-  <p class="mt-2 text-slate-600">That drawer isn't set up (or is no longer active) and has no {{ what }} for
-    {{ d.strftime('%A, %B') }} {{ d.day }}, {{ d.year }}. The admin sets up drawers in Admin &gt; Settings &gt; Cash settings.</p>
+  <p class="mt-2 text-slate-600">{{ message }}</p>
   <a href="/cash" class="mt-4 inline-block text-indigo-700 underline">Back to the Cash overview</a>
 </div>
 {% endblock %}

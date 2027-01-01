@@ -13,8 +13,8 @@ developer docs/apple-api/README.md. The parts:
 * edits.py        versions (428/409) and PATCH merging
 * idempotency.py  the Idempotency-Key header
 * schemas.py      shared model types (date-times with an offset)
-* device.py, signin.py, reference.py, changes.py, kiosk.py, home.py
-                  the endpoints
+* device.py, signin.py, reference.py, changes.py, kiosk.py, home.py, cash.py
+                  the endpoints (cash_schemas.py: the Cash ones' shapes)
 * router.py       puts the endpoint modules together, for main.py
 
 The gate every request passes first is app/routes/network.py, for the web

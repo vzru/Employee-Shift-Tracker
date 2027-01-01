@@ -1,6 +1,7 @@
 # Progress
 
-One step of the contract's "Order of work" per session. The spec is
+One step of the contract's "Order of work" per session, and Cash early (the app
+has its Cash screens). The spec is
 [CONTRACT.md](CONTRACT.md) (never edit it); start here and there.
 
 | Step | | |
@@ -12,7 +13,7 @@ One step of the contract's "Order of work" per session. The spec is
 | 5 | Schedule editing and templates | Question 1 first |
 | 6 | Schedule setup and attendance | |
 | 7 | Payroll and holiday pay | |
-| 8 | Cash | |
+| 8 | Cash | **Done** (2026-12-31), before steps 4 to 7, from the app developer's longer spec |
 | 9 | Final docs, README section, Windows build | |
 
 ## Open questions for the user
@@ -88,6 +89,23 @@ One step of the contract's "Order of work" per session. The spec is
   port, through `main._serve`.
 - The README's area table names screens from steps 4 to 8 in words. Put in their
   paths as they're built.
+
+## What step 8 left ready
+
+- `app/cash_sheets.py` is what a whole Cash sheet shows and what each save
+  answers, for the web pages and the API alike. `app/api/cash.py` only
+  translates, and `app/api/cash_schemas.py` has the shapes.
+- Each Cash endpoint lists its refusals in the schema with `_refused(...)`. That's
+  worth doing for the other steps too; `TestTheSchema` in
+  `tests/test_api_cash.py` checks them.
+- A shared type whose schema comes from `WithJsonSchema` can't be used with
+  different defaults: pydantic writes the default into the one dict. See `_Text`.
+- `ENDPOINTS.md` in step 4 needn't cover Cash: it's in the README.
+- Not built, as the spec leaves it out: a count's print data, which section 7 of
+  the contract has. Ask the user in step 9.
+- Tests: the fixture `ipad` and the helpers `at`, `saved`, `finalized` and
+  `started` in `tests/test_api_cash.py`. `together` in
+  `tests/test_api_cash_integrity.py` sends requests at the same moment.
 
 ## Things to know
 

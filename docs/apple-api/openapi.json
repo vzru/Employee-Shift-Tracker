@@ -127,6 +127,11 @@
           "dialog_rules": {
             "$ref": "#/components/schemas/DialogRules"
           },
+          "pay_week_start": {
+            "format": "date",
+            "title": "Pay Week Start",
+            "type": "string"
+          },
           "version": {
             "default": "",
             "title": "Version",
@@ -135,6 +140,7 @@
         },
         "required": [
           "departments",
+          "pay_week_start",
           "dialog_rules",
           "clock_safety"
         ],
@@ -366,6 +372,3553 @@
         "title": "Card",
         "type": "object"
       },
+      "CashCalcStep": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/CashStepPart"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "sign": {
+            "title": "Sign",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sign",
+          "name",
+          "amount",
+          "parts"
+        ],
+        "title": "CashCalcStep",
+        "type": "object"
+      },
+      "CashCard": {
+        "description": "A drawer on the Cash home. The last five are there only once it has a\ncount sheet.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "can_start_shift": {
+            "title": "Can Start Shift",
+            "type": "boolean"
+          },
+          "cash_status": {
+            "default": "",
+            "title": "Cash Status",
+            "type": "string"
+          },
+          "cash_variance": {
+            "default": "",
+            "title": "Cash Variance",
+            "type": "string"
+          },
+          "count_status": {
+            "title": "Count Status",
+            "type": "string"
+          },
+          "counted_cash": {
+            "default": "",
+            "title": "Counted Cash",
+            "type": "string"
+          },
+          "grand_status": {
+            "default": "",
+            "title": "Grand Status",
+            "type": "string"
+          },
+          "grand_variance": {
+            "default": "",
+            "title": "Grand Variance",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_shift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashOpenShift"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shifts": {
+            "items": {
+              "$ref": "#/components/schemas/CashSegment"
+            },
+            "title": "Shifts",
+            "type": "array"
+          },
+          "tomorrow": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashFloatCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tonight": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashFloatCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "count_status",
+          "tonight",
+          "tomorrow",
+          "active",
+          "shifts",
+          "open_shift",
+          "can_start_shift"
+        ],
+        "title": "CashCard",
+        "type": "object"
+      },
+      "CashCashier": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "description": "A whole number as typed; empty for none.",
+              "examples": [
+                "7",
+                ""
+              ],
+              "type": "string"
+            },
+            "default": {},
+            "title": "Counts",
+            "type": "object"
+          },
+          "float": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Float",
+            "type": "string"
+          },
+          "id": {
+            "default": "",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "title": "CashCashier",
+        "type": "object"
+      },
+      "CashCategoryRow": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "default": "",
+            "description": "Empty for a new row.",
+            "pattern": "^[A-Za-z0-9_-]{0,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "saved": {
+            "default": false,
+            "description": "On a row from the main PC. Ignored when sent.",
+            "title": "Saved",
+            "type": "boolean"
+          },
+          "type": {
+            "enum": [
+              "TO_SAFE",
+              "SPENT",
+              "CASH_IN"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "active"
+        ],
+        "title": "CashCategoryRow",
+        "type": "object"
+      },
+      "CashColumn": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sheet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashColumnSheet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "sheet"
+        ],
+        "title": "CashColumn",
+        "type": "object"
+      },
+      "CashColumnSheet": {
+        "properties": {
+          "counted_by": {
+            "title": "Counted By",
+            "type": "string"
+          },
+          "second_person": {
+            "title": "Second Person",
+            "type": "string"
+          }
+        },
+        "required": [
+          "counted_by",
+          "second_person"
+        ],
+        "title": "CashColumnSheet",
+        "type": "object"
+      },
+      "CashCountAnswer": {
+        "properties": {
+          "can_move": {
+            "title": "Can Move",
+            "type": "boolean"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "drawer": {
+            "title": "Drawer",
+            "type": "string"
+          },
+          "drawer_name": {
+            "title": "Drawer Name",
+            "type": "string"
+          },
+          "final": {
+            "title": "Final",
+            "type": "boolean"
+          },
+          "finalized_at": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finalized At"
+          },
+          "form": {
+            "$ref": "#/components/schemas/CashCountForm-Output"
+          },
+          "keep_records": {
+            "title": "Keep Records",
+            "type": "boolean"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/CashLimits"
+          },
+          "log": {
+            "items": {
+              "$ref": "#/components/schemas/CashLogRow"
+            },
+            "title": "Log",
+            "type": "array"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "reopen_reason": {
+            "title": "Reopen Reason",
+            "type": "string"
+          },
+          "rev": {
+            "title": "Rev",
+            "type": "integer"
+          },
+          "saved": {
+            "title": "Saved",
+            "type": "boolean"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/CountSnapshot"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "final"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "status_label": {
+            "enum": [
+              "Not counted",
+              "Draft",
+              "Reopened",
+              "Final"
+            ],
+            "title": "Status Label",
+            "type": "string"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashSteps"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/CashTab"
+            },
+            "title": "Tabs",
+            "type": "array"
+          },
+          "view": {
+            "$ref": "#/components/schemas/CashCountView"
+          }
+        },
+        "required": [
+          "date",
+          "drawer",
+          "drawer_name",
+          "rev",
+          "status",
+          "final",
+          "saved",
+          "status_label",
+          "finalized_at",
+          "reopen_reason",
+          "keep_records",
+          "snapshot",
+          "form",
+          "view",
+          "tabs",
+          "steps",
+          "can_move",
+          "log",
+          "names",
+          "limits"
+        ],
+        "title": "CashCountAnswer",
+        "type": "object"
+      },
+      "CashCountCalculate": {
+        "properties": {
+          "form": {
+            "$ref": "#/components/schemas/CashCountForm-Input"
+          }
+        },
+        "required": [
+          "form"
+        ],
+        "title": "CashCountCalculate",
+        "type": "object"
+      },
+      "CashCountForm-Input": {
+        "description": "A count sheet as typed. The calculator's has no ``pos_cash`` and no\n``pos`` in its ``tenders``, and has ``more_pos``.",
+        "properties": {
+          "cashiers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CashCashier"
+            },
+            "maxItems": 2,
+            "title": "Cashiers",
+            "type": "array"
+          },
+          "counted_by": {
+            "default": "",
+            "title": "Counted By",
+            "type": "string"
+          },
+          "counts": {
+            "additionalProperties": {
+              "description": "A whole number as typed; empty for none.",
+              "examples": [
+                "7",
+                ""
+              ],
+              "type": "string"
+            },
+            "default": {},
+            "title": "Counts",
+            "type": "object"
+          },
+          "float": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Float",
+            "type": "string"
+          },
+          "float_source": {
+            "default": "",
+            "description": "Send \"entered\" for a float typed over, \"auto\" to go back to the prefilled one, and otherwise what it was.",
+            "title": "Float Source",
+            "type": "string"
+          },
+          "line_items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CashLineItem"
+            },
+            "maxItems": 200,
+            "title": "Line Items",
+            "type": "array"
+          },
+          "more_pos": {
+            "default": [],
+            "items": {
+              "description": "Dollars as typed; empty for none.",
+              "examples": [
+                "12.50",
+                "$1,234.50",
+                ""
+              ],
+              "type": "string"
+            },
+            "maxItems": 9,
+            "title": "More Pos",
+            "type": "array"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "pos_cash": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Pos Cash",
+            "type": "string"
+          },
+          "pos_grand_total": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Pos Grand Total",
+            "type": "string"
+          },
+          "second_person": {
+            "default": "",
+            "title": "Second Person",
+            "type": "string"
+          },
+          "tenders": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CashTenderForm"
+            },
+            "default": {},
+            "title": "Tenders",
+            "type": "object"
+          },
+          "terminals": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CashTerminal"
+            },
+            "maxItems": 10,
+            "title": "Terminals",
+            "type": "array"
+          }
+        },
+        "title": "CashCountForm",
+        "type": "object"
+      },
+      "CashCountForm-Output": {
+        "description": "A count sheet as typed. The calculator's has no ``pos_cash`` and no\n``pos`` in its ``tenders``, and has ``more_pos``.",
+        "properties": {
+          "cashiers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CashCashier"
+            },
+            "maxItems": 2,
+            "title": "Cashiers",
+            "type": "array"
+          },
+          "counted_by": {
+            "default": "",
+            "title": "Counted By",
+            "type": "string"
+          },
+          "counts": {
+            "additionalProperties": {
+              "description": "A whole number as typed; empty for none.",
+              "examples": [
+                "7",
+                ""
+              ],
+              "type": "string"
+            },
+            "default": {},
+            "title": "Counts",
+            "type": "object"
+          },
+          "float": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Float",
+            "type": "string"
+          },
+          "float_source": {
+            "default": "",
+            "description": "Send \"entered\" for a float typed over, \"auto\" to go back to the prefilled one, and otherwise what it was.",
+            "title": "Float Source",
+            "type": "string"
+          },
+          "line_items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CashLineItem"
+            },
+            "maxItems": 200,
+            "title": "Line Items",
+            "type": "array"
+          },
+          "more_pos": {
+            "default": [],
+            "items": {
+              "description": "Dollars as typed; empty for none.",
+              "examples": [
+                "12.50",
+                "$1,234.50",
+                ""
+              ],
+              "type": "string"
+            },
+            "maxItems": 9,
+            "title": "More Pos",
+            "type": "array"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "pos_cash": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Pos Cash",
+            "type": "string"
+          },
+          "pos_grand_total": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Pos Grand Total",
+            "type": "string"
+          },
+          "second_person": {
+            "default": "",
+            "title": "Second Person",
+            "type": "string"
+          },
+          "tenders": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CashTenderForm"
+            },
+            "default": {},
+            "title": "Tenders",
+            "type": "object"
+          },
+          "terminals": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CashTerminal"
+            },
+            "maxItems": 10,
+            "title": "Terminals",
+            "type": "array"
+          }
+        },
+        "title": "CashCountForm",
+        "type": "object"
+      },
+      "CashCountResult": {
+        "properties": {
+          "bank_deposit": {
+            "title": "Bank Deposit",
+            "type": "string"
+          },
+          "cash_collected": {
+            "title": "Cash Collected",
+            "type": "string"
+          },
+          "cash_in": {
+            "title": "Cash In",
+            "type": "string"
+          },
+          "cash_status": {
+            "title": "Cash Status",
+            "type": "string"
+          },
+          "cash_variance": {
+            "title": "Cash Variance",
+            "type": "string"
+          },
+          "change_fund_return": {
+            "title": "Change Fund Return",
+            "type": "string"
+          },
+          "counted_cash": {
+            "title": "Counted Cash",
+            "type": "string"
+          },
+          "envelope_cash": {
+            "title": "Envelope Cash",
+            "type": "string"
+          },
+          "expected_cash": {
+            "title": "Expected Cash",
+            "type": "string"
+          },
+          "float_amount": {
+            "title": "Float Amount",
+            "type": "string"
+          },
+          "grand_status": {
+            "title": "Grand Status",
+            "type": "string"
+          },
+          "grand_variance": {
+            "title": "Grand Variance",
+            "type": "string"
+          },
+          "mis_tender": {
+            "title": "Mis Tender",
+            "type": "boolean"
+          },
+          "non_cash_deposit": {
+            "title": "Non Cash Deposit",
+            "type": "string"
+          },
+          "offsetting": {
+            "items": {
+              "$ref": "#/components/schemas/CashOffset"
+            },
+            "title": "Offsetting",
+            "type": "array"
+          },
+          "pos_cash_entered": {
+            "title": "Pos Cash Entered",
+            "type": "string"
+          },
+          "pos_cash_sales": {
+            "title": "Pos Cash Sales",
+            "type": "string"
+          },
+          "pos_check": {
+            "title": "Pos Check",
+            "type": "string"
+          },
+          "pos_grand_total": {
+            "title": "Pos Grand Total",
+            "type": "string"
+          },
+          "pos_tender_sum": {
+            "title": "Pos Tender Sum",
+            "type": "string"
+          },
+          "spent": {
+            "title": "Spent",
+            "type": "string"
+          },
+          "tenders": {
+            "items": {
+              "$ref": "#/components/schemas/CashTenderResult"
+            },
+            "title": "Tenders",
+            "type": "array"
+          },
+          "to_safe": {
+            "title": "To Safe",
+            "type": "string"
+          },
+          "total_collected": {
+            "title": "Total Collected",
+            "type": "string"
+          },
+          "total_deposit": {
+            "title": "Total Deposit",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "float_amount",
+          "counted_cash",
+          "to_safe",
+          "spent",
+          "cash_in",
+          "pos_cash_entered",
+          "pos_cash_sales",
+          "expected_cash",
+          "cash_variance",
+          "cash_status",
+          "tenders",
+          "pos_tender_sum",
+          "pos_grand_total",
+          "pos_check",
+          "cash_collected",
+          "total_collected",
+          "grand_variance",
+          "grand_status",
+          "bank_deposit",
+          "change_fund_return",
+          "non_cash_deposit",
+          "total_deposit",
+          "mis_tender",
+          "offsetting",
+          "warnings",
+          "envelope_cash"
+        ],
+        "title": "CashCountResult",
+        "type": "object"
+      },
+      "CashCountSave": {
+        "properties": {
+          "form": {
+            "$ref": "#/components/schemas/CashCountForm-Input"
+          },
+          "rev": {
+            "description": "The rev this was made from: of the last answer, or 0 for a sheet never saved.",
+            "minimum": 0.0,
+            "title": "Rev",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rev",
+          "form"
+        ],
+        "title": "CashCountSave",
+        "type": "object"
+      },
+      "CashCountSaved": {
+        "description": "``errors`` has a message for each field that couldn't be read, which\nkept its last good value; the rest was saved.",
+        "properties": {
+          "errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "object"
+          },
+          "float_text": {
+            "default": "",
+            "description": "The prefilled float. The key is left out once the float is typed over.",
+            "title": "Float Text",
+            "type": "string"
+          },
+          "rev": {
+            "title": "Rev",
+            "type": "integer"
+          },
+          "saved_at": {
+            "title": "Saved At",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "final"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/CashCountView"
+          }
+        },
+        "required": [
+          "rev",
+          "errors",
+          "view",
+          "status",
+          "saved_at"
+        ],
+        "title": "CashCountSaved",
+        "type": "object"
+      },
+      "CashCountSummary": {
+        "properties": {
+          "bank_deposit": {
+            "title": "Bank Deposit",
+            "type": "string"
+          },
+          "bank_negative": {
+            "title": "Bank Negative",
+            "type": "boolean"
+          },
+          "cash_collected": {
+            "title": "Cash Collected",
+            "type": "string"
+          },
+          "cash_in": {
+            "title": "Cash In",
+            "type": "string"
+          },
+          "cash_status": {
+            "title": "Cash Status",
+            "type": "string"
+          },
+          "cash_variance": {
+            "title": "Cash Variance",
+            "type": "string"
+          },
+          "change_fund_return": {
+            "title": "Change Fund Return",
+            "type": "string"
+          },
+          "counted_cash": {
+            "title": "Counted Cash",
+            "type": "string"
+          },
+          "deposit_parts": {
+            "items": {
+              "$ref": "#/components/schemas/CashNamedAmount"
+            },
+            "title": "Deposit Parts",
+            "type": "array"
+          },
+          "envelope_cash": {
+            "title": "Envelope Cash",
+            "type": "string"
+          },
+          "expected_cash": {
+            "title": "Expected Cash",
+            "type": "string"
+          },
+          "float": {
+            "title": "Float",
+            "type": "string"
+          },
+          "grand_status": {
+            "title": "Grand Status",
+            "type": "string"
+          },
+          "grand_variance": {
+            "title": "Grand Variance",
+            "type": "string"
+          },
+          "mis_tender": {
+            "title": "Mis Tender",
+            "type": "boolean"
+          },
+          "non_cash": {
+            "$ref": "#/components/schemas/CashNonCash"
+          },
+          "offsetting": {
+            "items": {
+              "$ref": "#/components/schemas/CashOffset"
+            },
+            "title": "Offsetting",
+            "type": "array"
+          },
+          "paid_today": {
+            "title": "Paid Today",
+            "type": "string"
+          },
+          "pos_cash_entered": {
+            "title": "Pos Cash Entered",
+            "type": "string"
+          },
+          "pos_cash_sales": {
+            "title": "Pos Cash Sales",
+            "type": "string"
+          },
+          "pos_check": {
+            "title": "Pos Check",
+            "type": "string"
+          },
+          "pos_check_ok": {
+            "title": "Pos Check Ok",
+            "type": "boolean"
+          },
+          "pos_grand_total": {
+            "title": "Pos Grand Total",
+            "type": "string"
+          },
+          "pos_net": {
+            "title": "Pos Net",
+            "type": "boolean"
+          },
+          "pos_tender_sum": {
+            "title": "Pos Tender Sum",
+            "type": "string"
+          },
+          "spent": {
+            "title": "Spent",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/CashCalcStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "tenders": {
+            "items": {
+              "$ref": "#/components/schemas/CashTenderView"
+            },
+            "title": "Tenders",
+            "type": "array"
+          },
+          "to_safe": {
+            "title": "To Safe",
+            "type": "string"
+          },
+          "tolerance": {
+            "title": "Tolerance",
+            "type": "string"
+          },
+          "total_collected": {
+            "title": "Total Collected",
+            "type": "string"
+          },
+          "total_deposit": {
+            "title": "Total Deposit",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "float",
+          "envelope_cash",
+          "counted_cash",
+          "to_safe",
+          "spent",
+          "cash_in",
+          "pos_cash_entered",
+          "pos_cash_sales",
+          "pos_net",
+          "expected_cash",
+          "cash_variance",
+          "cash_status",
+          "tenders",
+          "non_cash",
+          "paid_today",
+          "steps",
+          "pos_tender_sum",
+          "pos_grand_total",
+          "pos_check",
+          "pos_check_ok",
+          "cash_collected",
+          "total_collected",
+          "grand_variance",
+          "grand_status",
+          "bank_deposit",
+          "bank_negative",
+          "total_deposit",
+          "deposit_parts",
+          "change_fund_return",
+          "tolerance",
+          "warnings",
+          "mis_tender",
+          "offsetting"
+        ],
+        "title": "CashCountSummary",
+        "type": "object"
+      },
+      "CashCountView": {
+        "description": "The figures, worked out by the main PC, as display text.",
+        "properties": {
+          "cashier_counted": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cashier Counted",
+            "type": "array"
+          },
+          "first_float": {
+            "title": "First Float",
+            "type": "string"
+          },
+          "float_locked": {
+            "title": "Float Locked",
+            "type": "boolean"
+          },
+          "float_source": {
+            "title": "Float Source",
+            "type": "string"
+          },
+          "float_source_label": {
+            "title": "Float Source Label",
+            "type": "string"
+          },
+          "float_text": {
+            "title": "Float Text",
+            "type": "string"
+          },
+          "group_totals": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Group Totals",
+            "type": "object"
+          },
+          "line_totals": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Line Totals",
+            "type": "object"
+          },
+          "lines": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Lines",
+            "type": "object"
+          },
+          "shift_items": {
+            "items": {
+              "$ref": "#/components/schemas/CashShiftItem"
+            },
+            "title": "Shift Items",
+            "type": "array"
+          },
+          "shifts": {
+            "items": {
+              "$ref": "#/components/schemas/CashSegment"
+            },
+            "title": "Shifts",
+            "type": "array"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CashCountSummary"
+          }
+        },
+        "required": [
+          "lines",
+          "group_totals",
+          "cashier_counted",
+          "first_float",
+          "line_totals",
+          "float_source",
+          "float_source_label",
+          "float_text",
+          "float_locked",
+          "shift_items",
+          "shifts",
+          "summary"
+        ],
+        "title": "CashCountView",
+        "type": "object"
+      },
+      "CashDayAnswer": {
+        "properties": {
+          "business_today": {
+            "format": "date",
+            "title": "Business Today",
+            "type": "string"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/CashCard"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "business_today",
+          "label",
+          "cards"
+        ],
+        "title": "CashDayAnswer",
+        "type": "object"
+      },
+      "CashDenominationRow": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "default": "",
+            "description": "Empty for a new row.",
+            "pattern": "^[A-Za-z0-9_-]{0,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bill",
+              "coin",
+              "roll"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "saved": {
+            "default": false,
+            "description": "On a row from the main PC. Ignored when sent.",
+            "title": "Saved",
+            "type": "boolean"
+          },
+          "value": {
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "value",
+          "kind",
+          "active"
+        ],
+        "title": "CashDenominationRow",
+        "type": "object"
+      },
+      "CashDrawerOption": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "CashDrawerOption",
+        "type": "object"
+      },
+      "CashDrawerRow": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "default_float": {
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Default Float",
+            "type": "string"
+          },
+          "default_mix": {
+            "additionalProperties": {
+              "description": "A whole number as typed; empty for none.",
+              "examples": [
+                "7",
+                ""
+              ],
+              "type": "string"
+            },
+            "title": "Default Mix",
+            "type": "object"
+          },
+          "extra_cashiers": {
+            "title": "Extra Cashiers",
+            "type": "boolean"
+          },
+          "id": {
+            "default": "",
+            "description": "Empty for a new row.",
+            "pattern": "^[A-Za-z0-9_-]{0,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "mix_total": {
+            "default": "",
+            "description": "Display text. Ignored when sent.",
+            "title": "Mix Total",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "saved": {
+            "default": false,
+            "description": "On a row from the main PC. Ignored when sent.",
+            "title": "Saved",
+            "type": "boolean"
+          },
+          "terminals": {
+            "description": "Names, with commas between them.",
+            "title": "Terminals",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "default_float",
+          "default_mix",
+          "terminals",
+          "extra_cashiers",
+          "active"
+        ],
+        "title": "CashDrawerRow",
+        "type": "object"
+      },
+      "CashFloatAnswer": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "drawer": {
+            "title": "Drawer",
+            "type": "string"
+          },
+          "drawer_name": {
+            "title": "Drawer Name",
+            "type": "string"
+          },
+          "form": {
+            "$ref": "#/components/schemas/CashFloatForm"
+          },
+          "mix": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Mix",
+            "type": "object"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "rev": {
+            "title": "Rev",
+            "type": "integer"
+          },
+          "saved": {
+            "title": "Saved",
+            "type": "boolean"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/FloatSnapshot"
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/CashTab"
+            },
+            "title": "Tabs",
+            "type": "array"
+          },
+          "updated_at": {
+            "description": "A date-time with its offset; empty if never saved.",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/CashFloatView"
+          }
+        },
+        "required": [
+          "date",
+          "drawer",
+          "drawer_name",
+          "rev",
+          "saved",
+          "updated_at",
+          "snapshot",
+          "form",
+          "view",
+          "mix",
+          "tabs",
+          "names"
+        ],
+        "title": "CashFloatAnswer",
+        "type": "object"
+      },
+      "CashFloatCard": {
+        "properties": {
+          "built_by": {
+            "title": "Built By",
+            "type": "string"
+          },
+          "difference": {
+            "title": "Difference",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "string"
+          },
+          "warn": {
+            "title": "Warn",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "total",
+          "difference",
+          "warn",
+          "built_by"
+        ],
+        "title": "CashFloatCard",
+        "type": "object"
+      },
+      "CashFloatForm": {
+        "properties": {
+          "built_by": {
+            "default": "",
+            "title": "Built By",
+            "type": "string"
+          },
+          "counts": {
+            "additionalProperties": {
+              "description": "A whole number as typed; empty for none.",
+              "examples": [
+                "7",
+                ""
+              ],
+              "type": "string"
+            },
+            "default": {},
+            "title": "Counts",
+            "type": "object"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          }
+        },
+        "title": "CashFloatForm",
+        "type": "object"
+      },
+      "CashFloatResult": {
+        "properties": {
+          "difference": {
+            "title": "Difference",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "string"
+          },
+          "warn": {
+            "title": "Warn",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "total",
+          "target",
+          "difference",
+          "warn"
+        ],
+        "title": "CashFloatResult",
+        "type": "object"
+      },
+      "CashFloatSave": {
+        "properties": {
+          "form": {
+            "$ref": "#/components/schemas/CashFloatForm"
+          },
+          "rev": {
+            "description": "The rev this was made from: of the last answer, or 0 for a sheet never saved.",
+            "minimum": 0.0,
+            "title": "Rev",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rev",
+          "form"
+        ],
+        "title": "CashFloatSave",
+        "type": "object"
+      },
+      "CashFloatSaved": {
+        "properties": {
+          "errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "object"
+          },
+          "rev": {
+            "title": "Rev",
+            "type": "integer"
+          },
+          "saved_at": {
+            "title": "Saved At",
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/CashFloatView"
+          }
+        },
+        "required": [
+          "rev",
+          "errors",
+          "view",
+          "saved_at"
+        ],
+        "title": "CashFloatSaved",
+        "type": "object"
+      },
+      "CashFloatView": {
+        "properties": {
+          "difference": {
+            "title": "Difference",
+            "type": "string"
+          },
+          "group_totals": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Group Totals",
+            "type": "object"
+          },
+          "lines": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Lines",
+            "type": "object"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "string"
+          },
+          "warn": {
+            "title": "Warn",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "lines",
+          "group_totals",
+          "total",
+          "target",
+          "difference",
+          "warn"
+        ],
+        "title": "CashFloatView",
+        "type": "object"
+      },
+      "CashHistory": {
+        "description": "``start``, ``end``, ``drawer`` and ``kind`` are the filters as used.",
+        "properties": {
+          "drawer": {
+            "title": "Drawer",
+            "type": "string"
+          },
+          "drawers": {
+            "items": {
+              "$ref": "#/components/schemas/CashDrawerOption"
+            },
+            "title": "Drawers",
+            "type": "array"
+          },
+          "end": {
+            "format": "date",
+            "title": "End",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "",
+              "count",
+              "shift",
+              "float"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/CashHistoryRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "start": {
+            "format": "date",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "drawer",
+          "kind",
+          "drawers",
+          "rows"
+        ],
+        "title": "CashHistory",
+        "type": "object"
+      },
+      "CashHistoryRow": {
+        "description": "A sheet. Exactly one of the three results is there, for its kind; the\nothers are null.",
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "drawer": {
+            "title": "Drawer",
+            "type": "string"
+          },
+          "drawer_id": {
+            "title": "Drawer Id",
+            "type": "string"
+          },
+          "float_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashFloatResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "kind": {
+            "enum": [
+              "count",
+              "shift",
+              "float"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashCountResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "second": {
+            "title": "Second",
+            "type": "string"
+          },
+          "sheet": {
+            "title": "Sheet",
+            "type": "string"
+          },
+          "shift_result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CashShiftResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "drawer_id",
+          "drawer",
+          "kind",
+          "id",
+          "sheet",
+          "status",
+          "by",
+          "second",
+          "result",
+          "shift_result",
+          "float_result"
+        ],
+        "title": "CashHistoryRow",
+        "type": "object"
+      },
+      "CashLimits": {
+        "properties": {
+          "base_terminals": {
+            "title": "Base Terminals",
+            "type": "integer"
+          },
+          "default_float": {
+            "title": "Default Float",
+            "type": "string"
+          },
+          "max_cashiers": {
+            "title": "Max Cashiers",
+            "type": "integer"
+          },
+          "max_pos": {
+            "title": "Max Pos",
+            "type": "integer"
+          },
+          "max_terminals": {
+            "title": "Max Terminals",
+            "type": "integer"
+          },
+          "per_terminal": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Per Terminal",
+            "type": "array"
+          }
+        },
+        "required": [
+          "max_cashiers",
+          "max_terminals",
+          "base_terminals",
+          "default_float",
+          "per_terminal",
+          "max_pos"
+        ],
+        "title": "CashLimits",
+        "type": "object"
+      },
+      "CashLineItem": {
+        "properties": {
+          "amount": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Amount",
+            "type": "string"
+          },
+          "category_id": {
+            "default": "",
+            "title": "Category Id",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "time": {
+            "default": "",
+            "description": "HH:MM, or empty.",
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "CashLineItem",
+        "type": "object"
+      },
+      "CashLogRow": {
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "new": {
+            "title": "New",
+            "type": "string"
+          },
+          "old": {
+            "title": "Old",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "ts": {
+            "description": "Display text, in the main PC's time: 2026-12-04 22:10.",
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ts",
+          "kind",
+          "field",
+          "old",
+          "new",
+          "reason",
+          "by"
+        ],
+        "title": "CashLogRow",
+        "type": "object"
+      },
+      "CashMove": {
+        "properties": {
+          "new_date": {
+            "examples": [
+              "2027-01-02"
+            ],
+            "format": "date",
+            "title": "New Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "new_date"
+        ],
+        "title": "CashMove",
+        "type": "object"
+      },
+      "CashMoved": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "drawer": {
+            "title": "Drawer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "drawer"
+        ],
+        "title": "CashMoved",
+        "type": "object"
+      },
+      "CashNamedAmount": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "amount"
+        ],
+        "title": "CashNamedAmount",
+        "type": "object"
+      },
+      "CashNonCash": {
+        "properties": {
+          "actual": {
+            "title": "Actual",
+            "type": "string"
+          },
+          "has_tips": {
+            "title": "Has Tips",
+            "type": "boolean"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "pos": {
+            "title": "Pos",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tips": {
+            "title": "Tips",
+            "type": "string"
+          },
+          "variance": {
+            "title": "Variance",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pos",
+          "actual",
+          "net",
+          "tips",
+          "has_tips",
+          "variance",
+          "status"
+        ],
+        "title": "CashNonCash",
+        "type": "object"
+      },
+      "CashOffset": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "variance": {
+            "title": "Variance",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "variance",
+          "status"
+        ],
+        "title": "CashOffset",
+        "type": "object"
+      },
+      "CashOk": {
+        "properties": {
+          "ok": {
+            "const": true,
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "CashOk",
+        "type": "object"
+      },
+      "CashOpenShift": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "time": {
+            "title": "Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "time"
+        ],
+        "title": "CashOpenShift",
+        "type": "object"
+      },
+      "CashReopen": {
+        "properties": {
+          "reason": {
+            "default": "",
+            "description": "Required, and kept in the edit log.",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "CashReopen",
+        "type": "object"
+      },
+      "CashSegment": {
+        "description": "One shift of the day: from the opening, or the shift change before, to\na shift change or the close (``id`` null).",
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "cash_status": {
+            "title": "Cash Status",
+            "type": "string"
+          },
+          "counted": {
+            "title": "Counted",
+            "type": "string"
+          },
+          "expected": {
+            "title": "Expected",
+            "type": "string"
+          },
+          "final": {
+            "title": "Final",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "second": {
+            "title": "Second",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "variance": {
+            "title": "Variance",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "id",
+          "by",
+          "second",
+          "status",
+          "final",
+          "start",
+          "counted",
+          "expected",
+          "variance",
+          "cash_status"
+        ],
+        "title": "CashSegment",
+        "type": "object"
+      },
+      "CashSettingsAnswer": {
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/CashCategoryRow"
+            },
+            "maxItems": 200,
+            "title": "Categories",
+            "type": "array"
+          },
+          "day_cutoff": {
+            "title": "Day Cutoff",
+            "type": "string"
+          },
+          "denominations": {
+            "items": {
+              "$ref": "#/components/schemas/CashDenominationRow"
+            },
+            "maxItems": 200,
+            "title": "Denominations",
+            "type": "array"
+          },
+          "drawers": {
+            "items": {
+              "$ref": "#/components/schemas/CashDrawerRow"
+            },
+            "maxItems": 200,
+            "title": "Drawers",
+            "type": "array"
+          },
+          "keep_records": {
+            "title": "Keep Records",
+            "type": "boolean"
+          },
+          "mis_tender_threshold": {
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Mis Tender Threshold",
+            "type": "string"
+          },
+          "pos_cash_net_of_paid_outs": {
+            "title": "Pos Cash Net Of Paid Outs",
+            "type": "boolean"
+          },
+          "tenders": {
+            "items": {
+              "$ref": "#/components/schemas/CashTenderRow"
+            },
+            "maxItems": 200,
+            "title": "Tenders",
+            "type": "array"
+          },
+          "tolerance": {
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Tolerance",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "keep_records",
+          "day_cutoff",
+          "pos_cash_net_of_paid_outs",
+          "tolerance",
+          "mis_tender_threshold",
+          "denominations",
+          "drawers",
+          "tenders",
+          "categories",
+          "version"
+        ],
+        "title": "CashSettingsAnswer",
+        "type": "object"
+      },
+      "CashSettingsChanges": {
+        "description": "The version, and the fields that change.",
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/CashCategoryRow"
+            },
+            "maxItems": 200,
+            "title": "Categories",
+            "type": "array"
+          },
+          "day_cutoff": {
+            "title": "Day Cutoff",
+            "type": "string"
+          },
+          "denominations": {
+            "items": {
+              "$ref": "#/components/schemas/CashDenominationRow"
+            },
+            "maxItems": 200,
+            "title": "Denominations",
+            "type": "array"
+          },
+          "drawers": {
+            "items": {
+              "$ref": "#/components/schemas/CashDrawerRow"
+            },
+            "maxItems": 200,
+            "title": "Drawers",
+            "type": "array"
+          },
+          "keep_records": {
+            "title": "Keep Records",
+            "type": "boolean"
+          },
+          "mis_tender_threshold": {
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Mis Tender Threshold",
+            "type": "string"
+          },
+          "pos_cash_net_of_paid_outs": {
+            "title": "Pos Cash Net Of Paid Outs",
+            "type": "boolean"
+          },
+          "tenders": {
+            "items": {
+              "$ref": "#/components/schemas/CashTenderRow"
+            },
+            "maxItems": 200,
+            "title": "Tenders",
+            "type": "array"
+          },
+          "tolerance": {
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Tolerance",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "CashSettingsChanges",
+        "type": "object"
+      },
+      "CashSettingsPatch": {
+        "$ref": "#/components/schemas/CashSettingsChanges",
+        "title": "CashSettingsPatch"
+      },
+      "CashShiftAnswer": {
+        "properties": {
+          "can_delete": {
+            "title": "Can Delete",
+            "type": "boolean"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "drawer": {
+            "title": "Drawer",
+            "type": "string"
+          },
+          "drawer_name": {
+            "title": "Drawer Name",
+            "type": "string"
+          },
+          "final": {
+            "title": "Final",
+            "type": "boolean"
+          },
+          "first": {
+            "title": "First",
+            "type": "boolean"
+          },
+          "form": {
+            "$ref": "#/components/schemas/CashShiftForm"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "log": {
+            "items": {
+              "$ref": "#/components/schemas/CashLogRow"
+            },
+            "title": "Log",
+            "type": "array"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "reopen_reason": {
+            "title": "Reopen Reason",
+            "type": "string"
+          },
+          "rev": {
+            "title": "Rev",
+            "type": "integer"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/ShiftSnapshot"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "final"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "status_label": {
+            "enum": [
+              "Draft",
+              "Reopened",
+              "Signed off"
+            ],
+            "title": "Status Label",
+            "type": "string"
+          },
+          "steps": {
+            "$ref": "#/components/schemas/CashSteps"
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/CashTab"
+            },
+            "title": "Tabs",
+            "type": "array"
+          },
+          "time": {
+            "title": "Time",
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/CashShiftView"
+          }
+        },
+        "required": [
+          "date",
+          "drawer",
+          "drawer_name",
+          "id",
+          "time",
+          "rev",
+          "status",
+          "final",
+          "status_label",
+          "first",
+          "can_delete",
+          "reopen_reason",
+          "snapshot",
+          "form",
+          "view",
+          "tabs",
+          "steps",
+          "log",
+          "names"
+        ],
+        "title": "CashShiftAnswer",
+        "type": "object"
+      },
+      "CashShiftForm": {
+        "properties": {
+          "counted_by": {
+            "default": "",
+            "title": "Counted By",
+            "type": "string"
+          },
+          "counts": {
+            "additionalProperties": {
+              "description": "A whole number as typed; empty for none.",
+              "examples": [
+                "7",
+                ""
+              ],
+              "type": "string"
+            },
+            "default": {},
+            "title": "Counts",
+            "type": "object"
+          },
+          "float": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Float",
+            "type": "string"
+          },
+          "float_source": {
+            "default": "",
+            "title": "Float Source",
+            "type": "string"
+          },
+          "line_items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CashLineItem"
+            },
+            "maxItems": 200,
+            "title": "Line Items",
+            "type": "array"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "pos_cash": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Pos Cash",
+            "type": "string"
+          },
+          "time": {
+            "default": "",
+            "description": "The handover, HH:MM, or empty.",
+            "title": "Time",
+            "type": "string"
+          },
+          "verified_by": {
+            "default": "",
+            "title": "Verified By",
+            "type": "string"
+          }
+        },
+        "title": "CashShiftForm",
+        "type": "object"
+      },
+      "CashShiftItem": {
+        "description": "A line item from a shift change count.",
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "shift": {
+            "title": "Shift",
+            "type": "string"
+          },
+          "time": {
+            "title": "Time",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shift",
+          "category",
+          "type",
+          "amount",
+          "note",
+          "time"
+        ],
+        "title": "CashShiftItem",
+        "type": "object"
+      },
+      "CashShiftResult": {
+        "properties": {
+          "cash_in": {
+            "title": "Cash In",
+            "type": "string"
+          },
+          "cash_status": {
+            "title": "Cash Status",
+            "type": "string"
+          },
+          "cash_variance": {
+            "title": "Cash Variance",
+            "type": "string"
+          },
+          "counted_cash": {
+            "title": "Counted Cash",
+            "type": "string"
+          },
+          "expected_cash": {
+            "title": "Expected Cash",
+            "type": "string"
+          },
+          "pos_cash_before": {
+            "title": "Pos Cash Before",
+            "type": "string"
+          },
+          "pos_cash_entered": {
+            "title": "Pos Cash Entered",
+            "type": "string"
+          },
+          "pos_cash_now": {
+            "title": "Pos Cash Now",
+            "type": "string"
+          },
+          "pos_cash_sales": {
+            "title": "Pos Cash Sales",
+            "type": "string"
+          },
+          "spent": {
+            "title": "Spent",
+            "type": "string"
+          },
+          "start_cash": {
+            "title": "Start Cash",
+            "type": "string"
+          },
+          "to_safe": {
+            "title": "To Safe",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "start_cash",
+          "pos_cash_now",
+          "pos_cash_before",
+          "pos_cash_entered",
+          "pos_cash_sales",
+          "to_safe",
+          "spent",
+          "cash_in",
+          "expected_cash",
+          "counted_cash",
+          "cash_variance",
+          "cash_status",
+          "warnings"
+        ],
+        "title": "CashShiftResult",
+        "type": "object"
+      },
+      "CashShiftRow": {
+        "properties": {
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "cash_status": {
+            "title": "Cash Status",
+            "type": "string"
+          },
+          "counted": {
+            "title": "Counted",
+            "type": "string"
+          },
+          "drawer": {
+            "title": "Drawer",
+            "type": "string"
+          },
+          "expected": {
+            "title": "Expected",
+            "type": "string"
+          },
+          "final": {
+            "title": "Final",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "second": {
+            "title": "Second",
+            "type": "string"
+          },
+          "start": {
+            "title": "Start",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "variance": {
+            "title": "Variance",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "id",
+          "by",
+          "second",
+          "status",
+          "final",
+          "start",
+          "counted",
+          "expected",
+          "variance",
+          "cash_status",
+          "drawer"
+        ],
+        "title": "CashShiftRow",
+        "type": "object"
+      },
+      "CashShiftSave": {
+        "properties": {
+          "form": {
+            "$ref": "#/components/schemas/CashShiftForm"
+          },
+          "rev": {
+            "description": "The rev this was made from: of the last answer, or 0 for a sheet never saved.",
+            "minimum": 0.0,
+            "title": "Rev",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rev",
+          "form"
+        ],
+        "title": "CashShiftSave",
+        "type": "object"
+      },
+      "CashShiftSaved": {
+        "description": "As CashCountSaved.",
+        "properties": {
+          "errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "object"
+          },
+          "float_text": {
+            "default": "",
+            "description": "The prefilled float, on the day's first shift change only. The key is left out once the float is typed over.",
+            "title": "Float Text",
+            "type": "string"
+          },
+          "rev": {
+            "title": "Rev",
+            "type": "integer"
+          },
+          "saved_at": {
+            "title": "Saved At",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "final"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/CashShiftView"
+          }
+        },
+        "required": [
+          "rev",
+          "errors",
+          "view",
+          "status",
+          "saved_at"
+        ],
+        "title": "CashShiftSaved",
+        "type": "object"
+      },
+      "CashShiftSummary": {
+        "properties": {
+          "before_label": {
+            "title": "Before Label",
+            "type": "string"
+          },
+          "cash_in": {
+            "title": "Cash In",
+            "type": "string"
+          },
+          "cash_status": {
+            "title": "Cash Status",
+            "type": "string"
+          },
+          "cash_variance": {
+            "title": "Cash Variance",
+            "type": "string"
+          },
+          "counted_cash": {
+            "title": "Counted Cash",
+            "type": "string"
+          },
+          "expected_cash": {
+            "title": "Expected Cash",
+            "type": "string"
+          },
+          "pos_cash_before": {
+            "title": "Pos Cash Before",
+            "type": "string"
+          },
+          "pos_cash_entered": {
+            "title": "Pos Cash Entered",
+            "type": "string"
+          },
+          "pos_cash_now": {
+            "title": "Pos Cash Now",
+            "type": "string"
+          },
+          "pos_cash_sales": {
+            "title": "Pos Cash Sales",
+            "type": "string"
+          },
+          "pos_net": {
+            "title": "Pos Net",
+            "type": "boolean"
+          },
+          "spent": {
+            "title": "Spent",
+            "type": "string"
+          },
+          "start_cash": {
+            "title": "Start Cash",
+            "type": "string"
+          },
+          "start_label": {
+            "title": "Start Label",
+            "type": "string"
+          },
+          "to_safe": {
+            "title": "To Safe",
+            "type": "string"
+          },
+          "tolerance": {
+            "title": "Tolerance",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "start_cash",
+          "start_label",
+          "before_label",
+          "pos_cash_now",
+          "pos_cash_before",
+          "pos_cash_entered",
+          "pos_cash_sales",
+          "pos_net",
+          "to_safe",
+          "spent",
+          "cash_in",
+          "expected_cash",
+          "counted_cash",
+          "cash_variance",
+          "cash_status",
+          "warnings",
+          "tolerance"
+        ],
+        "title": "CashShiftSummary",
+        "type": "object"
+      },
+      "CashShiftView": {
+        "properties": {
+          "float_source": {
+            "title": "Float Source",
+            "type": "string"
+          },
+          "float_source_label": {
+            "title": "Float Source Label",
+            "type": "string"
+          },
+          "float_text": {
+            "title": "Float Text",
+            "type": "string"
+          },
+          "group_totals": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Group Totals",
+            "type": "object"
+          },
+          "line_totals": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Line Totals",
+            "type": "object"
+          },
+          "lines": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Lines",
+            "type": "object"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CashShiftSummary"
+          }
+        },
+        "required": [
+          "lines",
+          "group_totals",
+          "line_totals",
+          "float_source",
+          "float_source_label",
+          "float_text",
+          "summary"
+        ],
+        "title": "CashShiftView",
+        "type": "object"
+      },
+      "CashStep": {
+        "properties": {
+          "id": {
+            "description": "A shift change count's id, or \"count\" for the closing count.",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "status"
+        ],
+        "title": "CashStep",
+        "type": "object"
+      },
+      "CashStepPart": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "under": {
+            "title": "Under",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "amount",
+          "under"
+        ],
+        "title": "CashStepPart",
+        "type": "object"
+      },
+      "CashSteps": {
+        "properties": {
+          "can_start": {
+            "title": "Can Start",
+            "type": "boolean"
+          },
+          "current": {
+            "title": "Current",
+            "type": "string"
+          },
+          "has_shifts": {
+            "title": "Has Shifts",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CashStep"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "current",
+          "can_start",
+          "has_shifts"
+        ],
+        "title": "CashSteps",
+        "type": "object"
+      },
+      "CashSummary": {
+        "properties": {
+          "bank_deposit": {
+            "title": "Bank Deposit",
+            "type": "string"
+          },
+          "bank_negative": {
+            "title": "Bank Negative",
+            "type": "boolean"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/CashColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "deposit_parts": {
+            "description": "Each is a name, then its amount.",
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Deposit Parts",
+            "type": "array"
+          },
+          "drafts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Drafts",
+            "type": "array"
+          },
+          "line_items": {
+            "items": {
+              "$ref": "#/components/schemas/CashSummaryItem"
+            },
+            "title": "Line Items",
+            "type": "array"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "sections": {
+            "description": "Each is its title, then its rows.",
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/CashSummaryRow"
+                  },
+                  "type": "array"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "shift_rows": {
+            "items": {
+              "$ref": "#/components/schemas/CashShiftRow"
+            },
+            "title": "Shift Rows",
+            "type": "array"
+          },
+          "warnings": {
+            "description": "Each is a drawer, then its warning.",
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "date",
+          "columns",
+          "sections",
+          "line_items",
+          "shift_rows",
+          "bank_deposit",
+          "bank_negative",
+          "deposit_parts",
+          "drafts",
+          "missing",
+          "warnings"
+        ],
+        "title": "CashSummary",
+        "type": "object"
+      },
+      "CashSummaryItem": {
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "drawer": {
+            "title": "Drawer",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "shift": {
+            "title": "Shift",
+            "type": "string"
+          },
+          "time": {
+            "title": "Time",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shift",
+          "category",
+          "type",
+          "amount",
+          "note",
+          "time",
+          "drawer"
+        ],
+        "title": "CashSummaryItem",
+        "type": "object"
+      },
+      "CashSummaryRow": {
+        "description": "A line of the summary: a cell for each column, in cents (null: not\ncounted), and the same as display text.",
+        "properties": {
+          "cells": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "cells_text": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cells Text",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "money",
+              "variance"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "statuses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Statuses",
+            "type": "array"
+          },
+          "strong": {
+            "title": "Strong",
+            "type": "boolean"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "total_status": {
+            "title": "Total Status",
+            "type": "string"
+          },
+          "total_text": {
+            "title": "Total Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "cells",
+          "total",
+          "kind",
+          "strong",
+          "cells_text",
+          "total_text",
+          "statuses",
+          "total_status"
+        ],
+        "title": "CashSummaryRow",
+        "type": "object"
+      },
+      "CashTab": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "title": "CashTab",
+        "type": "object"
+      },
+      "CashTenderForm": {
+        "properties": {
+          "actual": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Actual",
+            "type": "string"
+          },
+          "items": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CashTenderItem"
+            },
+            "maxItems": 200,
+            "title": "Items",
+            "type": "array"
+          },
+          "pos": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Pos",
+            "type": "string"
+          },
+          "terminals": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CashTerminalAmounts"
+            },
+            "default": {},
+            "title": "Terminals",
+            "type": "object"
+          },
+          "tips": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Tips",
+            "type": "string"
+          }
+        },
+        "title": "CashTenderForm",
+        "type": "object"
+      },
+      "CashTenderItem": {
+        "properties": {
+          "amount": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Amount",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "paid_by": {
+            "default": "",
+            "description": "Empty for cash, or the id of the card payment type it was paid with. For a deposit for today (role \"used\"): empty when its cash is in, \"missing\" when it isn't.",
+            "title": "Paid By",
+            "type": "string"
+          },
+          "ref": {
+            "default": "",
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "CashTenderItem",
+        "type": "object"
+      },
+      "CashTenderResult": {
+        "properties": {
+          "actual": {
+            "title": "Actual",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_deposit": {
+            "title": "In Deposit",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "net_actual": {
+            "title": "Net Actual",
+            "type": "string"
+          },
+          "pos": {
+            "title": "Pos",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "tips": {
+            "title": "Tips",
+            "type": "string"
+          },
+          "variance": {
+            "title": "Variance",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "pos",
+          "actual",
+          "tips",
+          "net_actual",
+          "variance",
+          "status",
+          "in_deposit"
+        ],
+        "title": "CashTenderResult",
+        "type": "object"
+      },
+      "CashTenderRow": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "default": "",
+            "description": "Empty for a new row.",
+            "pattern": "^[A-Za-z0-9_-]{0,40}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "in_deposit": {
+            "title": "In Deposit",
+            "type": "boolean"
+          },
+          "includes_tips": {
+            "title": "Includes Tips",
+            "type": "boolean"
+          },
+          "itemized": {
+            "title": "Itemized",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paid_by": {
+            "title": "Paid By",
+            "type": "boolean"
+          },
+          "per_terminal": {
+            "title": "Per Terminal",
+            "type": "boolean"
+          },
+          "role": {
+            "enum": [
+              "",
+              "used",
+              "taken"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "saved": {
+            "default": false,
+            "description": "On a row from the main PC. Ignored when sent.",
+            "title": "Saved",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "itemized",
+          "includes_tips",
+          "per_terminal",
+          "in_deposit",
+          "paid_by",
+          "role",
+          "active"
+        ],
+        "title": "CashTenderRow",
+        "type": "object"
+      },
+      "CashTenderView": {
+        "properties": {
+          "actual": {
+            "title": "Actual",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "includes_tips": {
+            "title": "Includes Tips",
+            "type": "boolean"
+          },
+          "itemized": {
+            "title": "Itemized",
+            "type": "boolean"
+          },
+          "missing": {
+            "default": "",
+            "title": "Missing",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "net": {
+            "title": "Net",
+            "type": "string"
+          },
+          "payment": {
+            "title": "Payment",
+            "type": "boolean"
+          },
+          "pos": {
+            "title": "Pos",
+            "type": "string"
+          },
+          "split": {
+            "items": {
+              "$ref": "#/components/schemas/CashNamedAmount"
+            },
+            "title": "Split",
+            "type": "array"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "taken_off": {
+            "title": "Taken Off",
+            "type": "string"
+          },
+          "taken_off_label": {
+            "title": "Taken Off Label",
+            "type": "string"
+          },
+          "tips": {
+            "title": "Tips",
+            "type": "string"
+          },
+          "typed": {
+            "title": "Typed",
+            "type": "string"
+          },
+          "variance": {
+            "title": "Variance",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "itemized",
+          "includes_tips",
+          "payment",
+          "pos",
+          "actual",
+          "tips",
+          "net",
+          "variance",
+          "status",
+          "typed",
+          "taken_off",
+          "taken_off_label",
+          "split"
+        ],
+        "title": "CashTenderView",
+        "type": "object"
+      },
+      "CashTerminal": {
+        "properties": {
+          "id": {
+            "default": "",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "title": "CashTerminal",
+        "type": "object"
+      },
+      "CashTerminalAmounts": {
+        "properties": {
+          "actual": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Actual",
+            "type": "string"
+          },
+          "tips": {
+            "default": "",
+            "description": "Dollars as typed; empty for none.",
+            "examples": [
+              "12.50",
+              "$1,234.50",
+              ""
+            ],
+            "title": "Tips",
+            "type": "string"
+          }
+        },
+        "title": "CashTerminalAmounts",
+        "type": "object"
+      },
       "Changes": {
         "properties": {
           "areas": {
@@ -413,6 +3966,113 @@
           "buffer_minutes"
         ],
         "title": "ClockSafety",
+        "type": "object"
+      },
+      "CountSnapshot": {
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/LineCategory"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "day_cutoff": {
+            "title": "Day Cutoff",
+            "type": "string"
+          },
+          "default_float": {
+            "title": "Default Float",
+            "type": "integer"
+          },
+          "denominations": {
+            "items": {
+              "$ref": "#/components/schemas/Denomination"
+            },
+            "title": "Denominations",
+            "type": "array"
+          },
+          "drawer_name": {
+            "title": "Drawer Name",
+            "type": "string"
+          },
+          "extra_cashiers": {
+            "default": false,
+            "title": "Extra Cashiers",
+            "type": "boolean"
+          },
+          "mis_tender_threshold": {
+            "title": "Mis Tender Threshold",
+            "type": "integer"
+          },
+          "pos_cash_net_of_paid_outs": {
+            "title": "Pos Cash Net Of Paid Outs",
+            "type": "boolean"
+          },
+          "tenders": {
+            "items": {
+              "$ref": "#/components/schemas/Tender"
+            },
+            "title": "Tenders",
+            "type": "array"
+          },
+          "terminals": {
+            "items": {
+              "$ref": "#/components/schemas/Terminal"
+            },
+            "title": "Terminals",
+            "type": "array"
+          },
+          "tolerance": {
+            "title": "Tolerance",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "drawer_name",
+          "default_float",
+          "denominations",
+          "tenders",
+          "categories",
+          "pos_cash_net_of_paid_outs",
+          "tolerance",
+          "mis_tender_threshold",
+          "day_cutoff"
+        ],
+        "title": "CountSnapshot",
+        "type": "object"
+      },
+      "Denomination": {
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "bill",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "value"
+        ],
+        "title": "Denomination",
         "type": "object"
       },
       "Department": {
@@ -602,6 +4262,39 @@
         "title": "ErrorEnvelope",
         "type": "object"
       },
+      "FloatSnapshot": {
+        "properties": {
+          "default_mix": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Default Mix",
+            "type": "object"
+          },
+          "denominations": {
+            "items": {
+              "$ref": "#/components/schemas/Denomination"
+            },
+            "title": "Denominations",
+            "type": "array"
+          },
+          "drawer_name": {
+            "title": "Drawer Name",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "drawer_name",
+          "target",
+          "denominations"
+        ],
+        "title": "FloatSnapshot",
+        "type": "object"
+      },
       "Home": {
         "properties": {
           "review": {
@@ -749,6 +4442,35 @@
           "auto_clocked_out"
         ],
         "title": "KioskShift",
+        "type": "object"
+      },
+      "LineCategory": {
+        "description": "A kind of cash line item: TO_SAFE, SPENT or CASH_IN (see cash_calc).",
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "type"
+        ],
+        "title": "LineCategory",
         "type": "object"
       },
       "OpenShift": {
@@ -1240,6 +4962,55 @@
         "title": "Session",
         "type": "object"
       },
+      "ShiftSnapshot": {
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/LineCategory"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "day_cutoff": {
+            "title": "Day Cutoff",
+            "type": "string"
+          },
+          "default_float": {
+            "title": "Default Float",
+            "type": "integer"
+          },
+          "denominations": {
+            "items": {
+              "$ref": "#/components/schemas/Denomination"
+            },
+            "title": "Denominations",
+            "type": "array"
+          },
+          "drawer_name": {
+            "title": "Drawer Name",
+            "type": "string"
+          },
+          "pos_cash_net_of_paid_outs": {
+            "title": "Pos Cash Net Of Paid Outs",
+            "type": "boolean"
+          },
+          "tolerance": {
+            "title": "Tolerance",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "drawer_name",
+          "default_float",
+          "denominations",
+          "categories",
+          "pos_cash_net_of_paid_outs",
+          "tolerance",
+          "day_cutoff"
+        ],
+        "title": "ShiftSnapshot",
+        "type": "object"
+      },
       "ShiftTimes": {
         "properties": {
           "break_end": {
@@ -1557,6 +5328,79 @@
           "badge"
         ],
         "title": "StaffShift",
+        "type": "object"
+      },
+      "Tender": {
+        "description": "A non-cash payment type: Interac, cheques, gift certificates... With a\nrole other than PAYMENT or USED_DEPOSIT it isn't a payment towards today's\nsales, only money the sheet has to know about.",
+        "properties": {
+          "active": {
+            "default": true,
+            "title": "Active",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_deposit": {
+            "default": false,
+            "title": "In Deposit",
+            "type": "boolean"
+          },
+          "includes_tips": {
+            "default": false,
+            "title": "Includes Tips",
+            "type": "boolean"
+          },
+          "itemized": {
+            "default": false,
+            "title": "Itemized",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "paid_by": {
+            "default": false,
+            "title": "Paid By",
+            "type": "boolean"
+          },
+          "per_terminal": {
+            "default": false,
+            "title": "Per Terminal",
+            "type": "boolean"
+          },
+          "role": {
+            "default": "",
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "Tender",
+        "type": "object"
+      },
+      "Terminal": {
+        "description": "A card terminal at a drawer, as a count sheet snapshots it. The id is\nits place in the drawer's list when the sheet was made (\"t1\", \"t2\"...).",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "Terminal",
         "type": "object"
       },
       "ThisDevice": {
@@ -1953,6 +5797,2163 @@
           }
         },
         "summary": "Session"
+      }
+    },
+    "/api/v1/cash/days/{date}": {
+      "get": {
+        "description": "The Cash home: a card for each drawer.",
+        "operationId": "cash_day",
+        "parameters": [
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashDayAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Day"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/count": {
+      "get": {
+        "description": "A drawer's count sheet, blank if it has none yet. With records off\n(``keep_records`` false), the calculator.",
+        "operationId": "cash_count",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashCountAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Count"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/count/calculate": {
+      "post": {
+        "description": "Work out a count as typed, as the calculator does, and save nothing.\nWorks whether or not records are kept.",
+        "operationId": "cash_count_calculate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashCountCalculate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashCountSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`. `invalid_request`: the sheet's own rules, as `message` says."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Calculate Count"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/count/finalize": {
+      "post": {
+        "description": "Save, and make the sheet final if it's complete. Otherwise it stays a\ndraft, and ``errors`` says why.",
+        "operationId": "cash_count_finalize",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashCountSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashCountSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator. `version_conflict`: saved by someone else since. `sheet_final`: reopen it first."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Finalize Count"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/count/move": {
+      "post": {
+        "description": "Give a count sheet another business date.",
+        "operationId": "cash_count_move",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashMove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashMoved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`. `invalid_request`: the sheet's own rules, as `message` says."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator. `sheet_final`: reopen it first."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Move Count"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/count/reopen": {
+      "post": {
+        "description": "Open a final sheet for changes, which its edit log then keeps.",
+        "operationId": "cash_count_reopen",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashReopen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashOk"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`. `invalid_request`: the sheet's own rules, as `message` says."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Reopen Count"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/count/save": {
+      "post": {
+        "description": "Save what's typed so far. 200 even with fields that couldn't be read:\nsee ``errors``.",
+        "operationId": "cash_count_save",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashCountSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashCountSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator. `version_conflict`: saved by someone else since. `sheet_final`: reopen it first."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Save Count"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/float": {
+      "get": {
+        "description": "A drawer's float sheet, blank if it has none yet.",
+        "operationId": "cash_float",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashFloatAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Float Sheet"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/float/move": {
+      "post": {
+        "description": "Give a float sheet another business date.",
+        "operationId": "cash_float_move",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashMove"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashMoved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`. `invalid_request`: the sheet's own rules, as `message` says."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Move Float"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/float/save": {
+      "post": {
+        "description": "Save what's typed so far, as for a count sheet.",
+        "operationId": "cash_float_save",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashFloatSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashFloatSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator. `version_conflict`: saved by someone else since."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Save Float"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/shifts": {
+      "post": {
+        "description": "Start the drawer's next shift change count, timed now. While one isn't\nsigned off yet, that one is the answer, and nothing new is made.",
+        "operationId": "cash_shifts_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashShiftAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`. `invalid_request`: the sheet's own rules, as `message` says."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Start Shift"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/shifts/{id}": {
+      "delete": {
+        "description": "Delete a shift change count started by mistake: only one that was\nnever signed off.",
+        "operationId": "cash_shift_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`. `invalid_request`: the sheet's own rules, as `message` says."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Delete Shift"
+      },
+      "get": {
+        "description": "A shift change count.",
+        "operationId": "cash_shift",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashShiftAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Shift"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/shifts/{id}/finalize": {
+      "post": {
+        "description": "Save, and sign it off if it's complete: a time, and two different\nnames. Otherwise it stays a draft, and ``errors`` says why.",
+        "operationId": "cash_shift_finalize",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashShiftSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashShiftSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator. `version_conflict`: saved by someone else since. `sheet_final`: reopen it first."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Finalize Shift"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/shifts/{id}/reopen": {
+      "post": {
+        "description": "Open a signed-off shift change count for changes.",
+        "operationId": "cash_shift_reopen",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashReopen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashOk"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`. `invalid_request`: the sheet's own rules, as `message` says."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Reopen Shift"
+      }
+    },
+    "/api/v1/cash/days/{date}/drawers/{drawer}/shifts/{id}/save": {
+      "post": {
+        "description": "Save what's typed so far, as for a count sheet.",
+        "operationId": "cash_shift_save",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "drawer",
+            "required": true,
+            "schema": {
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "title": "Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashShiftSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashShiftSaved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_found`: no such drawer, or shift change count, that day."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator. `version_conflict`: saved by someone else since. `sheet_final`: reopen it first."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Save Shift"
+      }
+    },
+    "/api/v1/cash/days/{date}/summary": {
+      "get": {
+        "description": "Every drawer side by side, with totals.",
+        "operationId": "cash_summary",
+        "parameters": [
+          {
+            "description": "The business date, YYYY-MM-DD.",
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "description": "The business date, YYYY-MM-DD.",
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Summary"
+      }
+    },
+    "/api/v1/cash/history": {
+      "get": {
+        "description": "The count, shift change and float sheets in a range, newest first.",
+        "operationId": "cash_history",
+        "parameters": [
+          {
+            "description": "YYYY-MM-DD; 30 days before the end unless given.",
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "YYYY-MM-DD; 30 days before the end unless given.",
+              "format": "date",
+              "title": "Start",
+              "type": "string"
+            }
+          },
+          {
+            "description": "YYYY-MM-DD; tomorrow unless given.",
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "YYYY-MM-DD; tomorrow unless given.",
+              "format": "date",
+              "title": "End",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A drawer's id; every drawer unless given.",
+            "in": "query",
+            "name": "drawer",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "A drawer's id; every drawer unless given.",
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "count, shift or float; anything else is every kind.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "count, shift or float; anything else is every kind.",
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "History"
+      }
+    },
+    "/api/v1/cash/history.csv": {
+      "get": {
+        "description": "The same sheets as a CSV file for a spreadsheet, amounts as plain\ndollars (1234.50).",
+        "operationId": "cash_history_csv",
+        "parameters": [
+          {
+            "description": "YYYY-MM-DD; 30 days before the end unless given.",
+            "in": "query",
+            "name": "start",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "YYYY-MM-DD; 30 days before the end unless given.",
+              "format": "date",
+              "title": "Start",
+              "type": "string"
+            }
+          },
+          {
+            "description": "YYYY-MM-DD; tomorrow unless given.",
+            "in": "query",
+            "name": "end",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "YYYY-MM-DD; tomorrow unless given.",
+              "format": "date",
+              "title": "End",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A drawer's id; every drawer unless given.",
+            "in": "query",
+            "name": "drawer",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "A drawer's id; every drawer unless given.",
+              "title": "Drawer",
+              "type": "string"
+            }
+          },
+          {
+            "description": "count, shift or float; anything else is every kind.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "count, shift or float; anything else is every kind.",
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Never sent.",
+                  "not": {}
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The CSV file the web page exports."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`invalid_request`: a date that isn't one, named in `field`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`records_off`: the Cash tab is only a calculator."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "History Csv"
+      }
+    },
+    "/api/v1/cash/settings": {
+      "get": {
+        "description": "The drawers, payment types, line-item categories and denominations.\nOn the web only the admin sees these; here any device with ``cash``.",
+        "operationId": "cash_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashSettingsAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Read Settings"
+      },
+      "patch": {
+        "description": "Change the fields sent. A list is replaced whole; a saved row left out\nof one is kept, inactive.",
+        "operationId": "cash_settings_update",
+        "parameters": [
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CashSettingsPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CashSettingsAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed` or `unknown_field`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `cash`. `admin_only`: a manager is signed in, and this is for the admin."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: saved by someone else since."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Change Settings"
       }
     },
     "/api/v1/changes": {

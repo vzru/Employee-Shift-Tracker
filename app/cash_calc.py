@@ -121,6 +121,12 @@ class InputError(ValueError):
     written for the person typing it."""
 
 
+class NotText(str):
+    """Stands in for a field the iPad and Mac app sent as something other than
+    text (api/cash_schemas.py). Never read as an amount: a JSON 1250 could be
+    dollars or cents, and 12.5 isn't exact."""
+
+
 _MONEY_RE = re.compile(r"^\$?(?P<whole>[0-9]{1,3}(?:,[0-9]{3})+|[0-9]*)(?:\.(?P<frac>[0-9]*))?$")
 _QTY_RE = re.compile(r"^[0-9]+$")
 _MAX_MONEY_CHARS = 16       # "$9,999,999,999.99"
@@ -134,6 +140,8 @@ def parse_money(text) -> int:
     negatives, more than 2 decimal places, misplaced commas and anything
     that isn't a number, with a message to show next to the field.
     """
+    if isinstance(text, NotText):
+        raise InputError("Send amounts as text, like 12.50")
     if isinstance(text, bool):
         raise InputError("Enter an amount, like 12.50")
     if isinstance(text, int):
@@ -162,6 +170,8 @@ def parse_money(text) -> int:
 
 def parse_quantity(text) -> int:
     """A count of bills, coins or rolls: a whole number, 0 or more. Empty is 0."""
+    if isinstance(text, NotText):
+        raise InputError("Send counts as text, like 12")
     if isinstance(text, bool):
         raise InputError("Enter a whole number, 0 or more")
     if isinstance(text, int):

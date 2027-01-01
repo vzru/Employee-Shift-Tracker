@@ -123,6 +123,8 @@ class ClockSafety(ApiModel):
 
 class Board(ApiModel):
     departments: list[Department]
+    # The day the current pay week began: what ``week_shifts`` goes back to.
+    pay_week_start: date
     dialog_rules: DialogRules
     clock_safety: ClockSafety
     # Changes whenever anything above does.
@@ -156,6 +158,7 @@ def kiosk_board() -> Board:
     out = Board(
         departments=[Department(name=name, color_index=data.colors[name], cards=[*map(card, cards)])
                      for name, cards in data.departments],
+        pay_week_start=data.pay_week_start.date(),
         dialog_rules=DialogRules(**board.dialog_rules()),
         clock_safety=ClockSafety(enabled=safety.enabled, buffer_minutes=safety.buffer_minutes))
     out.version = versions.of(out)

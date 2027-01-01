@@ -26,10 +26,8 @@ from urllib.parse import quote, quote_plus
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 
-from .. import audit, cash, cash_backup, cash_calc as cc, paths, security
-from ..cash_models import (
-    ENTERED, FINAL, USED_DEPOSIT, CashDay, TenderEntry, TerminalAmount,
-)
+from .. import audit, cash, cash_backup, cash_calc as cc, cash_sheets, paths, security
+from ..cash_models import USED_DEPOSIT, TenderEntry, TerminalAmount
 from ..deps import _RedirectException, redirect, require_admin, templates
 
 router = APIRouter()
@@ -58,10 +56,6 @@ async def require_staff_cash(request: Request) -> str:
     return role
 
 
-CALC_ONLY_MESSAGE = ("Saving is turned off: the Cash tab is only a calculator for now "
-                     "(Cash settings, Keep records). Reload the page.")
-
-
 def records_on(request: Request) -> None:
     """For everything that saves sheets or reads saved ones. While records
     are off (the Cash tab is only a calculator), a page goes to the count
@@ -70,10 +64,10 @@ def records_on(request: Request) -> None:
         return
     if request.method == "GET":
         raise _RedirectException("/cash/count")
-    raise HTTPException(409, CALC_ONLY_MESSAGE)
+    raise HTTPException(409, cash_sheets.CALC_ONLY_MESSAGE)
 
 
-def _parse_date(text: Optional[str], default: date) -> date:
+def _parse_date(text: Optional[str], default: Optional[date]) -> Optional[date]:
     try:
         return date.fromisoformat((text or "").strip()) if text else default
     except ValueError:
@@ -106,43 +100,24 @@ def _rev(body: dict) -> int:
         return 0
 
 
-def _saved_at() -> str:
-    from ..timeutil import format_ampm, now_local
-    return format_ampm(now_local().time())
-
-
-def _tabs(settings, day, d: date, kind: str) -> list[dict]:
+def _tabs(tabs: list[dict], d: date, kind: str) -> list[dict]:
     """The drawer tabs across the top of a float or count page."""
-    tabs = []
-    for did, name in cash._drawer_columns(settings, [day]):
-        if kind == "count":
-            sheet = day.counts.get(did)
-            status = cash.status_label(sheet)
-        else:
-            status = "Built" if did in day.floats else "Not built"
-        tabs.append({"id": did, "name": name, "status": status,
-                     "url": f"/cash/{kind}?date={d.isoformat()}&drawer={quote_plus(did)}"})
-    return tabs
+    return [{**t, "url": f"/cash/{kind}?date={d.isoformat()}&drawer={quote_plus(t['id'])}"}
+            for t in tabs]
 
 
-def _steps(day, d: date, drawer_id: str, current: str) -> dict:
-    """The drawer's counts for the day, in order: each shift change count,
-    then the closing count. ``current`` is a shift id or "count"."""
-    shifts = cash.shifts_of(day, drawer_id)
-    closing = day.counts.get(drawer_id)
+def _steps(steps: dict, d: date, drawer_id: str) -> dict:
+    """The drawer's counts for the day, in order, each with its page."""
     base = f"date={d.isoformat()}&drawer={quote_plus(drawer_id)}"
-    items = [{"id": sh.id, "label": f"Shift change {sh.time}".rstrip(),
-              "status": cash.shift_status(sh), "url": f"/cash/shift?{base}&id={quote_plus(sh.id)}"}
-             for sh in shifts]
-    items.append({"id": "count", "label": "Closing count", "status": cash.status_label(closing),
-                  "url": f"/cash/count?{base}"})
-    open_shift = next((sh for sh in shifts if sh.status != FINAL), None)
-    return {
-        "items": items, "current": current, "date": d.isoformat(), "drawer": drawer_id,
-        "can_start": (open_shift is None and len(shifts) < cash.MAX_SHIFTS
-                      and (closing is None or closing.status != FINAL)),
-        "has_shifts": bool(shifts),
-    }
+    items = [{**it, "url": (f"/cash/count?{base}" if it["id"] == "count"
+                            else f"/cash/shift?{base}&id={quote_plus(it['id'])}")}
+             for it in steps["items"]]
+    return {**steps, "items": items, "date": d.isoformat(), "drawer": drawer_id}
+
+
+def _missing(request: Request, ctx: dict, what: str, d: date):
+    return templates.TemplateResponse(request, "cash_missing.html", {
+        **ctx, "what": what, "message": cash_sheets.missing_message(what, d)}, status_code=404)
 
 
 def _cash_context(request: Request, settings, section: str) -> dict:
@@ -177,52 +152,27 @@ def cash_home(request: Request, ok: str | None = None, err: str | None = None):
 
 # --- Float sheet -------------------------------------------------------------
 
-def _pick(settings, day, drawer_id: str, kind: str):
-    """(drawer id, drawer name, saved sheet or None, Drawer or None) for the
-    page; drawer_id empty picks the first drawer. None if there's no such
-    drawer to show."""
-    sheets = day.counts if kind == "count" else day.floats
-    if not drawer_id:
-        cols = cash._drawer_columns(settings, [day])
-        if not cols:
-            return None
-        drawer_id = cols[0][0]
-    sheet = sheets.get(drawer_id)
-    drawer = cash.drawer_by_id(settings, drawer_id)
-    if sheet is None and (drawer is None or not drawer.active):
-        return None
-    name = sheet.snapshot.drawer_name if sheet else drawer.name
-    return drawer_id, name, sheet, drawer
-
-
 @router.get("/cash/float", dependencies=[Depends(records_on)])
 def float_page(request: Request, drawer: str = ""):
     settings = cash.load_settings()
     d = _parse_date(request.query_params.get("date"), cash.business_today(settings) + timedelta(days=1))
-    day = cash.load_day(d)
-    picked = _pick(settings, day, drawer, "float")
+    page = cash_sheets.float_page(settings, d, drawer)
     ctx = _cash_context(request, settings, "float")
-    if picked is None:
-        return templates.TemplateResponse(request, "cash_missing.html", {
-            **ctx, "what": "float sheet", "d": d}, status_code=404)
-    did, name, sheet, drawer_obj = picked
-    saved = sheet is not None
-    if sheet is None:
-        sheet = cash.new_float_sheet(d, drawer_obj, settings)
-    snap = sheet.snapshot
+    if page is None:
+        return _missing(request, ctx, "float sheet", d)
+    snap = page.sheet.snapshot
     return templates.TemplateResponse(request, "cash_float.html", {
-        **ctx, "d": d, "label": cash.long_date(d), "drawer_id": did, "drawer_name": name,
-        "tabs": _tabs(settings, day, d, "float"), "saved": saved,
+        **ctx, "d": d, "label": cash.long_date(d), "drawer_id": page.drawer_id,
+        "drawer_name": page.drawer_name, "tabs": _tabs(page.tabs, d, "float"), "saved": page.saved,
         "groups": cash.denomination_groups(snap.denominations),
         "cfg": {
-            "date": d.isoformat(), "drawer": did, "rev": sheet.rev,
-            "form": cash.float_form(sheet), "view": cash.float_view(sheet),
-            "mix": {k: str(v) for k, v in snap.default_mix.items()},
+            "date": d.isoformat(), "drawer": page.drawer_id, "rev": page.sheet.rev,
+            "form": page.form, "view": page.view, "mix": page.mix,
             "saveUrl": "/cash/float/save", "moveUrl": "/cash/float/move",
             "pageUrl": "/cash/float", "loginUrl": ctx["login_url"],
         },
         "has_mix": bool(snap.default_mix), "names": cash.name_suggestions(),
-        "updated_at": sheet.updated_at if saved else "",
+        "updated_at": page.updated_at,
     })
 
 
@@ -233,15 +183,14 @@ async def float_save(request: Request):
     if d is None:
         return _error("Choose a business date.")
     try:
-        sheet, errors = cash.save_float(d, str(body.get("drawer") or ""),
-                                        body.get("form") if isinstance(body.get("form"), dict) else {},
-                                        _rev(body))
+        saved = cash_sheets.save_float(
+            d, str(body.get("drawer") or ""),
+            body.get("form") if isinstance(body.get("form"), dict) else {}, _rev(body))
     except cash.Conflict as e:
         return _error(str(e), 409, conflict=True)
     except cash.CashError as e:
         return _error(str(e))
-    return {"ok": True, "rev": sheet.rev, "errors": errors, "view": cash.float_view(sheet),
-            "saved_at": _saved_at()}
+    return {"ok": True, **saved}
 
 
 @router.post("/cash/float/move", dependencies=[Depends(records_on)])
@@ -260,69 +209,50 @@ async def float_move(request: Request):
 
 # --- Count sheet -------------------------------------------------------------
 
-def _log_rows(sheet) -> list[dict]:
-    rows = []
-    for e in sheet.log:
-        rows.append({"ts": e.ts[:16].replace("T", " "), "kind": e.kind, "field": e.field,
-                     "old": e.old, "new": e.new, "reason": e.reason,
-                     "by": {"admin": "Admin", "manager": "Manager"}.get(e.by, "")})
-    return rows
-
-
 @router.get("/cash/count")
 def count_page(request: Request, drawer: str = "", err: str | None = None):
     settings = cash.load_settings()
     d = _parse_date(request.query_params.get("date"), cash.business_today(settings))
     if not settings.keep_records:
         return _calc_page(request, settings, d, drawer)
-    day = cash.load_day(d)
-    picked = _pick(settings, day, drawer, "count")
+    page = cash_sheets.count_page(settings, d, drawer)
     ctx = _cash_context(request, settings, "count")
-    if picked is None:
-        return templates.TemplateResponse(request, "cash_missing.html", {
-            **ctx, "what": "count sheet", "d": d}, status_code=404)
-    did, name, sheet, drawer_obj = picked
-    saved = sheet is not None
-    if sheet is None:
-        sheet, _ = cash.count_or_blank(d, drawer_obj, settings)
-    else:
-        cash._sync_float(sheet, day)
-    shifts = cash.shifts_of(day, did)
+    if page is None:
+        return _missing(request, ctx, "count sheet", d)
+    sheet, did = page.sheet, page.drawer_id
     snap = sheet.snapshot
-    final = sheet.status == FINAL
     return templates.TemplateResponse(request, "cash_count.html", {
-        **ctx, "d": d, "label": cash.long_date(d), "drawer_id": did, "drawer_name": name,
-        "tabs": _tabs(settings, day, d, "count"), "steps": _steps(day, d, did, "count"),
-        "can_move": not shifts, "err": err, "saved": saved, "sheet": sheet,
-        "final": final, "status": cash.status_label(sheet if saved else None),
+        **ctx, "d": d, "label": cash.long_date(d), "drawer_id": did,
+        "drawer_name": page.drawer_name, "tabs": _tabs(page.tabs, d, "count"),
+        "steps": _steps(page.steps, d, did), "can_move": page.can_move, "err": err,
+        "saved": page.saved, "sheet": sheet, "final": page.final, "status": page.status_label,
         "groups": cash.denomination_groups(snap.denominations),
         "categories": snap.categories, "tenders": snap.tenders,
         "card_tenders": {t.id: cash.card_tenders(t, snap) for t in snap.tenders},
         "row_choices": {t.id: cash.row_choices(t, snap) for t in snap.tenders},
         "line_types": [(t, cc.LINE_TYPE_LABELS[t]) for t in cc.LINE_TYPES],
-        "names": cash.name_suggestions(), "log": _log_rows(sheet),
+        "names": cash.name_suggestions(), "log": cash_sheets.log_rows(sheet),
         "pos_net_note": snap.pos_cash_net_of_paid_outs,
         "cfg": {
             "date": d.isoformat(), "drawer": did, "rev": sheet.rev,
-            "final": final, "form": cash.count_form(sheet), "view": cash.count_view(sheet, shifts),
+            "final": page.final, "form": page.form, "view": page.view,
             "categories": [{"id": c.id, "name": c.name, "type": c.type} for c in snap.categories],
             "lineTypes": {t: cc.LINE_TYPE_LABELS[t] for t in cc.LINE_TYPES},
             "saveUrl": "/cash/count/save", "finalizeUrl": "/cash/count/finalize",
             "reopenUrl": "/cash/count/reopen", "moveUrl": "/cash/count/move",
             "pageUrl": "/cash/count", "loginUrl": ctx["login_url"],
             "signedIn": bool(_role(request)),
-            **_terminal_cfg(snap, drawer_obj),
+            **_limits_cfg(page.limits),
         },
     })
 
 
-def _terminal_cfg(snap, drawer_obj) -> dict:
-    """What the count page needs to add card terminals to a sheet."""
+def _limits_cfg(limits: dict) -> dict:
+    """cash_sheets.limits under the names the page's script uses."""
     return {
-        "maxCashiers": cash.MAX_CASHIERS, "defaultFloat": cc.plain_dollars(snap.default_float),
-        "perTerminal": [t.id for t in snap.tenders if t.per_terminal and not t.itemized],
-        "maxTerminals": cash.MAX_TERMINALS, "maxPos": cash.MAX_POS,
-        "baseTerminals": len(drawer_obj.terminals) if drawer_obj is not None else 0,
+        "maxCashiers": limits["max_cashiers"], "defaultFloat": limits["default_float"],
+        "perTerminal": limits["per_terminal"], "maxTerminals": limits["max_terminals"],
+        "maxPos": limits["max_pos"], "baseTerminals": limits["base_terminals"],
     }
 
 
@@ -330,18 +260,16 @@ def _calc_page(request: Request, settings, d: date, drawer: str):
     """The count page as a calculator: always a blank sheet from the
     current settings, worked out as it's typed and never saved."""
     ctx = _cash_context(request, settings, "count")
-    picked = _pick(settings, CashDay(), drawer, "count")
-    if picked is None:
-        return templates.TemplateResponse(request, "cash_missing.html", {
-            **ctx, "what": "count sheet", "d": d}, status_code=404)
-    did, name, _, drawer_obj = picked
-    sheet = cash.new_calc_sheet(d, drawer_obj, settings)
+    page = cash_sheets.calc_page(settings, d, drawer)
+    if page is None:
+        return _missing(request, ctx, "count sheet", d)
+    sheet, did = page.sheet, page.drawer_id
     snap = sheet.snapshot
-    tabs = [{**t, "status": ""} for t in _tabs(settings, CashDay(), d, "count")]
     return templates.TemplateResponse(request, "cash_count.html", {
-        **ctx, "d": d, "label": cash.long_date(d), "drawer_id": did, "drawer_name": name,
-        "tabs": tabs, "steps": None, "can_move": False, "err": None, "saved": False,
-        "sheet": sheet, "final": False, "status": "",
+        **ctx, "d": d, "label": cash.long_date(d), "drawer_id": did,
+        "drawer_name": page.drawer_name, "tabs": _tabs(page.tabs, d, "count"), "steps": page.steps,
+        "can_move": page.can_move, "err": None, "saved": page.saved, "sheet": sheet,
+        "final": page.final, "status": "",
         "groups": cash.denomination_groups(snap.denominations),
         "categories": snap.categories, "tenders": snap.tenders,
         "card_tenders": {t.id: cash.card_tenders(t, snap) for t in snap.tenders},
@@ -350,7 +278,7 @@ def _calc_page(request: Request, settings, d: date, drawer: str):
         "names": [], "log": [],
         "cfg": {
             "date": d.isoformat(), "drawer": did, "rev": 0, "final": False, "calcOnly": True,
-            "form": cash.count_form(sheet), "view": cash.count_view(sheet),
+            "form": page.form, "view": page.view,
             "categories": [{"id": c.id, "name": c.name, "type": c.type} for c in snap.categories],
             "lineTypes": {t: cc.LINE_TYPE_LABELS[t] for t in cc.LINE_TYPES},
             "saveUrl": "/cash/count/calc", "pageUrl": "/cash/count",
@@ -358,7 +286,7 @@ def _calc_page(request: Request, settings, d: date, drawer: str):
             "paidBy": {t.id: cards[0].id for t in snap.tenders
                        if (cards := cash.card_tenders(t, snap))},
             "loginUrl": ctx["login_url"], "signedIn": bool(_role(request)),
-            **_terminal_cfg(snap, drawer_obj),
+            **_limits_cfg(page.limits),
         },
     })
 
@@ -372,14 +300,9 @@ async def count_calc(request: Request):
         return _error("Choose a business date.")
     form = body.get("form") if isinstance(body.get("form"), dict) else {}
     try:
-        sheet, errors = cash.calc_count(d, str(body.get("drawer") or ""), form)
+        return {"ok": True, **cash_sheets.calculate(d, str(body.get("drawer") or ""), form)}
     except cash.CashError as e:
         return _error(str(e))
-    out = {"ok": True, "rev": 0, "errors": errors, "view": cash.count_view(sheet),
-           "status": sheet.status, "saved_at": ""}
-    if sheet.float_source != ENTERED:
-        out["float_text"] = cc.plain_dollars(sheet.float_amount)
-    return out
 
 
 async def _count_write(request: Request, finalize: bool):
@@ -388,27 +311,15 @@ async def _count_write(request: Request, finalize: bool):
     if d is None:
         return _error("Choose a business date.")
     form = body.get("form") if isinstance(body.get("form"), dict) else {}
-    drawer_id = str(body.get("drawer") or "")
-    by = _role(request)
     try:
-        if finalize:
-            sheet, errors = cash.finalize_count(d, drawer_id, form, _rev(body), by)
-        else:
-            sheet, errors = cash.save_count(d, drawer_id, form, _rev(body), by)
+        return {"ok": True, **cash_sheets.save_count(
+            d, str(body.get("drawer") or ""), form, _rev(body), _role(request), finalize)}
     except cash.Conflict as e:
         return _error(str(e), 409, conflict=True)
     except cash.Locked as e:
         return _error(str(e), 409, locked=True)
     except cash.CashError as e:
         return _error(str(e))
-    if finalize and sheet.status == FINAL:
-        cash_backup.backup_quietly("finalize")
-    shifts = cash.shifts_of(cash.load_day(d), drawer_id)
-    out = {"ok": True, "rev": sheet.rev, "errors": errors, "view": cash.count_view(sheet, shifts),
-           "status": sheet.status, "saved_at": _saved_at()}
-    if sheet.float_source != ENTERED:
-        out["float_text"] = cc.plain_dollars(sheet.float_amount)
-    return out
 
 
 @router.post("/cash/count/save", dependencies=[Depends(records_on)])
@@ -457,16 +368,12 @@ async def count_move(request: Request):
 def count_print(request: Request, drawer: str = ""):
     settings = cash.load_settings()
     d = _parse_date(request.query_params.get("date"), cash.business_today(settings))
-    day = cash.load_day(d)
-    picked = _pick(settings, day, drawer, "count")
-    if picked is None or picked[2] is None:
+    page = cash_sheets.count_page(settings, d, drawer)
+    if page is None or not page.saved:
         return redirect(f"/cash/count?date={d.isoformat()}&drawer={quote_plus(drawer)}")
-    did, name, sheet, _ = picked
-    cash._sync_float(sheet, day)
-    shifts = cash.shifts_of(day, did)
+    did, name, sheet, view = page.drawer_id, page.drawer_name, page.sheet, page.view
     snap = sheet.snapshot
     cats = {c.id: c for c in snap.categories}
-    view = cash.count_view(sheet, shifts)
     return templates.TemplateResponse(request, "cash_count_print.html", {
         "d": d, "label": cash.long_date(d), "drawer_name": name, "sheet": sheet,
         "status": cash.status_label(sheet), "view": view,
@@ -479,7 +386,7 @@ def count_print(request: Request, drawer: str = ""):
              "amount": cc.format_cad(li.amount), "note": li.note, "time": li.time, "shift": ""}
             for li in sheet.line_items],
         "tender_items": _tender_items(sheet),
-        "log": _log_rows(sheet), "back": f"/cash/count?date={d.isoformat()}&drawer={quote_plus(did)}",
+        "log": cash_sheets.log_rows(sheet), "back": f"/cash/count?date={d.isoformat()}&drawer={quote_plus(did)}",
     })
 
 
@@ -521,29 +428,26 @@ def shift_new(request: Request, date_: str = Form("", alias="date"), drawer: str
 def shift_page(request: Request, drawer: str = "", id: str = ""):
     settings = cash.load_settings()
     d = _parse_date(request.query_params.get("date"), cash.business_today(settings))
-    day = cash.load_day(d)
-    shifts = cash.shifts_of(day, drawer)
-    i = next((n for n, sh in enumerate(shifts) if sh.id == id), None)
-    if i is None:
+    page = cash_sheets.shift_page(settings, d, drawer, id)
+    if page is None:
         return redirect(f"/cash/count?date={d.isoformat()}&drawer={quote_plus(drawer)}")
-    sh = shifts[i]
+    sh = page.shift
     snap = sh.snapshot
     ctx = _cash_context(request, settings, "count")
-    final = sh.status == FINAL
     return templates.TemplateResponse(request, "cash_shift.html", {
         **ctx, "d": d, "label": cash.long_date(d), "drawer_id": drawer,
-        "drawer_name": snap.drawer_name, "tabs": _tabs(settings, day, d, "count"),
-        "steps": _steps(day, d, drawer, sh.id), "can_move": False,
-        "shift": sh, "first": i == 0, "prev": shifts[i - 1] if i else None,
-        "final": final, "status": cash.shift_status(sh),
+        "drawer_name": snap.drawer_name, "tabs": _tabs(page.tabs, d, "count"),
+        "steps": _steps(page.steps, d, drawer), "can_move": False,
+        "shift": sh, "first": page.first, "prev": None if page.first else page.shifts[page.i - 1],
+        "final": page.final, "status": cash.shift_status(sh),
         "groups": cash.denomination_groups(snap.denominations),
         "categories": snap.categories,
         "line_types": [(t, cc.LINE_TYPE_LABELS[t]) for t in cc.LINE_TYPES],
-        "names": cash.name_suggestions(), "log": _log_rows(sh),
-        "can_delete": not final and not sh.finalized_at,
+        "names": cash.name_suggestions(), "log": cash_sheets.log_rows(sh),
+        "can_delete": page.can_delete,
         "cfg": {
             "date": d.isoformat(), "drawer": drawer, "id": sh.id, "rev": sh.rev,
-            "final": final, "form": cash.shift_form(sh), "view": cash.shift_view(shifts, i),
+            "final": page.final, "form": page.form, "view": page.view,
             "categories": [{"id": c.id, "name": c.name, "type": c.type} for c in snap.categories],
             "lineTypes": {t: cc.LINE_TYPE_LABELS[t] for t in cc.LINE_TYPES},
             "saveUrl": "/cash/shift/save", "finalizeUrl": "/cash/shift/finalize",
@@ -561,27 +465,16 @@ async def _shift_write(request: Request, finalize: bool):
     if d is None:
         return _error("Choose a business date.")
     form = body.get("form") if isinstance(body.get("form"), dict) else {}
-    drawer_id, sid = str(body.get("drawer") or ""), str(body.get("id") or "")
-    by = _role(request)
     try:
-        if finalize:
-            shifts, i, errors = cash.finalize_shift(d, drawer_id, sid, form, _rev(body), by)
-        else:
-            shifts, i, errors = cash.save_shift(d, drawer_id, sid, form, _rev(body), by)
+        return {"ok": True, **cash_sheets.save_shift(
+            d, str(body.get("drawer") or ""), str(body.get("id") or ""), form, _rev(body),
+            _role(request), finalize)}
     except cash.Conflict as e:
         return _error(str(e), 409, conflict=True)
     except cash.Locked as e:
         return _error(str(e), 409, locked=True)
     except cash.CashError as e:
         return _error(str(e))
-    sh = shifts[i]
-    if finalize and sh.status == FINAL:
-        cash_backup.backup_quietly("finalize")
-    out = {"ok": True, "rev": sh.rev, "errors": errors, "view": cash.shift_view(shifts, i),
-           "status": sh.status, "saved_at": _saved_at()}
-    if i == 0 and sh.float_source != ENTERED:
-        out["float_text"] = cc.plain_dollars(sh.float_amount)
-    return out
 
 
 @router.post("/cash/shift/save", dependencies=[Depends(records_on)])
@@ -640,23 +533,17 @@ def daily_summary(request: Request, _: str = Depends(require_staff_cash)):
 
 
 def _history_filters(request: Request, settings) -> dict:
-    today = cash.business_today(settings)
-    end = _parse_date(request.query_params.get("end"), today + timedelta(days=1))
-    start = _parse_date(request.query_params.get("start"), end - timedelta(days=30))
-    if start > end:
-        start, end = end, start
-    drawer = request.query_params.get("drawer", "")
-    kind = request.query_params.get("kind", "")
-    if kind not in cash.HISTORY_KINDS:
-        kind = ""
-    return {"start": start, "end": end, "drawer": drawer, "kind": kind}
+    asked = request.query_params
+    return cash_sheets.history_filters(
+        settings, _parse_date(asked.get("start"), None), _parse_date(asked.get("end"), None),
+        asked.get("drawer", ""), asked.get("kind", ""))
 
 
 @router.get("/cash/history", dependencies=[Depends(records_on)])
 def history_page(request: Request, _: str = Depends(require_staff_cash)):
     settings = cash.load_settings()
     f = _history_filters(request, settings)
-    rows = cash.history(f["start"], f["end"], f["drawer"], f["kind"])
+    rows = cash_sheets.history(f)
     query = (f"start={f['start'].isoformat()}&end={f['end'].isoformat()}"
              f"&drawer={quote_plus(f['drawer'])}&kind={f['kind']}")
     return templates.TemplateResponse(request, "cash_history.html", {
@@ -668,11 +555,8 @@ def history_page(request: Request, _: str = Depends(require_staff_cash)):
 
 @router.get("/cash/history.csv", dependencies=[Depends(records_on)])
 def history_csv(request: Request, _: str = Depends(require_staff_cash)):
-    settings = cash.load_settings()
-    f = _history_filters(request, settings)
-    rows = cash.history(f["start"], f["end"], f["drawer"], f["kind"])
-    name = f"cash-history_{f['start'].isoformat()}_to_{f['end'].isoformat()}.csv"
-    return Response(content=cash.history_csv(rows).encode("utf-8-sig"),
+    name, content = cash_sheets.history_file(_history_filters(request, cash.load_settings()))
+    return Response(content=content,
                     media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -769,11 +653,9 @@ def settings_page(request: Request, _: str = Depends(require_admin)):
 @router.post("/admin/settings/cash")
 async def settings_save(request: Request, _: str = Depends(require_admin)):
     body = await _json_body(request)
-    new, errors = cash.settings_from_form(body, cash.load_settings())
+    new, errors = cash_sheets.save_settings(body, cash.load_settings())
     if errors:
         return JSONResponse({"ok": False, "errors": errors,
                              "error": "Some settings need fixing (marked in red)."},
                             status_code=400)
-    cash.save_settings(new)
-    audit.log("cash_settings_saved", "admin")
     return {"ok": True, "form": cash.settings_form(new)}
