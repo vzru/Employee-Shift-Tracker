@@ -58,7 +58,7 @@ class TestSettings:
         (data_dir / "cash" / "settings.json").unlink()      # as on first run
         s = cash.load_settings()
         assert [d.name for d in s.drawers] == ["Bowling", "Bar 1", "Bar 2"]   # Bowling goes live first
-        assert {d.default_float for d in s.drawers} == {50000}
+        assert {d.default_float for d in s.drawers} == {30000}
         assert [(t.name, t.itemized, t.per_terminal, t.in_deposit, t.paid_by) for t in s.tenders] == [
             ("Interac", False, True, False, False), ("Cheques", True, False, True, False),
             ("Gift certificates used", True, False, False, False),
@@ -997,6 +997,31 @@ class TestCalculatorSummary:
         for _, _, amount, parts in got:
             whole = [cents(a) for name, a in parts if not name.startswith(" ")]
             assert not whole or sum(whole) == cents(amount)
+        # The drawer total is the cash and non-cash together. From there the
+        # other steps lead to what should match the POS: off by the over/short.
+        s = cash.count_view(sheet)["summary"]
+        assert cents(s["drawer_total"]) == r.counted_cash + 199550
+        assert [(x["sign"], x["name"], x["amount"]) for x in s["drawer_steps"]] == [
+            ("−", "Float", "$200.00"), ("+", "Missing deposits", "$100.00"),
+            ("−", "Cash in (from safe)", "$20.00"), ("+", "To safe", "$400.00"),
+            ("+", "Spent", "$45.00")]
+        assert cents(s["drawer_total"]) + sum(
+            (1 if x["sign"] == "+" else -1) * cents(x["amount"])
+            for x in s["drawer_steps"]) == r.total_collected
+        assert r.total_collected - r.pos_grand_total == r.cash_variance
+
+    def test_drawer_total_with_a_deposits_cash_in(self, data_dir):
+        # $500 counted: the $200 float, a $100 envelope and $200 of sales. The
+        # POS has the party's full price, so there's nothing more to add.
+        sheet, errors = cash.calc_count(D, "bar1", {
+            "counts": {"b100": "5"}, "pos_grand_total": "350",
+            "tenders": {"interac": {"actual": "50"}, "booking": {"items": [
+                {"id": "k1", "ref": "Jones", "amount": "100", "paid_by": ""}]}}})
+        assert errors == {}
+        s = cash.count_view(sheet)["summary"]
+        assert (s["drawer_total"], s["total_collected"], s["cash_variance"]) == (
+            "$550.00", "$350.00", "$0.00")
+        assert [(x["sign"], x["name"]) for x in s["drawer_steps"]] == [("−", "Float")]
 
     def test_only_the_pos_and_payments_when_nothing_else_is_typed(self, data_dir):
         sheet, _ = cash.calc_count(D, "bar1", {"pos_grand_total": "100"})
@@ -1017,6 +1042,7 @@ class TestCalculatorSummary:
     def test_saved_sheets_have_their_own_summary(self, data_dir):
         sheet, _ = cash.save_count(D, "bar1", example_a_form(), 0)
         assert steps(sheet) == []
+        assert cash.count_view(sheet)["summary"]["drawer_steps"] == []
 
 
 class TestDepositsForAnotherDay:

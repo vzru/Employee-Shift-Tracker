@@ -304,10 +304,10 @@ def default_settings() -> CashSettings:
     return CashSettings(
         denominations=default_denominations(),
         drawers=[
-            Drawer(id="bowling", name="Bowling", default_float=50000,
+            Drawer(id="bowling", name="Bowling", default_float=30000,
                    terminals=["Terminal 1", "Terminal 2"], extra_cashiers=True),
-            Drawer(id="bar1", name="Bar 1", default_float=50000, terminals=["Terminal 1"]),
-            Drawer(id="bar2", name="Bar 2", default_float=50000, terminals=["Terminal 1"]),
+            Drawer(id="bar1", name="Bar 1", default_float=30000, terminals=["Terminal 1"]),
+            Drawer(id="bar2", name="Bar 2", default_float=30000, terminals=["Terminal 1"]),
         ],
         # Credit cards go through the Interac terminals and are in its totals.
         # A count sheet can add more terminals than a drawer starts with.

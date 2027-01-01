@@ -1109,6 +1109,9 @@ Cash tab only calculates, and nothing is kept:
   They're optional in the schema: make them optional in the app.
   `view.summary.steps` is the over/short step by step; on a kept sheet
   it's empty.
+  `drawer_total` is the counted cash and everything paid without cash;
+  `drawer_steps` go from there to `total_collected`, which should match
+  `pos_grand_total`. The steps are empty on a kept sheet too.
 - **`calculate` always works like the calculator**, with records on too: it takes
   only the POS grand totals. For a kept sheet, `save` is what gives its figures.
 

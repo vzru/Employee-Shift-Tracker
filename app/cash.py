@@ -667,6 +667,22 @@ def calc_steps(sheet: CalcSheet, r: cc.CountResult) -> list[dict]:
             for sign, name, amount, parts in steps]
 
 
+def drawer_steps(r: cc.CountResult, used: int) -> list[dict]:
+    """How the calculator gets from the drawer total (the counted cash and
+    what was paid without cash) to r.total_collected, which should match the
+    POS total. It's the same sum as calc_steps from the other end, so the
+    over/short is the same. ``used`` is every deposit for today; the ones
+    with their cash in are in the count already."""
+    steps = [("−", "Float", r.float_amount)] + [s for s in (
+        ("+", "Missing deposits", used - r.envelope_cash),
+        ("−", "Cash in (from safe)", r.cash_in),
+        ("+", "To safe", r.to_safe),
+        ("+", "Spent", r.spent),
+    ) if s[2]]
+    return [{"sign": sign, "name": name, "amount": cc.format_cad(amount), "parts": []}
+            for sign, name, amount in steps]
+
+
 def count_view(sheet: CountSheet, shifts: list[ShiftCount] = ()) -> dict:
     """The live figures for the count page, as display text. ``shifts`` are
     the drawer's shift change counts that day (see shifts_of)."""
@@ -729,6 +745,7 @@ def count_view(sheet: CountSheet, shifts: list[ShiftCount] = ()) -> dict:
     # the drawer count, so it comes and goes.
     used = sum(o.net_actual for o in r.tenders
                if any(t.id == o.id and t.role == USED_DEPOSIT for t in snap.tenders))
+    paid = sum(o.net_actual for o in r.tenders) - used
     # What goes in the deposit bag, when that's more than the cash.
     deposit_parts = []
     if any(out.in_deposit for out in r.tenders):
@@ -761,8 +778,10 @@ def count_view(sheet: CountSheet, shifts: list[ShiftCount] = ()) -> dict:
             "expected_cash": f(r.expected_cash),
             "cash_variance": signed(r.cash_variance), "cash_status": r.cash_status,
             "tenders": tenders, "non_cash": non_cash,
-            "paid_today": f(sum(o.net_actual for o in r.tenders) - used),
+            "paid_today": f(paid),
             "steps": calc_steps(sheet, r) if isinstance(sheet, CalcSheet) else [],
+            "drawer_total": f(r.counted_cash + paid),
+            "drawer_steps": drawer_steps(r, used) if isinstance(sheet, CalcSheet) else [],
             "pos_tender_sum": f(r.pos_tender_sum), "pos_grand_total": f(r.pos_grand_total),
             "pos_check": signed(r.pos_check), "pos_check_ok": r.pos_check == 0,
             "cash_collected": f(r.cash_collected), "total_collected": f(r.total_collected),

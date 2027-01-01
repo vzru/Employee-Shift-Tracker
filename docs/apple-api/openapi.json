@@ -2507,6 +2507,17 @@
             "title": "Deposit Parts",
             "type": "array"
           },
+          "drawer_steps": {
+            "items": {
+              "$ref": "#/components/schemas/CashCalcStep"
+            },
+            "title": "Drawer Steps",
+            "type": "array"
+          },
+          "drawer_total": {
+            "title": "Drawer Total",
+            "type": "string"
+          },
           "envelope_cash": {
             "title": "Envelope Cash",
             "type": "string"
@@ -2632,6 +2643,8 @@
           "non_cash",
           "paid_today",
           "steps",
+          "drawer_total",
+          "drawer_steps",
           "pos_tender_sum",
           "pos_grand_total",
           "pos_check",

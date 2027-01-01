@@ -340,6 +340,11 @@ class CashCountSummary(ApiModel):
     paid_today: str
     # From the float to the expected cash; only the calculator has them.
     steps: list[CashCalcStep]
+    # Counted cash and paid_today together, and from there to
+    # total_collected, which should match the POS total (the steps are only
+    # the calculator's).
+    drawer_total: str
+    drawer_steps: list[CashCalcStep]
     pos_tender_sum: str
     pos_grand_total: str
     pos_check: str

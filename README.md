@@ -412,7 +412,7 @@ payroll export.
 ## Cash tab: count sheets and floats
 
 Replaces the paper float sheet and closing count sheet for the cash drawers
-(seeded as Bowling, Bar 1 and Bar 2 with a $500.00 float; change them in
+(seeded as Bowling, Bar 1 and Bar 2 with a $300.00 float; change them in
 Admin > Settings > Cash settings). Canadian money, no pennies.
 
 **Cash** in the top bar opens in a new browser tab, so the clock in / out
@@ -424,7 +424,9 @@ pick the drawer, type the count, line items, the POS grand total and what was
 paid without cash, and the over/short works itself out as you type, with the
 expected and counted cash under it. Below that the summary shows what each is
 made of: the float, every POS, each payment type (Interac with what came off
-it), safe drops and payouts by kind, and the bills, coins and rolls.
+it), safe drops and payouts by kind, and the bills, coins and rolls. The
+**Drawer total** is the counted cash and everything paid without cash
+together; without the float it should match the POS total.
 **+ Add POS** adds another grand total for
 a drawer that ran on more than one (up to 10); they're added together. The
 grand total is the only POS figure, so there's one over/short, for cash and

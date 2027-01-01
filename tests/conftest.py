@@ -195,7 +195,7 @@ def admin_client(data_dir, client):
 def cash_examples(data_dir):
     """The cash settings the Cash tests' worked examples were written for:
     a $200.00 float at every drawer and three Interac terminals at Bowling.
-    (The seeded defaults are a $500.00 float and two terminals at Bowling.)"""
+    (The seeded defaults are a $300.00 float and two terminals at Bowling.)"""
     from app import cash
     s = cash.load_settings()
     for d in s.drawers:
