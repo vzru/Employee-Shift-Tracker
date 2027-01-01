@@ -220,8 +220,8 @@ def _overlaps(a_in: datetime, a_out: datetime, b_in: datetime, b_out: datetime) 
 
 
 class _ExistingShifts:
-    """Lazily loads stored week files and answers 'does this employee already
-    have a shift overlapping [ci, co)?'."""
+    """Lazily loads the stored shifts of a week and answers 'does this employee
+    already have a shift overlapping [ci, co)?'."""
 
     def __init__(self, wsw: int):
         self.wsw = wsw
@@ -229,7 +229,9 @@ class _ExistingShifts:
 
     def _week(self, ws: date) -> list[Shift]:
         if ws not in self._weeks:
-            self._weeks[ws] = repo.load_week_shifts(ws)
+            # With those corrected into this week from another.
+            self._weeks[ws] = [s for shifts in repo.shifts_of_weeks([ws], self.wsw).values()
+                               for s in shifts]
         return self._weeks[ws]
 
     def find_overlap(self, employee_id: str, ci: datetime, co: datetime) -> Shift | None:

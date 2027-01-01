@@ -378,8 +378,7 @@ def _clock_out_label(ci: datetime, co: datetime) -> str:
 
 
 def _week_keys_for_range(start: datetime, end: datetime, week_start_weekday: int) -> set[date]:
-    """Every storage-week start date whose file might hold a shift clocked in
-    [start, end)."""
+    """The start date of every storage week with a day in [start, end)."""
     keys: set[date] = set()
     day = start.date()
     while day <= (end - timedelta(microseconds=1)).date():
@@ -455,9 +454,10 @@ def _rest_period_reasons(start: datetime, end: datetime, settings: Settings) -> 
     """
     margin = timedelta(days=14)
     by_emp: dict[str, list[tuple[datetime, datetime, str]]] = {}
-    for week_start in _week_keys_for_range(start - margin, end + margin,
-                                           settings.overtime.week_start_weekday):
-        for s in repo.load_week_shifts(week_start):
+    wsw = settings.overtime.week_start_weekday
+    for shifts in repo.shifts_of_weeks(
+            _week_keys_for_range(start - margin, end + margin, wsw), wsw).values():
+        for s in shifts:
             if s.voided or s.clock_out is None:
                 continue
             ci, co = parse_iso(s.clock_in), parse_iso(s.clock_out)
@@ -535,7 +535,8 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
     """
     Compute payroll rows for all employees over a range (see period_bounds:
     dates are whole days, end inclusive; datetimes are [start, end)), by each
-    shift's clock-in. Overtime is bucketed by pay week (Settings.pay_week).
+    shift's clock-in, whichever week's file holds it (repo.shifts_of_weeks).
+    Overtime is bucketed by pay week (Settings.pay_week).
 
     With the public holiday policy on (Settings.holiday_pay): hours worked on
     a public holiday are paid at premium pay and kept out of the overtime
@@ -565,7 +566,7 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
     rest_reasons = _rest_period_reasons(start, end, settings) if _depth == 0 else {}
 
     wsw = settings.overtime.week_start_weekday
-    weeks = {ws: repo.load_week_shifts(ws) for ws in _week_keys_for_range(start, end, wsw)}
+    weeks = repo.shifts_of_weeks(_week_keys_for_range(start, end, wsw), wsw)
     everything = [s for shifts in weeks.values() for s in shifts] if _depth == 0 else []
     short_ids, part_of = short_shift_ids(everything), _split_shift_ids(everything)
     for week_start, week_shifts in weeks.items():
@@ -1058,7 +1059,7 @@ def _flagged_to_dict(fs: FlaggedShift) -> dict:
         "clock_in": fs.clock_in,
         "clock_out": fs.clock_out,
         "hours": fs.hours,
-        "week_start": fs.week_start,
+        "week_start": fs.week_key.isoformat(),     # where "Open week" finds it
     }
 
 

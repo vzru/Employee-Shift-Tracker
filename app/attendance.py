@@ -110,9 +110,10 @@ def week_attendance(week_start: date, settings: Optional[Settings] = None,
     planned = [(s, parse_iso(s.start), parse_iso(s.end))
                for s in schedule.effective_shifts(week) if s.employee_id]
     worked: list[tuple[Shift, date, datetime, Optional[datetime]]] = []
-    for k in (-1, 0, 1):
-        ws = week_start + timedelta(weeks=k)
-        for sh in repo.load_week_shifts(ws):
+    near = repo.shifts_of_weeks([week_start + timedelta(weeks=k) for k in (-1, 0, 1)],
+                                settings.overtime.week_start_weekday)
+    for ws, shifts in sorted(near.items()):
+        for sh in shifts:
             ci = parse_iso(sh.clock_in)
             if sh.voided or not (w0 - MATCH_WINDOW <= ci < w1 + MATCH_WINDOW):
                 continue

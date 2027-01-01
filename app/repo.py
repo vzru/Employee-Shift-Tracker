@@ -6,10 +6,13 @@ are atomic and serialized.
 
 from __future__ import annotations
 
+import os
 import threading
+import time
 import uuid
 from datetime import date, datetime, timedelta
-from typing import Callable, Optional
+from pathlib import Path
+from typing import Callable, Iterable, Iterator, Optional
 
 from . import audit, paths, storage
 from .checks import Invalid
@@ -165,6 +168,76 @@ def _load_week_shifts_raw(week_start: date) -> list[dict]:
 
 def load_week_shifts(week_start: date) -> list[Shift]:
     return [Shift(**s) for s in _load_week_shifts_raw(week_start)]
+
+
+# Week file -> ((time changed, size), the weeks of the clock-ins in it), so
+# finding corrected shifts doesn't read every week there is each time.
+_weeks_in_file: dict[tuple[str, int], tuple[tuple[int, int], frozenset[date]]] = {}
+
+
+def _weeks_of_shifts_in(file: str, wsw: int) -> frozenset[date]:
+    """The weeks the shifts in a week file were clocked in to in."""
+    try:
+        stat = os.stat(file)
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        known = _weeks_in_file.get((file, wsw))
+        if known is not None and known[0] == stamp:
+            return known[1]
+        found = frozenset(week_start_for(parse_iso(s["clock_in"]), wsw)
+                          for s in storage.read_json(Path(file), default=[]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return frozenset()      # no shifts, or a damaged file: it mustn't stop the other weeks
+    # One saved this moment could be saved again with the same time and size.
+    if time.time() - stat.st_mtime > 5:
+        _weeks_in_file[file, wsw] = (stamp, found)
+    return found
+
+
+def _week_files(wsw: int) -> Iterator[tuple[date, str]]:
+    """Every week there's a folder for, and where its shifts would be. Not the
+    folders from before "Week starts on" was changed: those wait for
+    tools/rebucket_weeks.py (see find_misaligned_week_folders)."""
+    root = paths.data_dir()
+    for year in (os.listdir(root) if root.exists() else []):
+        if not (len(year) == 4 and year.isdigit()):
+            continue
+        folder = os.path.join(root, year)
+        for name in (os.listdir(folder) if os.path.isdir(folder) else []):
+            try:
+                week = date.fromisoformat(name.removeprefix("week-"))
+            except ValueError:
+                continue
+            if week.weekday() == wsw and name == f"week-{week}" and year == f"{week.year:04d}":
+                yield week, os.path.join(folder, name, "shifts.json")
+
+
+def shifts_of_weeks(weeks: Iterable[date], wsw: int) -> dict[date, list[Shift]]:
+    """
+    The shifts of ``weeks``, by the week whose file holds them: all of those
+    weeks' own files, and any shift clocked in to in one of them that's in
+    another week's file. Correcting a shift's times leaves it in the file it
+    was recorded in (see update_shift).
+
+    A corrected shift that was entered again in its right week, with the same
+    person and times, is left out: it's the same work, and would be paid twice.
+    """
+    weeks = set(weeks)
+    found = {week: load_week_shifts(week) for week in sorted(weeks)}
+    for week, file in _week_files(wsw):
+        if week not in weeks and not weeks.isdisjoint(_weeks_of_shifts_in(file, wsw)):
+            found[week] = [s for s in load_week_shifts(week)
+                           if week_start_for(parse_iso(s.clock_in), wsw) in weeks]
+
+    def work(s: Shift) -> tuple:
+        return s.employee_id, parse_iso(s.clock_in), parse_iso(s.clock_out) if s.clock_out else None
+
+    def in_place(week: date, s: Shift) -> bool:
+        return week_start_for(parse_iso(s.clock_in), wsw) == week
+
+    entered = {work(s) for week, shifts in found.items() for s in shifts
+               if s.clock_out and not s.voided and in_place(week, s)}
+    return {week: [s for s in shifts if in_place(week, s) or work(s) not in entered]
+            for week, shifts in found.items()}
 
 
 def _week_start_weekday() -> int:

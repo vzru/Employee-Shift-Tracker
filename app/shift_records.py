@@ -3,8 +3,9 @@ Recorded shifts as the Shifts page and the iPad and Mac app show them, a week
 at a time, and correcting them by hand.
 
 A shift stays in the week file it was recorded in, whatever its times are
-changed to. Its unpaid break can be set by hand (app/repo.py's break
-overrides), which counts as part of it: one version covers both.
+changed to; payroll finds it there (repo.shifts_of_weeks). Its unpaid break can
+be set by hand (app/repo.py's break overrides), which counts as part of it: one
+version covers both.
 """
 
 from __future__ import annotations

@@ -613,6 +613,7 @@ is a ready sentence. `below_min_wage`, `no_rate` and `min_wage` are
   shifts are in the list but not in the totals.
 - **Send `week_key` back with every change.** With another week it's 404
   `not_found`. A shift stays in its week even if its times are moved out of it.
+  Payroll still counts it by its clock-in.
 - `open` and not `working` is likely a forgotten clock-out. `working` means on
   shift right now: open for less than 12 hours.
 - `break_minutes` is the unpaid break payroll takes off. `breaks` are the ones
@@ -1270,8 +1271,11 @@ In step 7 (payroll and holiday pay):
     someone could work the vacation percent out from it.
 53. **A manager's `rules` don't quote the minimum wage.** The web's printed page does.
 54. **`around` is in each of the holiday's `rows`,** as `last_before` and `first_after`.
-55. **A flagged shift has its id and `week_key`,** which the web's list doesn't: the web
-    opens the week of the clock-in, and a corrected shift can be filed in another.
+55. **A flagged shift has its id and `week_key`,** the week it's filed in, which for a
+    corrected shift can be another than its clock-in's.
 56. **A year before 1900 or after 2199 is refused** for a period or a holiday, for the web
     too, and holidays here start in 2000. One like 9999 stopped the web's pages with an
     error. So is a period over 10 years, which kept the main PC busy for as long as it took.
+57. **Payroll counts a shift corrected into another week,** for the web too, in the week its
+    clock-in is in now. It used to be left out of that week. One that was also entered
+    again in its right week, with the same person and times, counts once.

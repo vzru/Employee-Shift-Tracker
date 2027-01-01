@@ -805,6 +805,10 @@ Alpine.js (vendored, offline) · bcrypt via passlib · packaged with PyInstaller
   unpaid break is only lawful if the employee actually took it and was free of
   duties.
 - **Open shifts** (no clock-out) are flagged and **excluded** from totals.
+- **A corrected shift counts where its clock-in is now**, even in another week
+  than it was recorded in. If it was also entered again in its right week (same
+  person, same times), it's counted once. The Shifts page lists it under the
+  week it was recorded in.
 - **Salaried employees' fixed hours** are never overtime themselves, but come
   first in their pay week, so shifts on top of them count toward the weekly
   threshold. Whoever leaves partway through a week is paid the whole week:

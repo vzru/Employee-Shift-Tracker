@@ -29,13 +29,14 @@ On 2027-01-01, all yes:
    (`app/breaks.py`), and the contract doesn't. Built after step 5:
    `/kiosk/breaks`, in `app/api/kiosk.py`.
 
-## Open
+## Fixed on the way
 
-- **A shift corrected into another week is missing from that week's payroll.** It stays in
-  the week file it was recorded in, and `payroll.compute_payroll` reads only the files of
-  the weeks in the period. A period covering both weeks has it. It's from before this
-  work, on the web and in the app alike, and fixing it changes what's paid, so step 7
-  left it and told the user (2027-01-01).
+- **A shift corrected into another week was missing from that week's payroll.** It stays in
+  the week file it was recorded in, and payroll read only the files of the weeks in the
+  period. Found in step 7, and fixed on 2027-01-01 once the user said yes, before step 9:
+  `repo.shifts_of_weeks` finds them, for payroll, holiday pay, Attendance and the CSV
+  import. One that was entered again in its right week counts once. The kiosk's list of
+  someone's own week still reads only that week's files.
 
 ## What step 1 left ready
 
