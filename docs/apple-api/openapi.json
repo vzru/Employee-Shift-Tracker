@@ -236,6 +236,37 @@
         "title": "ApplyTemplate",
         "type": "object"
       },
+      "AroundHoliday": {
+        "description": "What Ontario's \"last and first\" rule asks about: whoever missed either\nwithout a good reason isn't eligible.",
+        "properties": {
+          "first_after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShiftNearHoliday"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShiftNearHoliday"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "last_before",
+          "first_after"
+        ],
+        "title": "AroundHoliday",
+        "type": "object"
+      },
       "AttendanceEntry": {
         "description": "A scheduled shift with the one worked for it, or either on its own.",
         "properties": {
@@ -6117,6 +6148,36 @@
         "title": "DepartmentColour",
         "type": "object"
       },
+      "DepartmentHours": {
+        "properties": {
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "hours": {
+            "title": "Hours",
+            "type": "number"
+          },
+          "pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pay",
+            "x-pay": true
+          }
+        },
+        "required": [
+          "department",
+          "hours"
+        ],
+        "title": "DepartmentHours",
+        "type": "object"
+      },
       "DeviceRequest": {
         "properties": {
           "name": {
@@ -6209,6 +6270,60 @@
           "id"
         ],
         "title": "Dismissed",
+        "type": "object"
+      },
+      "EligibilityAction": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/HolidayEligibility"
+          },
+          "view": {
+            "$ref": "#/components/schemas/HolidayScreen"
+          }
+        },
+        "required": [
+          "result",
+          "message",
+          "view"
+        ],
+        "title": "EligibilityAction",
+        "type": "object"
+      },
+      "EligibilityForm": {
+        "properties": {
+          "holiday": {
+            "format": "date",
+            "title": "Holiday",
+            "type": "string"
+          },
+          "ineligible": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ineligible",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "holiday",
+          "ineligible"
+        ],
+        "title": "EligibilityForm",
         "type": "object"
       },
       "EmployeeAction": {
@@ -6716,6 +6831,254 @@
       "EmployeePatch": {
         "$ref": "#/components/schemas/EmployeeChanges",
         "title": "EmployeePatch"
+      },
+      "EmployeePayroll": {
+        "properties": {
+          "auto_clocked_out_count": {
+            "title": "Auto Clocked Out Count",
+            "type": "integer"
+          },
+          "below_min_wage_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Below Min Wage Count",
+            "x-pay": true
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "excess_hours_weeks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excess Hours Weeks",
+            "x-pay": true
+          },
+          "fixed_and_shifts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Fixed And Shifts",
+            "type": "array"
+          },
+          "fixed_hours": {
+            "title": "Fixed Hours",
+            "type": "number"
+          },
+          "flag_count": {
+            "title": "Flag Count",
+            "type": "integer"
+          },
+          "flagged_shifts": {
+            "items": {
+              "$ref": "#/components/schemas/FlaggedShift"
+            },
+            "title": "Flagged Shifts",
+            "type": "array"
+          },
+          "holiday_details": {
+            "items": {
+              "$ref": "#/components/schemas/HolidayOwed"
+            },
+            "title": "Holiday Details",
+            "type": "array"
+          },
+          "holiday_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holiday Pay",
+            "x-pay": true
+          },
+          "holiday_total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holiday Total",
+            "x-pay": true
+          },
+          "hours_variance": {
+            "title": "Hours Variance",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_shift_count": {
+            "title": "Open Shift Count",
+            "type": "integer"
+          },
+          "overtime_hours": {
+            "title": "Overtime Hours",
+            "type": "number"
+          },
+          "overtime_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overtime Pay",
+            "x-pay": true
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/PayrollPosition"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "premium_hours": {
+            "title": "Premium Hours",
+            "type": "number"
+          },
+          "premium_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Premium Pay",
+            "x-pay": true
+          },
+          "regular_hours": {
+            "title": "Regular Hours",
+            "type": "number"
+          },
+          "regular_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular Pay",
+            "x-pay": true
+          },
+          "rest_period_count": {
+            "title": "Rest Period Count",
+            "type": "integer"
+          },
+          "scheduled_hours": {
+            "title": "Scheduled Hours",
+            "type": "number"
+          },
+          "short_shift_count": {
+            "title": "Short Shift Count",
+            "type": "integer"
+          },
+          "student_over_hours_weeks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Student Over Hours Weeks",
+            "x-pay": true
+          },
+          "total_hours": {
+            "title": "Total Hours",
+            "type": "number"
+          },
+          "total_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Pay",
+            "x-pay": true
+          },
+          "vacation_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vacation Pay",
+            "x-pay": true
+          },
+          "vacation_pay_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vacation Pay Percent",
+            "x-pay": true
+          }
+        },
+        "required": [
+          "employee_id",
+          "name",
+          "positions",
+          "regular_hours",
+          "premium_hours",
+          "overtime_hours",
+          "total_hours",
+          "fixed_hours",
+          "scheduled_hours",
+          "hours_variance",
+          "holiday_details",
+          "open_shift_count",
+          "auto_clocked_out_count",
+          "short_shift_count",
+          "rest_period_count",
+          "fixed_and_shifts",
+          "flag_count",
+          "flagged_shifts"
+        ],
+        "title": "EmployeePayroll",
+        "type": "object"
       },
       "EmployeeReminder": {
         "properties": {
@@ -7275,6 +7638,81 @@
         "title": "FixedHoursStop",
         "type": "object"
       },
+      "FlaggedShift": {
+        "description": "A shift behind one of the counts.",
+        "properties": {
+          "clock_in": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Clock In",
+            "type": "string"
+          },
+          "clock_out": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clock Out"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hours"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          },
+          "shift_id": {
+            "title": "Shift Id",
+            "type": "string"
+          },
+          "week_key": {
+            "format": "date",
+            "title": "Week Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shift_id",
+          "week_key",
+          "reasons",
+          "role_title",
+          "department",
+          "clock_in",
+          "clock_out",
+          "hours"
+        ],
+        "title": "FlaggedShift",
+        "type": "object"
+      },
       "FloatSnapshot": {
         "properties": {
           "default_mix": {
@@ -7308,6 +7746,129 @@
         "title": "FloatSnapshot",
         "type": "object"
       },
+      "HolidayEligibility": {
+        "properties": {
+          "holiday": {
+            "format": "date",
+            "title": "Holiday",
+            "type": "string"
+          },
+          "ineligible": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ineligible",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "holiday",
+          "ineligible",
+          "version"
+        ],
+        "title": "HolidayEligibility",
+        "type": "object"
+      },
+      "HolidayInPeriod": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "name"
+        ],
+        "title": "HolidayInPeriod",
+        "type": "object"
+      },
+      "HolidayOption": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "past": {
+            "title": "Past",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "date",
+          "name",
+          "label",
+          "past"
+        ],
+        "title": "HolidayOption",
+        "type": "object"
+      },
+      "HolidayOptions": {
+        "properties": {
+          "holidays": {
+            "items": {
+              "$ref": "#/components/schemas/HolidayOption"
+            },
+            "title": "Holidays",
+            "type": "array"
+          }
+        },
+        "required": [
+          "holidays"
+        ],
+        "title": "HolidayOptions",
+        "type": "object"
+      },
+      "HolidayOwed": {
+        "description": "A public holiday in the period that someone gets holiday pay for.",
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pay",
+            "x-pay": true
+          }
+        },
+        "required": [
+          "name",
+          "date"
+        ],
+        "title": "HolidayOwed",
+        "type": "object"
+      },
       "HolidayPaySettings": {
         "description": "Public holiday policy (Ontario ESA \"option 2\"): every eligible employee\ngets public holiday pay for each holiday in a payroll period, and any hour\nworked on the holiday (its calendar date) is paid at premium pay —\n``premium_multiplier`` x the shift's rate. Premium-paid hours don't count\ntoward the weekly overtime threshold. Eligibility exceptions (\"last and\nfirst\" rule) are set per holiday on the Holiday pay page.",
         "properties": {
@@ -7323,6 +7884,303 @@
           }
         },
         "title": "HolidayPaySettings",
+        "type": "object"
+      },
+      "HolidayRow": {
+        "description": "What someone is owed for the holiday, eligible or not.",
+        "properties": {
+          "around": {
+            "$ref": "#/components/schemas/AroundHoliday"
+          },
+          "auto_closed_count": {
+            "title": "Auto Closed Count",
+            "type": "integer"
+          },
+          "eligible": {
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "holiday_hours": {
+            "title": "Holiday Hours",
+            "type": "number"
+          },
+          "holiday_hours_with_vacation": {
+            "title": "Holiday Hours With Vacation",
+            "type": "number"
+          },
+          "holiday_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holiday Pay",
+            "x-pay": true
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_shift_count": {
+            "title": "Open Shift Count",
+            "type": "integer"
+          },
+          "overtime_hours": {
+            "title": "Overtime Hours",
+            "type": "number"
+          },
+          "overtime_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overtime Pay",
+            "x-pay": true
+          },
+          "regular_hours": {
+            "title": "Regular Hours",
+            "type": "number"
+          },
+          "regular_wages": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular Wages",
+            "x-pay": true
+          },
+          "vacation_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vacation Pay",
+            "x-pay": true
+          },
+          "vacation_pay_percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vacation Pay Percent",
+            "x-pay": true
+          },
+          "worked_holidays": {
+            "items": {
+              "$ref": "#/components/schemas/WorkedHoliday"
+            },
+            "title": "Worked Holidays",
+            "type": "array"
+          },
+          "zero_rate_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zero Rate Hours",
+            "x-pay": true
+          }
+        },
+        "required": [
+          "employee_id",
+          "name",
+          "eligible",
+          "regular_hours",
+          "overtime_hours",
+          "holiday_hours",
+          "holiday_hours_with_vacation",
+          "open_shift_count",
+          "auto_closed_count",
+          "worked_holidays",
+          "around"
+        ],
+        "title": "HolidayRow",
+        "type": "object"
+      },
+      "HolidayScreen": {
+        "properties": {
+          "holiday": {
+            "format": "date",
+            "title": "Holiday",
+            "type": "string"
+          },
+          "holiday_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holiday Name"
+          },
+          "in_salary": {
+            "items": {
+              "type": "string"
+            },
+            "title": "In Salary",
+            "type": "array"
+          },
+          "ineligible": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Ineligible",
+            "type": "array"
+          },
+          "policy_enabled": {
+            "title": "Policy Enabled",
+            "type": "boolean"
+          },
+          "premium_multiplier": {
+            "title": "Premium Multiplier",
+            "type": "number"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/HolidayRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "totals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HolidayTotals"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "window_end": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_label": {
+            "title": "Window Label",
+            "type": "string"
+          },
+          "window_start": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "holiday",
+          "ineligible",
+          "version",
+          "holiday_name",
+          "policy_enabled",
+          "premium_multiplier",
+          "window_start",
+          "window_end",
+          "window_label",
+          "rows",
+          "totals",
+          "in_salary"
+        ],
+        "title": "HolidayScreen",
+        "type": "object"
+      },
+      "HolidayTotals": {
+        "description": "Of those who are eligible.",
+        "properties": {
+          "holiday_hours": {
+            "title": "Holiday Hours",
+            "type": "number"
+          },
+          "holiday_hours_with_vacation": {
+            "title": "Holiday Hours With Vacation",
+            "type": "number"
+          },
+          "holiday_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holiday Pay",
+            "x-pay": true
+          },
+          "regular_hours": {
+            "title": "Regular Hours",
+            "type": "number"
+          },
+          "regular_wages": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular Wages",
+            "x-pay": true
+          },
+          "vacation_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vacation Pay",
+            "x-pay": true
+          }
+        },
+        "required": [
+          "regular_hours",
+          "holiday_hours",
+          "holiday_hours_with_vacation"
+        ],
+        "title": "HolidayTotals",
         "type": "object"
       },
       "Home": {
@@ -9346,6 +10204,59 @@
         "title": "PasteResult",
         "type": "object"
       },
+      "PayPeriod": {
+        "properties": {
+          "end": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "start": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "start",
+          "end"
+        ],
+        "title": "PayPeriod",
+        "type": "object"
+      },
+      "PayPeriods": {
+        "description": "Whole pay weeks, so overtime is never split.",
+        "properties": {
+          "pay_week_text": {
+            "title": "Pay Week Text",
+            "type": "string"
+          },
+          "periods": {
+            "items": {
+              "$ref": "#/components/schemas/PayPeriod"
+            },
+            "title": "Periods",
+            "type": "array"
+          }
+        },
+        "required": [
+          "periods",
+          "pay_week_text"
+        ],
+        "title": "PayPeriods",
+        "type": "object"
+      },
       "PayWeek": {
         "properties": {
           "start_time": {
@@ -9403,6 +10314,542 @@
           "choices"
         ],
         "title": "PayWeeks",
+        "type": "object"
+      },
+      "PayrollPosition": {
+        "description": "Someone's hours in one position. Each can have its own pay rate.",
+        "properties": {
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "fixed_hours": {
+            "title": "Fixed Hours",
+            "type": "number"
+          },
+          "hours": {
+            "title": "Hours",
+            "type": "number"
+          },
+          "overtime_hours": {
+            "title": "Overtime Hours",
+            "type": "number"
+          },
+          "overtime_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overtime Pay",
+            "x-pay": true
+          },
+          "pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pay",
+            "x-pay": true
+          },
+          "premium_hours": {
+            "title": "Premium Hours",
+            "type": "number"
+          },
+          "premium_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Premium Pay",
+            "x-pay": true
+          },
+          "rates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rates",
+            "x-pay": true
+          },
+          "regular_hours": {
+            "title": "Regular Hours",
+            "type": "number"
+          },
+          "regular_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular Pay",
+            "x-pay": true
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role_title",
+          "department",
+          "regular_hours",
+          "premium_hours",
+          "overtime_hours",
+          "hours",
+          "fixed_hours"
+        ],
+        "title": "PayrollPosition",
+        "type": "object"
+      },
+      "PayrollPreview": {
+        "properties": {
+          "alignment_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alignment Note"
+          },
+          "by_role": {
+            "items": {
+              "$ref": "#/components/schemas/RolePayroll"
+            },
+            "title": "By Role",
+            "type": "array"
+          },
+          "by_week": {
+            "items": {
+              "$ref": "#/components/schemas/WeekPayroll"
+            },
+            "title": "By Week",
+            "type": "array"
+          },
+          "employees": {
+            "items": {
+              "$ref": "#/components/schemas/EmployeePayroll"
+            },
+            "title": "Employees",
+            "type": "array"
+          },
+          "end": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "has_schedule": {
+            "title": "Has Schedule",
+            "type": "boolean"
+          },
+          "holidays": {
+            "items": {
+              "$ref": "#/components/schemas/HolidayInPeriod"
+            },
+            "title": "Holidays",
+            "type": "array"
+          },
+          "pay_week_text": {
+            "title": "Pay Week Text",
+            "type": "string"
+          },
+          "period_label": {
+            "title": "Period Label",
+            "type": "string"
+          },
+          "scheduled_total": {
+            "title": "Scheduled Total",
+            "type": "number"
+          },
+          "start": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/PayrollTotals"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "period_label",
+          "alignment_note",
+          "pay_week_text",
+          "holidays",
+          "employees",
+          "by_week",
+          "by_role",
+          "totals",
+          "has_schedule",
+          "scheduled_total"
+        ],
+        "title": "PayrollPreview",
+        "type": "object"
+      },
+      "PayrollSheet": {
+        "description": "What the printed summary shows, for the app to lay out.",
+        "properties": {
+          "alignment_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alignment Note"
+          },
+          "attention": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Attention",
+            "type": "array"
+          },
+          "day_count": {
+            "title": "Day Count",
+            "type": "integer"
+          },
+          "day_labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Day Labels",
+            "type": "array"
+          },
+          "department_pay_total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Pay Total",
+            "x-pay": true
+          },
+          "departments": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentHours"
+            },
+            "title": "Departments",
+            "type": "array"
+          },
+          "employee_count": {
+            "title": "Employee Count",
+            "type": "integer"
+          },
+          "employees": {
+            "items": {
+              "$ref": "#/components/schemas/SummaryEmployee"
+            },
+            "title": "Employees",
+            "type": "array"
+          },
+          "end": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "holiday_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holiday Pay",
+            "x-pay": true
+          },
+          "holidays": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Holidays",
+            "type": "array"
+          },
+          "multi_week": {
+            "title": "Multi Week",
+            "type": "boolean"
+          },
+          "overtime_hours": {
+            "title": "Overtime Hours",
+            "type": "number"
+          },
+          "overtime_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overtime Pay",
+            "x-pay": true
+          },
+          "period_label": {
+            "title": "Period Label",
+            "type": "string"
+          },
+          "premium_hours": {
+            "title": "Premium Hours",
+            "type": "number"
+          },
+          "premium_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Premium Pay",
+            "x-pay": true
+          },
+          "printed_at": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Printed At",
+            "type": "string"
+          },
+          "regular_hours": {
+            "title": "Regular Hours",
+            "type": "number"
+          },
+          "regular_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular Pay",
+            "x-pay": true
+          },
+          "rules": {
+            "title": "Rules",
+            "type": "string"
+          },
+          "salaried": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SalariedTable"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "salaried_hours": {
+            "title": "Salaried Hours",
+            "type": "number"
+          },
+          "shift_count": {
+            "title": "Shift Count",
+            "type": "integer"
+          },
+          "start": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "stat_pay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatTable"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total_hours": {
+            "title": "Total Hours",
+            "type": "number"
+          },
+          "total_payable": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Payable",
+            "x-pay": true
+          },
+          "total_wages": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Wages",
+            "x-pay": true
+          },
+          "vacation_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vacation Pay",
+            "x-pay": true
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "period_label",
+          "day_count",
+          "printed_at",
+          "alignment_note",
+          "holidays",
+          "employee_count",
+          "shift_count",
+          "total_hours",
+          "regular_hours",
+          "premium_hours",
+          "overtime_hours",
+          "salaried_hours",
+          "day_labels",
+          "multi_week",
+          "employees",
+          "salaried",
+          "departments",
+          "attention",
+          "rules",
+          "stat_pay"
+        ],
+        "title": "PayrollSheet",
+        "type": "object"
+      },
+      "PayrollTotals": {
+        "properties": {
+          "auto_closed": {
+            "title": "Auto Closed",
+            "type": "integer"
+          },
+          "holiday_total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Holiday Total",
+            "x-pay": true
+          },
+          "open_shifts": {
+            "title": "Open Shifts",
+            "type": "integer"
+          },
+          "overtime_hours": {
+            "title": "Overtime Hours",
+            "type": "number"
+          },
+          "premium_hours": {
+            "title": "Premium Hours",
+            "type": "number"
+          },
+          "regular_hours": {
+            "title": "Regular Hours",
+            "type": "number"
+          },
+          "total_hours": {
+            "title": "Total Hours",
+            "type": "number"
+          },
+          "total_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Pay",
+            "x-pay": true
+          },
+          "vacation_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vacation Pay",
+            "x-pay": true
+          }
+        },
+        "required": [
+          "regular_hours",
+          "premium_hours",
+          "overtime_hours",
+          "total_hours",
+          "open_shifts",
+          "auto_closed"
+        ],
+        "title": "PayrollTotals",
         "type": "object"
       },
       "Permissions": {
@@ -11074,6 +12521,220 @@
         "title": "RoleOption",
         "type": "object"
       },
+      "RolePayroll": {
+        "properties": {
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "fixed_hours": {
+            "title": "Fixed Hours",
+            "type": "number"
+          },
+          "hours": {
+            "title": "Hours",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "overtime_hours": {
+            "title": "Overtime Hours",
+            "type": "number"
+          },
+          "overtime_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overtime Pay",
+            "x-pay": true
+          },
+          "pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pay",
+            "x-pay": true
+          },
+          "premium_hours": {
+            "title": "Premium Hours",
+            "type": "number"
+          },
+          "premium_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Premium Pay",
+            "x-pay": true
+          },
+          "rates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rates",
+            "x-pay": true
+          },
+          "regular_hours": {
+            "title": "Regular Hours",
+            "type": "number"
+          },
+          "regular_pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Regular Pay",
+            "x-pay": true
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role_title",
+          "department",
+          "regular_hours",
+          "premium_hours",
+          "overtime_hours",
+          "hours",
+          "fixed_hours",
+          "employee_id",
+          "name"
+        ],
+        "title": "RolePayroll",
+        "type": "object"
+      },
+      "SalariedEmployee": {
+        "properties": {
+          "hours": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Hours",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/SalariedHours"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "total_hours": {
+            "title": "Total Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "hours",
+          "total_hours",
+          "positions"
+        ],
+        "title": "SalariedEmployee",
+        "type": "object"
+      },
+      "SalariedHours": {
+        "description": "Fixed hours: an employee's, one of their positions' or the total.",
+        "properties": {
+          "hours": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Hours",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "total_hours": {
+            "title": "Total Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "hours",
+          "total_hours"
+        ],
+        "title": "SalariedHours",
+        "type": "object"
+      },
+      "SalariedTable": {
+        "description": "Fixed weekly hours. They're in none of the hours of the shifts.",
+        "properties": {
+          "also_worked": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Also Worked",
+            "type": "array"
+          },
+          "employees": {
+            "items": {
+              "$ref": "#/components/schemas/SalariedEmployee"
+            },
+            "title": "Employees",
+            "type": "array"
+          },
+          "total": {
+            "$ref": "#/components/schemas/SalariedHours"
+          },
+          "weeks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "weeks",
+          "employees",
+          "total",
+          "also_worked"
+        ],
+        "title": "SalariedTable",
+        "type": "object"
+      },
       "ScheduleCount": {
         "properties": {
           "count": {
@@ -11807,6 +13468,73 @@
         "title": "ShiftId",
         "type": "object"
       },
+      "ShiftNearHoliday": {
+        "properties": {
+          "absence_note": {
+            "title": "Absence Note",
+            "type": "string"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "department": {
+            "title": "Department",
+            "type": "string"
+          },
+          "end": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "role_title": {
+            "title": "Role Title",
+            "type": "string"
+          },
+          "start": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "on_time",
+              "late",
+              "upcoming",
+              "due",
+              "not_in",
+              "no_show",
+              "sick",
+              "excused"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "worked": {
+            "title": "Worked",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "date",
+          "department",
+          "role_title",
+          "start",
+          "end",
+          "worked",
+          "status",
+          "absence_note"
+        ],
+        "title": "ShiftNearHoliday",
+        "type": "object"
+      },
       "ShiftPatch": {
         "$ref": "#/components/schemas/ShiftChanges",
         "title": "ShiftPatch"
@@ -12474,6 +14202,364 @@
       "StandardShiftPatch": {
         "$ref": "#/components/schemas/StandardShiftChanges",
         "title": "StandardShiftPatch"
+      },
+      "StatEmployee": {
+        "properties": {
+          "hours": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Hours",
+            "type": "array"
+          },
+          "hours_with_vacation": {
+            "title": "Hours With Vacation",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pay",
+            "x-pay": true
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/StatHours"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "total_hours": {
+            "title": "Total Hours",
+            "type": "number"
+          },
+          "window_hours": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Window Hours",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "window_hours",
+          "hours",
+          "total_hours",
+          "hours_with_vacation",
+          "positions"
+        ],
+        "title": "StatEmployee",
+        "type": "object"
+      },
+      "StatHoliday": {
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "day"
+        ],
+        "title": "StatHoliday",
+        "type": "object"
+      },
+      "StatHours": {
+        "description": "Public holiday hours: an employee's, a position's share, or the total.",
+        "properties": {
+          "hours": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Hours",
+            "type": "array"
+          },
+          "hours_with_vacation": {
+            "title": "Hours With Vacation",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pay": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pay",
+            "x-pay": true
+          },
+          "total_hours": {
+            "title": "Total Hours",
+            "type": "number"
+          },
+          "window_hours": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Window Hours",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "window_hours",
+          "hours",
+          "total_hours",
+          "hours_with_vacation"
+        ],
+        "title": "StatHours",
+        "type": "object"
+      },
+      "StatTable": {
+        "description": "Public holiday (stat) pay, on a page of its own. It's for everyone\neligible, whether they worked that day or not.",
+        "properties": {
+          "employees": {
+            "items": {
+              "$ref": "#/components/schemas/StatEmployee"
+            },
+            "title": "Employees",
+            "type": "array"
+          },
+          "holidays": {
+            "items": {
+              "$ref": "#/components/schemas/StatHoliday"
+            },
+            "title": "Holidays",
+            "type": "array"
+          },
+          "in_salary": {
+            "items": {
+              "type": "string"
+            },
+            "title": "In Salary",
+            "type": "array"
+          },
+          "no_rate": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Rate",
+            "x-pay": true
+          },
+          "not_eligible": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Eligible",
+            "type": "array"
+          },
+          "open_shifts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Open Shifts",
+            "type": "array"
+          },
+          "total": {
+            "$ref": "#/components/schemas/StatHours"
+          },
+          "windows": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "holidays",
+          "windows",
+          "employees",
+          "total",
+          "not_eligible",
+          "in_salary",
+          "open_shifts"
+        ],
+        "title": "StatTable",
+        "type": "object"
+      },
+      "SummaryEmployee": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "overtime_hours": {
+            "title": "Overtime Hours",
+            "type": "number"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/SummaryPosition"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "premium_hours": {
+            "title": "Premium Hours",
+            "type": "number"
+          },
+          "regular_hours": {
+            "title": "Regular Hours",
+            "type": "number"
+          },
+          "total_hours": {
+            "title": "Total Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "regular_hours",
+          "premium_hours",
+          "overtime_hours",
+          "total_hours",
+          "name",
+          "positions"
+        ],
+        "title": "SummaryEmployee",
+        "type": "object"
+      },
+      "SummaryPosition": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "overtime_hours": {
+            "title": "Overtime Hours",
+            "type": "number"
+          },
+          "premium_hours": {
+            "title": "Premium Hours",
+            "type": "number"
+          },
+          "regular_hours": {
+            "title": "Regular Hours",
+            "type": "number"
+          },
+          "total_hours": {
+            "title": "Total Hours",
+            "type": "number"
+          },
+          "weeks": {
+            "items": {
+              "$ref": "#/components/schemas/SummaryWeek"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "regular_hours",
+          "premium_hours",
+          "overtime_hours",
+          "total_hours",
+          "label",
+          "weeks"
+        ],
+        "title": "SummaryPosition",
+        "type": "object"
+      },
+      "SummaryShift": {
+        "description": "A shift, with the pieces of one split for a break added up.",
+        "properties": {
+          "holiday_hours": {
+            "title": "Holiday Hours",
+            "type": "number"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hours"
+          }
+        },
+        "required": [
+          "hours",
+          "holiday_hours"
+        ],
+        "title": "SummaryShift",
+        "type": "object"
+      },
+      "SummaryWeek": {
+        "properties": {
+          "days": {
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/SummaryShift"
+              },
+              "type": "array"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "hours": {
+            "title": "Hours",
+            "type": "number"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "week_start": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Week Start"
+          }
+        },
+        "required": [
+          "week_start",
+          "label",
+          "days",
+          "hours"
+        ],
+        "title": "SummaryWeek",
+        "type": "object"
       },
       "Swap": {
         "properties": {
@@ -13561,6 +15647,38 @@
         "title": "WeekIssue",
         "type": "object"
       },
+      "WeekPayroll": {
+        "properties": {
+          "employee_id": {
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "hours": {
+            "title": "Hours",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "week_start": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "employee_id",
+          "name",
+          "week_start",
+          "hours"
+        ],
+        "title": "WeekPayroll",
+        "type": "object"
+      },
       "WeekRow": {
         "description": "Someone's week. Everyone active with a role has one, shifts or not.",
         "properties": {
@@ -14074,6 +16192,42 @@
           "name"
         ],
         "title": "Who",
+        "type": "object"
+      },
+      "WorkedHoliday": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "hours": {
+            "title": "Hours",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "wages": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wages",
+            "x-pay": true
+          }
+        },
+        "required": [
+          "name",
+          "date",
+          "hours"
+        ],
+        "title": "WorkedHoliday",
         "type": "object"
       },
       "WorkedPart": {
@@ -15140,6 +17294,263 @@
         "summary": "Set Active"
       }
     },
+    "/api/v1/admin/holiday": {
+      "get": {
+        "description": "Last year's, this year's and next year's public holidays.",
+        "operationId": "admin_holiday_options",
+        "parameters": [
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayOptions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Holidays"
+      }
+    },
+    "/api/v1/admin/holiday/eligibility": {
+      "post": {
+        "description": "Save who isn't eligible for a holiday's pay. Payroll pays it to\neveryone else. Someone marked before who isn't listed (any more) stays\nmarked.",
+        "operationId": "admin_holiday_eligibility",
+        "parameters": [
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EligibilityForm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EligibilityAction"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_conflict`: changed since. `details.current` is how it is now."
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`version_required`: send `version`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Save Eligibility"
+      }
+    },
+    "/api/v1/admin/holiday/{date}": {
+      "get": {
+        "description": "What everyone is owed for a public holiday, and who isn't eligible.\nAny other date is worked out the same way.",
+        "operationId": "admin_holiday",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HolidayScreen"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Read Holiday"
+      }
+    },
     "/api/v1/admin/home": {
       "get": {
         "operationId": "admin_home",
@@ -15206,6 +17617,400 @@
           }
         },
         "summary": "Home"
+      }
+    },
+    "/api/v1/admin/payroll": {
+      "get": {
+        "description": "Everyone's hours and pay for a period. A shift counts in the one it\nwas clocked in to in.",
+        "operationId": "admin_payroll",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "examples": [
+                "2026-12-25T15:00:00-05:00"
+              ],
+              "format": "date-time",
+              "title": "End",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The first moment not included.",
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "examples": [
+                "2026-12-25T15:00:00-05:00"
+              ],
+              "format": "date-time",
+              "title": "End",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayrollPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Read"
+      }
+    },
+    "/api/v1/admin/payroll/export.csv": {
+      "get": {
+        "description": "Payroll as a CSV file for a spreadsheet.",
+        "operationId": "admin_payroll_export",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "examples": [
+                "2026-12-25T15:00:00-05:00"
+              ],
+              "format": "date-time",
+              "title": "End",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The first moment not included.",
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "examples": [
+                "2026-12-25T15:00:00-05:00"
+              ],
+              "format": "date-time",
+              "title": "End",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Never sent.",
+                  "not": {}
+                }
+              },
+              "text/csv": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The CSV file the web page exports."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`. `admin_only`: a manager is signed in, and this is for the admin."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Export"
+      }
+    },
+    "/api/v1/admin/payroll/periods": {
+      "get": {
+        "description": "The periods usually asked for: this pay week, the last one, and the\nlast two. The web starts with the last one.",
+        "operationId": "admin_payroll_periods",
+        "parameters": [
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayPeriods"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Periods"
+      }
+    },
+    "/api/v1/admin/payroll/summary": {
+      "get": {
+        "description": "What goes on the printed summary.",
+        "operationId": "admin_payroll_summary",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "examples": [
+                "2026-12-25T15:00:00-05:00"
+              ],
+              "format": "date-time",
+              "title": "End",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The first moment not included.",
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "examples": [
+                "2026-12-25T15:00:00-05:00"
+              ],
+              "format": "date-time",
+              "title": "End",
+              "type": "string"
+            }
+          },
+          {
+            "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+            "in": "header",
+            "name": "x-background",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 on a GET the user didn't directly cause, so it doesn't keep them signed in.",
+              "title": "X-Background"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayrollSheet"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`signed_out`: needs a manager or the admin signed in."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`device_not_allowed`: the device needs `admin`."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Summary"
       }
     },
     "/api/v1/admin/review/{item_id}/dismiss": {

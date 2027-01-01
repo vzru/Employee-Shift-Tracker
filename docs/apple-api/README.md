@@ -303,13 +303,13 @@ curl --cacert ca.pem -H "$K" \
 |---|---|---|
 | `board` | Employees, settings, a shift, a schedule, or special hours | `/kiosk/board` |
 | `reference` | Employees or settings | `/reference` |
-| `employees` | An employee | `/admin/employees`, `/admin/home`; any other screen with their names or roles: the staff schedule, `/admin/shifts`, `/admin/schedule/...`, payroll |
-| `settings` | Settings or a password | `/admin/settings`, `/admin/home`, `/admin/employees` (pay weeks and minimum wages), `/admin/shifts`; the staff schedule, `/admin/schedule/...` (the regular week and the attendance minutes are settings too); `/auth/session` while someone is signed in (a changed password signs people out); payroll |
-| `shifts:<week_start>` | A recorded shift, or its break | `/admin/shifts` for that week, `/admin/home`; `/admin/schedule/attendance` for that week and the one after; payroll with a day in it |
-| `schedule:<week_start>` | A planned shift, publishing, an absence, or what Undo offers on that week | `/admin/schedule/overview`, and `week`, `day` or `month` showing that week or one of the two on each side (rest and pay weeks run across); its `history` and `print`; `/admin/home`, `/admin/employees` (`schedule_problems`); the staff schedule and `/admin/schedule/attendance` for it |
+| `employees` | An employee | `/admin/employees`, `/admin/home`; any other screen with their names or roles: the staff schedule, `/admin/shifts`, `/admin/schedule/...`, `/admin/payroll/...`, `/admin/holiday/{date}` |
+| `settings` | Settings or a password | `/admin/settings`, `/admin/home`, `/admin/employees` (pay weeks and minimum wages), `/admin/shifts`; the staff schedule, `/admin/schedule/...` (the regular week and the attendance minutes are settings too); `/auth/session` while someone is signed in (a changed password signs people out); `/admin/payroll/...`, `/admin/holiday/{date}` |
+| `shifts:<week_start>` | A recorded shift, or its break | `/admin/shifts` for that week, `/admin/home`; `/admin/schedule/attendance` for that week and the one after; `/admin/payroll`, its `summary` or `/admin/holiday/{date}` if it's open, whatever its dates: the weeks around count too |
+| `schedule:<week_start>` | A planned shift, publishing, an absence, or what Undo offers on that week | `/admin/schedule/overview`, and `week`, `day` or `month` showing that week or one of the two on each side (rest and pay weeks run across); its `history` and `print`; `/admin/home`, `/admin/employees` (`schedule_problems`); the staff schedule and `/admin/schedule/attendance` for it; `/admin/payroll` or `/admin/holiday/{date}` if it's open |
 | `schedule_setup` | Special hours, staffing needs, availability, or time off | `/admin/home`; the staff schedule; `/admin/schedule/...`, with `needs`, `hours`, `availability` and `time-off` |
 | `templates` | Schedule templates | `/admin/schedule/templates` |
-| `holidays` | Who gets holiday pay | Holiday pay; payroll |
+| `holidays` | Who gets holiday pay | `/admin/holiday/{date}`; `/admin/payroll` and its `summary` |
 | `cash:<date>` | A cash sheet of that business date | `/cash/days/{date}`, the open sheets of that day, its `/summary`, and `/cash/history` |
 | `cash_settings` | Cash settings, or a new name for the suggestions | `/cash/settings`; `/reference` and `/time` (the cutoff); `/cash/days/{date}`; `names` on an open sheet |
 | `review` | The review list | `/admin/home` |
@@ -562,8 +562,8 @@ list in `view`. It changes no shift; those are fixed on the
 These need a device with `admin` and someone signed in. Each method and path,
 who may use it and what it needs, is in [ENDPOINTS.md](ENDPOINTS.md). Home,
 employees, recorded shifts, the CSV import, settings, the schedule with its
-templates and set-up screens, and attendance are built. Payroll and holiday pay
-aren't yet.
+templates and set-up screens, attendance, payroll and holiday pay: all of them are
+built.
 
 ```sh
 curl --cacert ca.pem -H "$K" -b jar https://main-pc.local:8765/api/v1/admin/employees
@@ -860,6 +860,77 @@ curl --cacert ca.pem -H "$K" -b jar \
   `PATCH /admin/schedule/attendance/settings`; late has to be under no-show.
 - **Statuses change with the clock**, and nothing is saved when they do. Reload the
   current week every few minutes.
+
+### Payroll
+
+Hours and pay for a period. Managers get the hours only.
+
+```sh
+curl --cacert ca.pem -H "$K" -b jar https://main-pc.local:8765/api/v1/admin/payroll/periods
+# {"periods": [{"label": "This pay week", "start": "2026-12-27T06:00:00-05:00", "end": ...}, ...]}
+curl --cacert ca.pem -H "$K" -b jar \
+     "https://main-pc.local:8765/api/v1/admin/payroll?start=2026-12-20T06:00:00-05:00&end=2026-12-27T06:00:00-05:00"
+# {"period_label": "Sun Dec 20, 2026 6:00 AM – ...", "employees": [...], "by_week": [...],
+#  "by_role": [...], "totals": {...}, ...}
+```
+
+- **`start` and `end`** are date-times with their offset, and `end` is the first moment
+  not included. Write a `+` in an address as `%2B`. An end at or before the start, or over
+  10 years after it, is 400 `validation_failed`.
+- A shift counts in the period it was clocked in to in. Overtime is worked out by pay
+  week, so show `alignment_note` when it isn't null: the period splits one.
+- Start with the second of `periods`, the last pay week, as the web does.
+- The web's three tables are `employees`, `by_week` and `by_role`. For someone with
+  several `positions` it shows a line for each under their own, as each can have its own
+  rate.
+- **Hours.** `total_hours` is regular, premium (worked on a public holiday) and overtime
+  together. `fixed_hours` is the part of the regular hours that's a salaried employee's.
+- **Pay**, for the admin. `holiday_total` is `premium_pay`, for hours worked on a public
+  holiday, and `holiday_pay`, for the holiday itself. `total_pay` is all wages;
+  `vacation_pay` comes on top.
+- `rates` is empty when no rate was entered. Hours never depend on one.
+- **Flags.** What needs a look is in the `_count` fields, `fixed_and_shifts`, and for the
+  admin `student_over_hours_weeks` and `excess_hours_weeks`. `flagged_shifts` has the
+  shifts behind them and why, each with its `week_key`, to open in
+  [Recorded shifts](#recorded-shifts).
+- Show `scheduled_hours` and `hours_variance` only if `has_schedule`.
+- **`summary`** is what the web prints, for the app to lay out. A shift's `hours` are null
+  while it's open. `salaried` and `stat_pay` are tables of their own, null when there's
+  nothing in them, and `stat_pay` goes on a second page. For a manager it's called "Hours
+  Summary".
+- **`export.csv`** is the web's file, for the admin only, and its name is in
+  `Content-Disposition`.
+
+### Holiday pay
+
+What everyone is owed for a public holiday, and who isn't eligible.
+
+```sh
+curl --cacert ca.pem -H "$K" -b jar https://main-pc.local:8765/api/v1/admin/holiday/2026-12-25
+# {"holiday": "2026-12-25", "ineligible": [], "version": "48c5...", "holiday_name": "Christmas Day",
+#  "window_label": "Nov 22, 2026 – Dec 19, 2026", "rows": [{"name": "Ana Ruiz", "eligible": true,
+#  "regular_hours": 96.5, "holiday_hours": 4.83, "around": {...}, ...}], "totals": {...}, ...}
+curl --cacert ca.pem -H "$K" -b jar -X POST -H 'Content-Type: application/json' \
+     -d '{"holiday": "2026-12-25", "ineligible": ["3f2a..."], "version": "48c5..."}' \
+     https://main-pc.local:8765/api/v1/admin/holiday/eligibility
+```
+
+- `GET /admin/holiday` has the holidays to pick from, last year's to next year's, in the
+  order to show them. Any other date works too: then `holiday_name` is null.
+- It's the regular hours, or wages with their vacation pay, of the four pay weeks before
+  the one with the holiday, divided by 20. `totals` has only those who are eligible.
+- **`around`** is for Ontario's "last and first" rule: whoever missed their last scheduled
+  shift before the holiday, or the first after it, without a good reason isn't eligible.
+  The app doesn't decide that; the person does.
+- **Save everyone who isn't eligible**, in `ineligible`. Someone marked before who isn't in
+  `rows` stays marked, whether they're sent or not.
+- `in_salary` names the salaried, who aren't in `rows`: their fixed hours cover the
+  holiday.
+- With `policy_enabled` false, payroll doesn't add holiday pay. Hide the eligible boxes, as
+  the web does.
+- `worked_holidays` are other public holidays in those weeks. Those hours are left out
+  already with the policy on. With it off they're counted, and have to be taken off by
+  hand if they were paid at a premium.
 
 ## Cash
 
@@ -1189,3 +1260,18 @@ In step 6 (setting up the schedule, and attendance):
 50. **A shift can be added as worked only while it's a no-show,** for the web too. From
     two PCs, or an old page, it could be recorded twice, and paid twice. An absence
     for a shift that's gone is refused as well.
+
+In step 7 (payroll and holiday pay):
+
+51. **A manager's summary names who worked over 48 hours with no agreement,** in
+    `attention`, as the web's does. The contract counts `excess_hours_weeks` as pay, so
+    that field is left out; the sentence is about hours.
+52. **A manager gets `holiday_hours_with_vacation`,** as on the web. It's in hours, but
+    someone could work the vacation percent out from it.
+53. **A manager's `rules` don't quote the minimum wage.** The web's printed page does.
+54. **`around` is in each of the holiday's `rows`,** as `last_before` and `first_after`.
+55. **A flagged shift has its id and `week_key`,** which the web's list doesn't: the web
+    opens the week of the clock-in, and a corrected shift can be filed in another.
+56. **A year before 1900 or after 2199 is refused** for a period or a holiday, for the web
+    too, and holidays here start in 2000. One like 9999 stopped the web's pages with an
+    error. So is a period over 10 years, which kept the main PC busy for as long as it took.

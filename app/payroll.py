@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import csv
 import io
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -172,6 +172,8 @@ class FlaggedShift:
     clock_out: str | None          # ISO string, or None if still open
     hours: float | None            # raw duration, or None if open
     week_start: str                # ISO date of the work week (to find it on the Shifts page)
+    shift_id: str
+    week_key: date                 # the week whose file holds it, whatever its times became
 
 
 @dataclass
@@ -594,7 +596,7 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
                     reasons=["Open — no clock-out"],
                     role_title=role_title, department=department,
                     clock_in=shift.clock_in, clock_out=None, hours=None,
-                    week_start=shift_week,
+                    week_start=shift_week, shift_id=shift.id, week_key=week_start,
                 ))
                 row.shift_details.append(ShiftDetail(
                     date=ci.date().isoformat(), clock_in=ci.strftime("%H:%M"),
@@ -645,6 +647,7 @@ def compute_payroll(start: date, end: date, _depth: int = 0) -> list[PayrollRow]
                     role_title=role_title, department=department,
                     clock_in=shift.clock_in, clock_out=shift.clock_out,
                     hours=round(duration, 2), week_start=shift_week,
+                    shift_id=shift.id, week_key=week_start,
                 ))
 
             # Paid hours on a public holiday (the unpaid break is shared out
@@ -1034,21 +1037,38 @@ def _positions_dict(r: PayrollRow, show_pay: bool) -> dict:
     }
 
 
+def flagged_shifts(r: PayrollRow, show_pay: bool = True) -> list[FlaggedShift]:
+    """The shifts behind a row's flags. ``show_pay`` False (a manager) leaves
+    out the minimum-wage ones, which give away a rate."""
+    if show_pay:
+        return r.flagged_shifts
+    shown = []
+    for fs in r.flagged_shifts:
+        reasons = [x for x in fs.reasons if not x.startswith(_PAY_REASON_PREFIX)]
+        if reasons:
+            shown.append(replace(fs, reasons=reasons))
+    return shown
+
+
+def _flagged_to_dict(fs: FlaggedShift) -> dict:
+    return {
+        "reasons": fs.reasons,
+        "role_title": fs.role_title,
+        "department": fs.department,
+        "clock_in": fs.clock_in,
+        "clock_out": fs.clock_out,
+        "hours": fs.hours,
+        "week_start": fs.week_start,
+    }
+
+
 def row_to_dict(r: PayrollRow, show_pay: bool = True) -> dict:
     """Plain JSON-able view of a payroll row for the interactive preview
     (client-side sorting + the flagged-shift detail popup). ``show_pay``
     False (a manager) leaves out every dollar amount, the vacation %, and the
     minimum-wage flags, which give away a rate."""
+    flagged = [_flagged_to_dict(fs) for fs in flagged_shifts(r, show_pay)]
     if not show_pay:
-        flagged = []
-        for fs in r.flagged_shifts:
-            reasons = [x for x in fs.reasons if not x.startswith(_PAY_REASON_PREFIX)]
-            if reasons:
-                flagged.append({
-                    "reasons": reasons, "role_title": fs.role_title,
-                    "department": fs.department, "clock_in": fs.clock_in,
-                    "clock_out": fs.clock_out, "hours": fs.hours, "week_start": fs.week_start,
-                })
         return {
             "employee_id": r.employee_id,
             "name": r.name,
@@ -1096,18 +1116,7 @@ def row_to_dict(r: PayrollRow, show_pay: bool = True) -> dict:
                        + r.short_shift_count + r.below_min_wage_count
                        + r.rest_period_count + len(r.fixed_and_shifts)
                        + len(r.student_over_hours_weeks) + len(r.excess_hours_weeks)),
-        "flagged_shifts": [
-            {
-                "reasons": fs.reasons,
-                "role_title": fs.role_title,
-                "department": fs.department,
-                "clock_in": fs.clock_in,
-                "clock_out": fs.clock_out,
-                "hours": fs.hours,
-                "week_start": fs.week_start,
-            }
-            for fs in r.flagged_shifts
-        ],
+        "flagged_shifts": flagged,
     }
 
 
@@ -1150,9 +1159,10 @@ def pay_week_text(settings: Settings) -> str:
     return f"{_WEEKDAY_NAMES[pw.weekday]} {format_ampm(parse_hhmm(pw.start_time))}"
 
 
-def _rules_text(settings: Settings, on: date) -> str:
+def _rules_text(settings: Settings, on: date, min_wage: bool = True) -> str:
     """One-line statement of the pay rules in effect, for report headers.
-    ``on``: the date whose minimum wage to quote (the range's last day)."""
+    ``on``: the date whose minimum wage to quote (the range's last day),
+    unless ``min_wage`` is False."""
     ot = settings.overtime
     br = settings.break_rules
     mw = settings.min_wage.in_effect(on)
@@ -1163,7 +1173,7 @@ def _rules_text(settings: Settings, on: date) -> str:
         + "; unpaid breaks as recorded"
         + (f", otherwise {br.duration_minutes:g} min over {br.trigger_hours:g} h"
            if br.enabled else "")
-        + f"; minimum wage ${mw.general:.2f} (student ${mw.student:.2f})"
+        + (f"; minimum wage ${mw.general:.2f} (student ${mw.student:.2f})" if min_wage else "")
         + (f"; public holidays: holiday pay to eligible staff + "
            f"{settings.holiday_pay.premium_multiplier:g}x for hours worked on the day"
            if settings.holiday_pay.enabled else "; public holiday policy off")
@@ -1494,6 +1504,7 @@ class PayrollSummary:
     day_count: int                    # length of the range in days (rounded)
     generated: str                    # "YYYY-MM-DD HH:MM"
     rules: str
+    rules_without_pay: str            # the same, not quoting the minimum wage
     alignment_note: str | None
     rows: list[PayrollRow]            # employees with anything to pay in range
     grid: list[EmployeeGrid]          # their shifts, by position and pay-week day
@@ -1517,6 +1528,11 @@ class PayrollSummary:
     department_pay_total: float       # can differ from total_wages by cents (per-role rounding)
     attention: list[str]              # human-readable review items, with names
     stat_pay: StatPay | None          # its own page; None if there isn't any
+
+    @property
+    def total_hours(self) -> float:
+        return round(self.regular_hours + self.premium_hours + self.overtime_hours
+                     + self.salaried_hours, 2)
 
 
 def build_summary(rows: list[PayrollRow], start: date, end: date,
@@ -1609,6 +1625,7 @@ def build_summary(rows: list[PayrollRow], start: date, end: date,
                         / timedelta(days=1)),
         generated=now_local().strftime("%Y-%m-%d %H:%M"),
         rules=_rules_text(settings, _last_day(start, end)),
+        rules_without_pay=_rules_text(settings, _last_day(start, end), min_wage=False),
         alignment_note=range_alignment_note(start, end, settings),
         rows=active,
         grid=grid,

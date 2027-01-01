@@ -167,12 +167,11 @@
     <div class="warn"><strong>Note:</strong> {{ s.alignment_note }}</div>
     {% endif %}
 
-    {% set all_hours = s.regular_hours + s.premium_hours + s.overtime_hours + s.salaried_hours %}
     <div class="stats"{% if not show_pay %} style="grid-template-columns: repeat(3, 1fr)"{% endif %}>
       <div class="stat"><div class="label">Employees</div><div class="value">{{ s.rows|length }}</div></div>
       <div class="stat"><div class="label">Shifts</div><div class="value">{{ s.shift_count }}</div></div>
       <div class="stat"><div class="label">Total hours</div>
-        <div class="value">{{ '{:,.2f}'.format(all_hours) }}</div>
+        <div class="value">{{ '{:,.2f}'.format(s.total_hours) }}</div>
         <div class="split"><span>Regular</span><span>{{ '{:,.2f}'.format(s.regular_hours) }}</span></div>
         <div class="split"><span>Holiday</span><span>{{ '{:,.2f}'.format(s.premium_hours) }}</span></div>
         <div class="split"><span>Overtime</span><span>{{ '{:,.2f}'.format(s.overtime_hours) }}</span></div>

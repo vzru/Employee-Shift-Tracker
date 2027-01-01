@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse, Response
 
 from .. import (
-    attendance, audit, employees, employment, home, payroll, repo, review, salaried, schedule_changes,
+    employees, employment, home, payroll, payroll_pages, repo, review, salaried, schedule_changes,
     security, settings_rules, shift_import, shift_records,
 )
 from ..checks import Invalid
@@ -983,11 +983,9 @@ def _parse_period(start: str, end: str) -> tuple[datetime, datetime]:
 
     try:
         s, e = payroll.period_bounds(one(start), one(end))
-    except (ValueError, TypeError):
-        raise ValueError("Choose a valid start and end.")
-    if e <= s:
-        raise ValueError("The end must be after the start.")
-    return s, e
+    except (ValueError, TypeError, OverflowError):
+        raise ValueError(payroll_pages.NO_PERIOD)
+    return payroll_pages.check_period(s, e)
 
 
 def _period_param(dt: datetime) -> str:
@@ -1002,51 +1000,35 @@ def payroll_page(
     role: str = Depends(require_staff),
 ):
     settings = repo.load_settings()
-    rows = None
-    period = None
+    show_pay = can_see_pay(role)
+    page = None
     err = None
     if start and end:
         try:
-            period = _parse_period(start, end)
-            rows = payroll.compute_payroll(*period)
+            page = payroll_pages.preview(*_parse_period(start, end), settings, show_pay)
         except ValueError as exc:
             err = str(exc)
 
-    # Quick picks, aligned to the pay week so overtime is never split.
-    presets = []
-    for label, back, count in (("This pay week", 0, 1), ("Last pay week", 1, 1),
-                               ("Last 2 pay weeks", 1, 2)):
-        ps, pe = payroll.pay_week_preset(settings, back, count)
-        presets.append({"label": label, "start": _period_param(ps), "end": _period_param(pe)})
+    presets = [{"label": p.label, "start": _period_param(p.start), "end": _period_param(p.end)}
+               for p in payroll_pages.quick_picks(settings)]
     # Form fields: the chosen period, else last pay week as a starting point.
     form_start, form_end = (
-        (_period_param(period[0]), _period_param(period[1])) if period
+        (_period_param(page.start), _period_param(page.end)) if page
         else (presets[1]["start"], presets[1]["end"])
     )
 
     # JSON views of all three preview tables for client-side column sorting
     # (+ the flagged-shift detail popup on the main table).
-    scheduled = (attendance.scheduled_hours_by_employee(
-        *payroll.period_bounds(*period), settings.overtime.week_start_weekday) if period else {})
-    # Like the CSV, leave out people with nothing in the period: no shifts, no
-    # holiday pay and nothing scheduled (a no-show still gets a row).
-    rlist = [r for r in rows or [] if r.has_activity or scheduled.get(r.employee_id)]
-    show_pay = can_see_pay(role)
-    main = [payroll.row_to_dict(r, show_pay) for r in rlist]
-    for d, r in zip(main, rlist):
-        d["scheduled_hours"] = round(scheduled.get(r.employee_id, 0.0), 2)
-        d["hours_variance"] = round(
-            r.regular_hours + r.overtime_hours + r.premium_hours - r.fixed_hours
-            - d["scheduled_hours"], 2)
+    rows = page.rows if page else []
     payroll_data = {
-        "main": main,
+        "main": page.shown if page else [],
         "weekly": [
             {"name": r.name, "week_start": wh.label, "hours": wh.hours}
-            for r in rlist for wh in r.weekly_hours
+            for r in rows for wh in r.weekly_hours
         ],
         "role": [
             {"name": r.name, **payroll.position_to_dict(rp, show_pay)}
-            for r in rlist for rp in r.role_pay
+            for r in rows for rp in r.role_pay
         ],
     }
 
@@ -1054,42 +1036,28 @@ def payroll_page(
         request,
         "admin_payroll.html",
         {
-            "rows": rows,
+            "rows": page.everyone if page else None,
             "payroll_data": payroll_data,
             # Normalized params for the export / summary links.
-            "start": _period_param(period[0]) if period else "",
-            "end": _period_param(period[1]) if period else "",
+            "start": form_start if page else "",
+            "end": form_end if page else "",
             "form_start": form_start,
             "form_end": form_end,
             "presets": presets,
-            "period_label": payroll.format_period(*period) if period else "",
-            "alignment_note": payroll.range_alignment_note(*period, settings) if period else None,
-            "has_holiday": any(r.premium_pay or r.holiday_pay for r in rlist),
+            "period_label": page.period_label if page else "",
+            "alignment_note": page.alignment_note if page else None,
+            "has_holiday": bool(page and page.has_holiday_pay),
             "holidays": [
                 {"date": d.isoformat(), "label": f"{n}, {d:%a %b} {d.day}"}
-                for d, n in payroll.holidays_in_period(*period, settings)
-            ] if period and settings.holiday_pay.enabled else [],
+                for d, n in (page.holidays if page else [])
+            ],
             "pay_week_text": payroll.pay_week_text(settings),
-            "totals": _totals(rows) if rows else None,
-            "has_schedule": bool(scheduled),
-            "scheduled_total": round(sum(scheduled.values()), 2),
+            "totals": page.totals if page and page.everyone else None,
+            "has_schedule": bool(page and page.has_schedule),
+            "scheduled_total": page.scheduled_total if page else 0,
             "err": err,
         },
     )
-
-
-def _totals(rows):
-    return {
-        "regular_hours": round(sum(r.regular_hours for r in rows), 2),
-        "overtime_hours": round(sum(r.overtime_hours for r in rows), 2),
-        "premium_hours": round(sum(r.premium_hours for r in rows), 2),
-        "total_hours": round(sum(r.regular_hours + r.overtime_hours + r.premium_hours for r in rows), 2),
-        "total_pay": round(sum(r.total_pay for r in rows), 2),
-        "holiday_total": round(sum(r.premium_pay + r.holiday_pay for r in rows), 2),
-        "vacation_pay": round(sum(r.vacation_pay for r in rows), 2),
-        "open_shifts": sum(r.open_shift_count for r in rows),
-        "auto_closed": sum(r.auto_clocked_out_count for r in rows),
-    }
 
 
 @router.get("/holiday")
@@ -1099,68 +1067,38 @@ def holiday_page(
     holiday_other: str | None = None,   # free date, used instead of the list
     ok: str | None = None,
     err: str | None = None,
-    _: str = Depends(require_staff),
+    role: str = Depends(require_staff),
 ):
-    """
-    Ontario ESA public-holiday pay estimate for a chosen holiday date:
-    (regular wages in the 4 pay weeks before the week with the holiday, plus
-    vacation pay on all wages in those weeks) / 20 — see
-    payroll.compute_holiday_pay. Eligibility exceptions ("last and first"
-    rule) are ticked here and saved by holiday_eligibility; payroll pays
-    holiday pay to everyone else when the holiday policy is on.
-    """
-    rows = window_start = window_end = None
-    parsed = None
+    """Holiday pay for a chosen date. Eligibility exceptions ("last and first"
+    rule) are ticked here and saved by holiday_eligibility."""
+    settings = repo.load_settings()
+    page = None
     holiday = (holiday_other or "").strip() or holiday
     if holiday:
         try:
-            parsed = date.fromisoformat(holiday)
-            rows, window_start, window_end = payroll.compute_holiday_pay(parsed)
+            page = payroll_pages.holiday_page(
+                payroll_pages.check_holiday(date.fromisoformat(holiday)), settings,
+                can_see_pay(role))
         except ValueError:
-            err = "Enter a valid holiday date."
-
-    settings = repo.load_settings()
-    ineligible = repo.load_holiday_ineligible(parsed) if rows is not None else set()
-    around = attendance.around_holiday(parsed, settings) if rows else {}
-    eligible_rows = [r for r in rows or [] if r.employee_id not in ineligible]
-
-    # Quick picks: last year's, this year's and next year's holidays, the
-    # ones you'd usually want first: past holidays most recent first, then
-    # upcoming ones soonest first.
-    today = now_local().date()
-    picks = sorted((
-        {"date": d.isoformat(), "label": f"{name} {d:%b} {d.day}, {d.year}",
-         "past": d < today}
-        for y in (today.year - 1, today.year, today.year + 1)
-        for d, name in payroll.ontario_public_holidays(y)
-    ), key=lambda p: p["date"])
-    picks = [p for p in reversed(picks) if p["past"]] + [p for p in picks if not p["past"]]
+            err = payroll_pages.NO_HOLIDAY
 
     return templates.TemplateResponse(
         request,
         "admin_holiday.html",
         {
             "holiday": holiday or "",
-            "holiday_name": payroll.holiday_name(parsed) if parsed else None,
-            "picks": picks,
+            "holiday_name": page.name if page else None,
+            "picks": [{"date": h.date.isoformat(), "label": h.label, "past": h.past}
+                      for h in payroll_pages.holiday_choices(now_local().date())],
             "policy": settings.holiday_pay,
             "ok": ok,
-            "ineligible": ineligible,
-            "version": versions.of(ineligible) if rows is not None else "",
-            "around": around,
-            "totals": {
-                "regular_wages": round(sum(r.regular_wages for r in eligible_rows), 2),
-                "vacation_pay": round(sum(r.vacation_pay for r in eligible_rows), 2),
-                "holiday_pay": round(sum(r.holiday_pay for r in eligible_rows), 2),
-                "regular_hours": round(sum(r.regular_hours for r in eligible_rows), 2),
-                "holiday_hours": round(sum(r.holiday_hours for r in eligible_rows), 2),
-                "holiday_hours_with_vacation": round(
-                    sum(r.holiday_hours_with_vacation for r in eligible_rows), 2),
-            } if rows else None,
-            "rows": rows,
-            "in_salary": payroll.holiday_in_salary(parsed) if rows is not None else [],
-            "window_label": (payroll.format_period(window_start, window_end)
-                             if window_start else ""),
+            "ineligible": page.ineligible if page else set(),
+            "version": page.version if page else "",
+            "around": page.around if page else {},
+            "totals": page.totals if page else None,
+            "rows": page.rows if page else None,
+            "in_salary": page.in_salary if page else [],
+            "window_label": page.window_label if page else "",
             "err": err,
         },
     )
@@ -1175,24 +1113,17 @@ def holiday_eligibility(
     version: str = Form(""),
     _: str = Depends(require_staff),
 ):
-    """Save who is NOT eligible for this holiday's pay (failed the "last and
-    first" rule). Payroll pays holiday pay to everyone else."""
+    """Save who is NOT eligible for this holiday's pay: everyone listed who
+    isn't ticked."""
     try:
-        day = date.fromisoformat(holiday)
+        day = payroll_pages.check_holiday(date.fromisoformat(holiday))
     except ValueError:
-        return redirect("/admin/holiday?err=Enter+a+valid+holiday+date.")
-    before = repo.load_holiday_ineligible(day)
-    if versions.stale(version, before):
+        return redirect("/admin/holiday?err=" + quote_plus(payroll_pages.NO_HOLIDAY))
+    if versions.stale(version, repo.load_holiday_ineligible(day)):
         return redirect(f"/admin/holiday?holiday={day.isoformat()}&err="
                         + quote_plus(versions.message("Holiday pay eligibility")))
-    listed = set(employee_ids)
-    # Keep exceptions for people not on this page (e.g. listed under other data).
-    ineligible = (before - listed) | (listed - set(eligible))
-    repo.set_holiday_ineligible(day, ineligible)
-    if ineligible != before:
-        audit.log("holiday_eligibility_set", "admin", holiday=day.isoformat(),
-                  ineligible=sorted(ineligible))
-    return redirect(f"/admin/holiday?holiday={day.isoformat()}&ok=Eligibility+saved")
+    message = payroll_pages.save_ineligible(day, employee_ids, set(employee_ids) - set(eligible))
+    return redirect(f"/admin/holiday?holiday={day.isoformat()}&ok=" + quote_plus(message))
 
 
 @router.get("/payroll/export")
@@ -1206,17 +1137,9 @@ def payroll_export(
         ps, pe = _parse_period(start, end)
     except ValueError:
         return redirect("/admin/payroll?err=Choose+a+valid+date+range+first")
-    rows = payroll.compute_payroll(ps, pe)
-    csv_text = payroll.to_csv(rows, ps, pe)
-    if ps.time() == pe.time() == datetime.min.time():
-        # Whole days: name it by the first and last (inclusive) dates.
-        filename = f"payroll_{ps:%Y-%m-%d}_to_{pe - timedelta(days=1):%Y-%m-%d}.csv"
-    else:
-        filename = f"payroll_{ps:%Y-%m-%d_%H%M}_to_{pe:%Y-%m-%d_%H%M}.csv"
-    # Encode with a UTF-8 BOM (utf-8-sig) so Excel — including French-locale
-    # Windows — reads accented employee names correctly instead of as mojibake.
+    filename, content = payroll_pages.export_file(ps, pe)
     return Response(
-        content=csv_text.encode("utf-8-sig"),
+        content=content,
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

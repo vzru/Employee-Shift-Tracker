@@ -1,23 +1,20 @@
 # The admin endpoints
 
 Every method and path for the app's admin screens, steps 4 to 7 of
-[CONTRACT.md](CONTRACT.md), so those screens can be started before the
-endpoints exist.
+[CONTRACT.md](CONTRACT.md). All of them are built.
 
 - **Cash is built.** Its endpoints and shapes are in the
   [README](README.md#cash).
-- **A step that says "built"** is in [openapi.json](openapi.json) with its full
-  request and response shapes, and that's what counts if the two differ.
-- **A step that isn't built yet** is a plan: paths and field names here are what
-  will be built, unless building it shows a reason to change one. Changes are
-  listed at the [end](#changes).
+- **The full request and response shapes** are in [openapi.json](openapi.json), and
+  that's what counts if the two differ.
+- **What changed** from the plan this list began as is at the [end](#changes).
 
 | Step | | |
 |---|---|---|
 | 4 | [Home](#home), [employees](#employees), [recorded shifts](#recorded-shifts), [CSV import](#csv-import), [settings](#settings) | Built |
 | 5 | [The schedule](#the-schedule), [templates](#templates) | Built |
 | 6 | [Staffing needs](#staffing-needs), [open hours](#open-hours), [availability and time off](#availability-and-time-off), [attendance](#attendance) | Built |
-| 7 | [Payroll](#payroll), [holiday pay](#holiday-pay) | Planned |
+| 7 | [Payroll](#payroll), [holiday pay](#holiday-pay) | Built |
 
 ## What they have in common
 
@@ -273,3 +270,4 @@ the two itself.
 - **Step 6** was built as listed. These also take what the screen is showing,
   for their `view`: deleting a season or a date (`?month=&year=`), deleting time off
   and setting its status (`?all=`), and `use-scheduled-end` (`?week=`).
+- **Step 7** was built as listed.

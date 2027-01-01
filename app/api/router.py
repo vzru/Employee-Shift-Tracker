@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 
 from . import (
     attendance, availability, cash, changes, device, employees, home, kiosk, needs, open_hours,
-    reference, schedule, settings, shifts, signin, templates,
+    payroll, reference, schedule, settings, shifts, signin, templates,
 )
 from .access import V1
 from .auth import begin
@@ -30,5 +30,6 @@ router.include_router(needs.router)
 router.include_router(open_hours.router)
 router.include_router(availability.router)
 router.include_router(attendance.router)
+router.include_router(payroll.router)
 router.include_router(settings.router)
 router.include_router(cash.router)

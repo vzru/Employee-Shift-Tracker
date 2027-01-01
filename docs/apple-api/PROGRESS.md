@@ -13,9 +13,9 @@ has its Cash screens). The spec is
 | 5 | Schedule editing and templates | **Done** (2027-01-01) |
 | | "Take a break" on the kiosk (question 3) | **Done** (2027-01-01) |
 | 6 | Schedule setup and attendance | **Done** (2027-01-01) |
-| 7 | Payroll and holiday pay | Next |
+| 7 | Payroll and holiday pay | **Done** (2027-01-01) |
 | 8 | Cash | **Done** (2026-12-31), before steps 4 to 7, from the app developer's longer spec |
-| 9 | Final docs, README section, Windows build | |
+| 9 | Final docs, README section, Windows build | Next |
 
 ## Answered by the user
 
@@ -29,7 +29,13 @@ On 2027-01-01, all yes:
    (`app/breaks.py`), and the contract doesn't. Built after step 5:
    `/kiosk/breaks`, in `app/api/kiosk.py`.
 
-Nothing is open now.
+## Open
+
+- **A shift corrected into another week is missing from that week's payroll.** It stays in
+  the week file it was recorded in, and `payroll.compute_payroll` reads only the files of
+  the weeks in the period. A period covering both weeks has it. It's from before this
+  work, on the web and in the app alike, and fixing it changes what's paid, so step 7
+  left it and told the user (2027-01-01).
 
 ## What step 1 left ready
 
@@ -73,8 +79,6 @@ Nothing is open now.
   send anything: they replace `AsyncZeroconf`.
 - Tests: `running()` in `tests/test_api_changes.py` serves the app on a real
   port, through `main._serve`.
-- The README's area table names step 7's screens in words. Put in their paths when
-  they're built.
 
 ## What step 4 left ready
 
@@ -123,15 +127,22 @@ Nothing is open now.
   availability and time off, and `app/attendance_actions.py` the fixes on Attendance.
   The web's routes and `app/api/needs.py`, `open_hours.py`, `availability.py` and
   `attendance.py` only translate.
-- Step 7's web routes are at the end of `app/routes/admin.py`: payroll, its summary and
-  CSV, and holiday pay. The sums are in `app/payroll.py` already. Saving who isn't
-  eligible has its rules in the route: share them.
-- Managers get hours only there, so mark every amount with `pay.MARK`, and add the new
-  paths to `test_the_walk_would_notice` in `tests/test_api_admin_home.py`.
 - `together` in `tests/test_api_cash_integrity.py` also sends the sign-in, so it works
   for the admin's endpoints.
 - Tests: the fixtures `setup`, `manager`, `admin` and `web` in `tests/test_api_setup.py`,
   and a past week with one of each problem in `tests/test_api_attendance.py`.
+
+## What step 7 left ready
+
+- `app/payroll_pages.py` is what Payroll and Holiday pay show, and the saving of who isn't
+  eligible, for the web's routes and `app/api/payroll.py` alike. The sums stay in
+  `app/payroll.py`.
+- Every admin endpoint of the contract is built. For step 9: the README's section about the
+  API in the repository's own README, a last look through the contract for anything left
+  out, and the Windows build.
+- Tests: `tests/test_api_payroll.py`, whose fixture `setup` is a week with a public holiday
+  and one of everything in it. `test_same_as_the_web` compares the preview with what the
+  web page puts in its tables.
 
 ## What step 8 left ready
 
