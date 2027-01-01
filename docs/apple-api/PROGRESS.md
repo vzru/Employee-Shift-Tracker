@@ -11,8 +11,8 @@ has its Cash screens). The spec is
 | 3 | The change feed and Bonjour | **Done** (2026-12-26). The app can test the kiosk now |
 | 4 | [ENDPOINTS.md](ENDPOINTS.md); employees, shifts, CSV import, settings, home | **Done** (2027-01-01) |
 | 5 | Schedule editing and templates | **Done** (2027-01-01) |
-| | "Take a break" on the kiosk (question 3) | Next |
-| 6 | Schedule setup and attendance | |
+| | "Take a break" on the kiosk (question 3) | **Done** (2027-01-01) |
+| 6 | Schedule setup and attendance | Next |
 | 7 | Payroll and holiday pay | |
 | 8 | Cash | **Done** (2026-12-31), before steps 4 to 7, from the app developer's longer spec |
 | 9 | Final docs, README section, Windows build | |
@@ -26,9 +26,8 @@ On 2027-01-01, all yes:
 2. **The newer schedule tools**: pasting, copying a day, copying a week into
    chosen weeks, and quick fill. Built in step 5.
 3. **"Take a break" in the app's kiosk.** Since 2026-12-28 the web kiosk has it
-   (`app/breaks.py`, `POST /break`, `Shift.breaks`), and the contract doesn't.
-   Not built yet: it needs `breaks` on the board's shifts, and endpoints to add,
-   change and remove one.
+   (`app/breaks.py`), and the contract doesn't. Built after step 5:
+   `/kiosk/breaks`, in `app/api/kiosk.py`.
 
 Nothing is open now.
 

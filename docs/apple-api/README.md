@@ -483,6 +483,45 @@ From the table under [Errors](#errors):
   later.
 - 408 and 413 for a batch: split it.
 
+### Breaks
+
+Someone clocked in can take a break of a set length instead of clocking out and in
+again. Nobody taps to come back: it's over when its time is up.
+
+- **Offer it on the card they're clocked in on**, with the lengths in the board's
+  `break_choices.minutes`, `default_minutes` picked, and the time now as the start.
+  A forgotten break can be added with an earlier start.
+- `breaks` on a shift has the ones taken, each with its `id`, `start`, `end` and
+  `minutes`. Someone is on a break while the time is between the two. They're unpaid,
+  so a closed shift's `hours` is without them.
+- They can be changed or removed until the clock-out. After that, a manager fixes the
+  shift on the [Shifts screen](#recorded-shifts).
+
+```sh
+curl --cacert ca.pem -H "$K" -H "Content-Type: application/json" \
+     -d '{"break_id": "0d6f6c1e-52a4-4b0e-8f0b-6a1a2f9b7c33", "employee_id": "a1b2c3d4e5f6",
+          "start": "2026-12-25T18:30:00-05:00", "minutes": 30}' \
+     https://main-pc.local:8765/api/v1/kiosk/breaks
+# {"result": "break_added", "duplicate": false, "break": {...}, "shift": {...},
+#  "message": "Sam P. on break until 7:00 PM"}
+```
+
+- **Add**: `POST /kiosk/breaks`, 201. Make a new `break_id` (a UUID) for each, and send
+  the same one again if the answer is lost: it's added once, and answers 200 with
+  `duplicate: true`. It takes no `Idempotency-Key`.
+- **Change**: `PATCH /kiosk/breaks/{id}` with `employee_id` and a new `start`, `minutes` or
+  both. It takes no `version`.
+- **Remove**: `DELETE /kiosk/breaks/{id}?employee_id=`, 200.
+- **They need the main PC.** There's no batch for breaks, so don't offer them while the
+  device is offline, or while the person's clock-in is still waiting to be sent.
+
+| Status | Code | When | What the app does |
+|---|---|---|---|
+| 400 | `validation_failed` | `fields` has `minutes` (not one of the lengths) or `start` (before the clock-in, more than `max_future_seconds` ahead, or overlapping another break) | Show `message` |
+| 404 | `employee_not_found` | | Read the board again |
+| 404 | `not_found` | That break was removed since, or its shift ended and another began | Read the board again |
+| 409 | `not_clocked_in` | They've clocked out, perhaps automatically | Read the board again |
+
 ### Undoing a tap
 
 `POST /api/v1/kiosk/punches/{punch_id}/undo`, with no body, takes a punch back:
@@ -1039,3 +1078,11 @@ In step 5 (the schedule):
     shift: it says to ask the admin. The web is the same now.
 42. **The web's template editor stopped with an error** on a shift that wasn't one.
     It's refused now.
+
+And on the kiosk:
+
+43. **Breaks.** The contract is from before the web kiosk's "Take a break". The app gets
+    it too: `breaks` on every kiosk shift, `break_choices` on the board, and endpoints to
+    add, change and remove one.
+44. **A kiosk shift's `hours` is without its breaks,** as on the web kiosk. For a shift
+    with none it's what it was.

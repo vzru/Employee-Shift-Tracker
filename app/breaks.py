@@ -20,9 +20,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
-from . import repo
-from .models import Settings, Shift, ShiftBreak
-from .timeutil import format_ampm, from_offset, instant, now_local, parse_iso, to_iso
+from . import audit, repo
+from .checks import Gone, Invalid
+from .models import Employee, Settings, Shift, ShiftBreak
+from .timeutil import (
+    elapsed, format_ampm, from_offset, instant, now_local, parse_iso, to_iso,
+)
 
 STEP_MINUTES = 15
 OPTIONS = tuple(range(STEP_MINUTES, 91, STEP_MINUTES))
@@ -84,66 +87,103 @@ def default_minutes(settings: Settings) -> int:
 
 @dataclass(frozen=True)
 class Saved:
+    week_start: date            # the week whose file holds the shift
     shift: Shift
     span: Span
     before: Optional[Span]      # what it was, for one changed; None for a new one
 
 
-def _open_shift(employee_id: str, settings: Settings) -> tuple[date, Shift]:
+def open_shift(employee_id: str, settings: Settings) -> tuple[date, Shift]:
+    """Their open shift and its week, or repo.NotClockedIn."""
     # Closes a shift whose closing time has passed first, so a break is never
     # added to one that should have ended.
     _closed, open_map = repo.sweep(settings)
     found = open_map.get(employee_id)
     if found is None:
-        raise ValueError("Not clocked in, so there's no shift to add a break to")
+        raise repo.NotClockedIn()
     return found
 
 
-def _gone() -> ValueError:
-    return ValueError("That break was changed or removed since. Try again")
+def find(shift: Shift, break_id: str) -> Span:
+    """One of a shift's breaks, or Gone."""
+    found = next((s for s in spans(shift) if s.id == break_id), None)
+    if found is None:
+        raise Gone("That break was changed or removed since. Try again")
+    return found
 
 
 def save(employee_id: str, start: datetime, minutes: int, settings: Settings,
-         break_id: str = "", now: Optional[datetime] = None) -> Saved:
-    """Add a break to the employee's open shift, or with ``break_id`` change
-    one. ValueError says why it can't be."""
+         break_id: str = "", now: Optional[datetime] = None, new_id: str = "") -> Saved:
+    """Add a break to the employee's open shift (as ``new_id``, if given), or
+    with ``break_id`` change one. A ValueError says why it can't be: Invalid,
+    Gone or repo.NotClockedIn."""
     now = now or now_local()
     if minutes not in OPTIONS:
-        raise ValueError(f"Choose a break of {OPTIONS[0]} to {MAX_MINUTES} minutes")
+        raise Invalid({"minutes": f"Choose a break of {OPTIONS[0]} to {MAX_MINUTES} minutes"})
     if instant(start) > instant(now + MAX_AHEAD):
-        raise ValueError("That break hasn't started yet. Check the time")
-    week_start, shift = _open_shift(employee_id, settings)
+        raise Invalid({"start": "That break hasn't started yet. Check the time"})
+    week_start, shift = open_shift(employee_id, settings)
     began = parse_iso(shift.clock_in)
     if start.replace(second=0) == began.replace(second=0):
         start = began           # the screen's times have no seconds
     if instant(start) < instant(began):
-        raise ValueError("A break can't start before the clock-in")
-    new = Span(break_id or repo.new_id(), minutes, start, _end(start, minutes))
+        raise Invalid({"start": "A break can't start before the clock-in"})
+    new = Span(break_id or new_id or repo.new_id(), minutes, start, _end(start, minutes))
     before: list[Optional[Span]] = [None]
 
     def change(current: Shift) -> list[ShiftBreak]:
-        before[0] = next((s for s in spans(current) if s.id == break_id), None)
-        if break_id and before[0] is None:
-            raise _gone()
+        before[0] = find(current, break_id) if break_id else None
         for other in spans(current):
             if other.id != new.id and (instant(other.start) < instant(new.end)
                                        and instant(new.start) < instant(other.end)):
-                raise ValueError(f"That overlaps the break {other.label}")
+                raise Invalid({"start": f"That overlaps the break {other.label}"})
         kept = [b for b in current.breaks if b.id != new.id]
         return kept + [ShiftBreak(id=new.id, start=to_iso(new.start), minutes=minutes)]
 
-    return Saved(repo.change_breaks(week_start, shift.id, change), new, before[0])
+    return Saved(week_start, repo.change_breaks(week_start, shift.id, change), new, before[0])
 
 
 def remove(employee_id: str, break_id: str, settings: Settings) -> Saved:
     """Take a break off the employee's open shift."""
-    week_start, shift = _open_shift(employee_id, settings)
+    week_start, shift = open_shift(employee_id, settings)
     gone: list[Span] = []
 
     def change(current: Shift) -> list[ShiftBreak]:
-        gone[:] = [s for s in spans(current) if s.id == break_id]
-        if not gone:
-            raise _gone()
+        gone[:] = [find(current, break_id)]
         return [b for b in current.breaks if b.id != break_id]
 
-    return Saved(repo.change_breaks(week_start, shift.id, change), gone[0], gone[0])
+    return Saved(week_start, repo.change_breaks(week_start, shift.id, change), gone[0], gone[0])
+
+
+# --- From the kiosk: saved, put in the audit log, and what to say ----------------
+
+def _log(action: str, employee: Employee, saved: Saved, **extra) -> None:
+    audit.log(action, "kiosk", employee_id=employee.id, name=employee.name,
+              shift_id=saved.shift.id, break_start=to_iso(saved.span.start),
+              minutes=saved.span.minutes, **extra)
+
+
+def take(employee: Employee, start: datetime, minutes: int, settings: Settings,
+         break_id: str = "", now: Optional[datetime] = None, new_id: str = "") -> tuple[Saved, str]:
+    """``save``, from the kiosk."""
+    now = now or now_local()
+    saved = save(employee.id, start, minutes, settings, break_id, now, new_id)
+    if saved.before:
+        _log("break_changed", employee, saved, old_break_start=to_iso(saved.before.start),
+             old_minutes=saved.before.minutes)
+    else:
+        _log("break_added", employee, saved)
+    return saved, said(employee, saved.span, now)
+
+
+def said(employee: Employee, span: Span, now: datetime) -> str:
+    if elapsed(now, span.end) > timedelta(0):
+        return f"{employee.short_name} on break until {format_ampm(span.end)}"
+    return f"{employee.short_name} break saved: {span.label}"
+
+
+def take_back(employee: Employee, break_id: str, settings: Settings) -> tuple[Saved, str]:
+    """``remove``, from the kiosk."""
+    saved = remove(employee.id, break_id, settings)
+    _log("break_removed", employee, saved)
+    return saved, f"{employee.short_name} break removed"

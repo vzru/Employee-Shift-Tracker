@@ -22,6 +22,7 @@ from . import edits, idempotency, pay
 from .admin import Week, WeekSpan, refused, rules, span
 from .auth import Admin, Staff
 from .errors import ApiError, invalid
+from .kiosk import ShiftBreakAnswer
 from .route import api_router
 from .schemas import ApiModel, LocalTime
 
@@ -32,14 +33,6 @@ router = api_router(prefix="/admin/shifts")
 
 def _pay() -> Any:
     return Field(default=None, json_schema_extra=pay.MARK)
-
-
-class ShiftBreakAnswer(ApiModel):
-    """A break taken at the kiosk instead of clocking out."""
-    id: str
-    start: LocalTime
-    end: LocalTime
-    minutes: int
 
 
 class RecordedShift(ApiModel):

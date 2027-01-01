@@ -675,6 +675,13 @@ def clock_out(
     return shift
 
 
+class NotClockedIn(ValueError):
+    """There's no open shift to do that to."""
+
+    def __init__(self) -> None:
+        super().__init__("Not clocked in, so there's no shift to add a break to")
+
+
 def change_breaks(week_start: date, shift_id: str,
                   change: Callable[[Shift], list[ShiftBreak]]) -> Shift:
     """Set the breaks of a shift that's still open to what ``change`` makes of
@@ -688,7 +695,7 @@ def change_breaks(week_start: date, shift_id: str,
                 s["breaks"] = [b.model_dump() for b in change(Shift(**s))]
                 changed.append(Shift(**s))
                 return current
-        raise ValueError("Not clocked in, so there's no shift to add a break to")
+        raise NotClockedIn()
 
     storage.update_json(paths.shifts_file(week_start), default=[], mutator=mutator)
     return changed[0]

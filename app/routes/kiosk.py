@@ -359,31 +359,15 @@ def take_break(
         return RedirectResponse("/?err=Unknown+employee", status_code=303)
     settings = repo.load_settings()
     now = now_local()
-    name = employee.short_name
-
-    def note(action: str, saved: breaks.Saved, **extra) -> None:
-        audit.log(action, "kiosk", employee_id=employee_id, name=employee.name,
-                  shift_id=saved.shift.id, break_start=to_iso(saved.span.start),
-                  minutes=saved.span.minutes, **extra)
-
     try:
         if action == "remove":
-            note("break_removed", breaks.remove(employee_id, break_id, settings))
-            msg = f"{name} break removed"
+            _, msg = breaks.take_back(employee, break_id, settings)
         else:
             try:
                 start = closest_to(parse_iso(timestamp), now)
             except (ValueError, TypeError):
                 return RedirectResponse("/?err=Invalid+time", status_code=303)
-            saved = breaks.save(employee_id, start, minutes, settings, break_id, now)
-            if saved.before:
-                note("break_changed", saved, old_break_start=to_iso(saved.before.start),
-                     old_minutes=saved.before.minutes)
-            else:
-                note("break_added", saved)
-            msg = (f"{name} on break until {format_ampm(saved.span.end)}"
-                   if elapsed(now, saved.span.end) > timedelta(0)
-                   else f"{name} break saved: {saved.span.label}")
+            _, msg = breaks.take(employee, start, minutes, settings, break_id, now)
     except ValueError as exc:
         return RedirectResponse(f"/?err={quote_plus(str(exc))}", status_code=303)
     return RedirectResponse(f"/?ok={quote_plus(msg)}", status_code=303)

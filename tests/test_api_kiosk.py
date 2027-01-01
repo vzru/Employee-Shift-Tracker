@@ -59,7 +59,7 @@ class TestBoard:
         def at(hours):
             return to_offset_iso(MONDAY + hours * H)
         shift = {"week_key": "2026-11-15", "employee_id": "e1", "role_id": "r1",
-                 "role_title": "Cook", "department": "Restaurant"}
+                 "role_title": "Cook", "department": "Restaurant", "breaks": []}
         sunday = {**shift, "id": "sun", "clock_in": at(-14), "clock_out": at(-9), "hours": 5.0,
                   "auto_clocked_out": False}
         now = {**shift, "id": "now", "clock_in": at(13), "clock_out": None, "hours": None,

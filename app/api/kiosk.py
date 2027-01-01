@@ -1,27 +1,29 @@
 """
 Clocking in and out, for every approved device, without a sign-in: the board,
-the staff schedule, and punches (as they happen, in a batch after being
-offline, and undone).
+the staff schedule, punches (as they happen, in a batch after being offline,
+and undone), and breaks.
 
-What a punch does is decided in app/punches.py; the board's data comes from
-app/board.py, as the web board's does. The models here are the only things
+What a punch does is decided in app/punches.py, and a break in app/breaks.py;
+the board's data comes from app/board.py, as the web board's does. The models here are the only things
 sent: never an Employee, a Role or a Shift as it is, since those hold pay and
 personal details.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import date, timedelta
-from typing import Annotated, Any, Literal, Optional
+from typing import Annotated, Any, Iterator, Literal, Optional
 from uuid import UUID
 
 from fastapi import Query, Request, Response
 from pydantic import Field, SkipValidation, ValidationError
 
-from .. import board, punches, repo, versions
-from ..models import Shift
-from ..timeutil import elapsed_hours, parse_iso
-from .errors import ApiError, ErrorBody, unreadable
+from .. import board, breaks, punches, repo, versions
+from ..checks import Gone, Invalid
+from ..models import Employee, Settings, Shift
+from ..timeutil import elapsed_hours, now_local, parse_iso
+from .errors import ApiError, ErrorBody, ErrorEnvelope, invalid, unreadable
 from .route import open_router
 from .schemas import ApiModel, AnyDay, LocalTime
 
@@ -29,6 +31,14 @@ router = open_router()
 
 
 # --- Shared shapes --------------------------------------------------------------
+
+class ShiftBreakAnswer(ApiModel):
+    """A break taken at the kiosk instead of clocking out."""
+    id: str
+    start: LocalTime
+    end: LocalTime
+    minutes: int
+
 
 class KioskShift(ApiModel):
     """A recorded shift. ``clock_out`` and ``hours`` are null while it's open."""
@@ -40,18 +50,26 @@ class KioskShift(ApiModel):
     department: Optional[str]
     clock_in: LocalTime
     clock_out: Optional[LocalTime]
+    # Less the breaks in ``breaks``.
     hours: Optional[float]
     auto_clocked_out: bool
+    # Earliest first.
+    breaks: list[ShiftBreakAnswer]
+
+
+def _break(b: breaks.Span) -> ShiftBreakAnswer:
+    return ShiftBreakAnswer(id=b.id, start=b.start, end=b.end, minutes=b.minutes)
 
 
 def _shift(week_key: date, s: Shift) -> dict:
     began = parse_iso(s.clock_in)
     ended = parse_iso(s.clock_out) if s.clock_out else None
+    worked = elapsed_hours(began, ended) - breaks.taken_minutes(s) / 60 if ended else None
     return {
         "id": s.id, "week_key": week_key, "employee_id": s.employee_id, "role_id": s.role_id,
         "role_title": s.role_title, "department": s.department, "clock_in": began,
-        "clock_out": ended, "hours": round(elapsed_hours(began, ended), 2) if ended else None,
-        "auto_clocked_out": s.auto_clocked_out}
+        "clock_out": ended, "hours": None if worked is None else round(worked, 2),
+        "auto_clocked_out": s.auto_clocked_out, "breaks": [*map(_break, breaks.taken(s))]}
 
 
 class BoardShift(KioskShift):
@@ -121,12 +139,21 @@ class ClockSafety(ApiModel):
     buffer_minutes: int
 
 
+class BreakChoices(ApiModel):
+    # The lengths to offer, and the one to offer first.
+    minutes: list[int]
+    default_minutes: int
+    # A break can start this far ahead of the main PC's clock.
+    max_future_seconds: int
+
+
 class Board(ApiModel):
     departments: list[Department]
     # The day the current pay week began: what ``week_shifts`` goes back to.
     pay_week_start: date
     dialog_rules: DialogRules
     clock_safety: ClockSafety
+    break_choices: BreakChoices
     # Changes whenever anything above does.
     version: str = ""
 
@@ -160,7 +187,10 @@ def kiosk_board() -> Board:
                      for name, cards in data.departments],
         pay_week_start=data.pay_week_start.date(),
         dialog_rules=DialogRules(**board.dialog_rules()),
-        clock_safety=ClockSafety(enabled=safety.enabled, buffer_minutes=safety.buffer_minutes))
+        clock_safety=ClockSafety(enabled=safety.enabled, buffer_minutes=safety.buffer_minutes),
+        break_choices=BreakChoices(
+            minutes=breaks.OPTIONS, default_minutes=breaks.default_minutes(settings),
+            max_future_seconds=int(breaks.MAX_AHEAD.total_seconds())))
     out.version = versions.of(out)
     return out
 
@@ -363,3 +393,106 @@ def kiosk_punch_undo(punch_id: UUID, request: Request) -> UndoAnswer:
     if done.code:
         raise _refusal(done)
     return UndoAnswer(result="undone", shift=_answer_shift(done), message=done.message)
+
+
+# --- Breaks -----------------------------------------------------------------------
+
+class NewBreak(ApiModel):
+    """A break on the shift someone is clocked in on. ``break_id`` is made by
+    the device, like a ``punch_id``."""
+    break_id: UUID
+    employee_id: _Id
+    start: LocalTime
+    minutes: int
+
+
+class BreakChange(ApiModel):
+    """Only what changes, besides ``employee_id``."""
+    employee_id: _Id
+    start: Optional[LocalTime] = None
+    minutes: Optional[int] = None
+
+
+class BreakAnswer(ApiModel):
+    result: Literal["break_added", "break_changed", "break_removed"]
+    # Sent before: nothing was done again.
+    duplicate: bool
+    # The id it has is the one to change it by. Null once it's removed.
+    saved_break: Annotated[Optional[ShiftBreakAnswer], Field(alias="break")]
+    shift: KioskShift
+    message: str
+
+
+def _break_answer(result: str, saved: breaks.Saved, message: str,
+                  duplicate: bool = False) -> BreakAnswer:
+    return BreakAnswer(**{
+        "result": result, "duplicate": duplicate, "message": message,
+        "break": None if result == "break_removed" else _break(saved.span),
+        "shift": KioskShift(**_shift(saved.week_start, saved.shift))})
+
+
+@contextmanager
+def _on_shift(employee_id: str) -> Iterator[tuple[Employee, Settings]]:
+    """Who a break is for. What app/breaks.py refuses becomes the API's."""
+    employee = repo.get_employee(employee_id)
+    if employee is None:
+        raise ApiError(404, "employee_not_found", "Unknown employee")
+    try:
+        yield employee, repo.load_settings()
+    except repo.NotClockedIn:
+        raise ApiError(409, "not_clocked_in",
+                       f"{employee.short_name} isn't clocked in.") from None
+    except Gone as exc:
+        raise ApiError(404, "not_found", f"{exc}.") from None
+    except Invalid as exc:
+        raise invalid({name: f"{why}." for name, why in exc.fields.items()}) from None
+
+
+def _refused(**also: str) -> dict[int | str, dict]:
+    said = {"on_409": "`not_clocked_in`: there's no open shift.", **also}
+    return {int(status[-3:]): {"model": ErrorEnvelope, "description": text}
+            for status, text in said.items()}
+
+
+_BAD = "`validation_failed`: see `fields`."
+_GONE = "`employee_not_found`, or `not_found`: that break isn't on their open shift."
+
+
+@router.post("/kiosk/breaks", operation_id="kiosk_breaks_create", status_code=201,
+             responses=_refused(on_400=_BAD, on_404="`employee_not_found`.") | {
+                 200: {"model": BreakAnswer, "description": "Sent before."}})
+def kiosk_break(body: NewBreak, response: Response) -> BreakAnswer:
+    """Put a break on someone's open shift, in place of clocking out and in.
+    Safe to send again with the same ``break_id``: it's added once."""
+    now, new_id = now_local(), str(body.break_id)
+    with _on_shift(body.employee_id) as (employee, settings):
+        week, shift = breaks.open_shift(employee.id, settings)
+        there = next((s for s in breaks.spans(shift) if s.id == new_id), None)
+        if there:
+            response.status_code = 200
+            return _break_answer("break_added", breaks.Saved(week, shift, there, None),
+                                 breaks.said(employee, there, now), duplicate=True)
+        saved, message = breaks.take(employee, body.start, body.minutes, settings, now=now,
+                                     new_id=new_id)
+    return _break_answer("break_added", saved, message)
+
+
+@router.patch("/kiosk/breaks/{break_id}", operation_id="kiosk_breaks_update",
+              responses=_refused(on_400=_BAD, on_404=_GONE))
+def kiosk_break_change(break_id: str, body: BreakChange) -> BreakAnswer:
+    """Change when a break starts, or how long it is, while its shift is open."""
+    with _on_shift(body.employee_id) as (employee, settings):
+        current = breaks.find(breaks.open_shift(employee.id, settings)[1], break_id)
+        saved, message = breaks.take(
+            employee, body.start or current.start,
+            current.minutes if body.minutes is None else body.minutes, settings, break_id)
+    return _break_answer("break_changed", saved, message)
+
+
+@router.delete("/kiosk/breaks/{break_id}", operation_id="kiosk_breaks_delete",
+               responses=_refused(on_404=_GONE))
+def kiosk_break_remove(break_id: str, employee_id: _Id) -> BreakAnswer:
+    """Take a break off someone's open shift: a mistaken tap."""
+    with _on_shift(employee_id) as (employee, settings):
+        saved, message = breaks.take_back(employee, break_id, settings)
+    return _break_answer("break_removed", saved, message)

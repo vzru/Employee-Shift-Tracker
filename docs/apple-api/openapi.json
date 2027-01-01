@@ -413,6 +413,9 @@
       },
       "Board": {
         "properties": {
+          "break_choices": {
+            "$ref": "#/components/schemas/BreakChoices"
+          },
           "clock_safety": {
             "$ref": "#/components/schemas/ClockSafety"
           },
@@ -441,7 +444,8 @@
           "departments",
           "pay_week_start",
           "dialog_rules",
-          "clock_safety"
+          "clock_safety",
+          "break_choices"
         ],
         "title": "Board",
         "type": "object"
@@ -451,6 +455,13 @@
           "auto_clocked_out": {
             "title": "Auto Clocked Out",
             "type": "boolean"
+          },
+          "breaks": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftBreakAnswer"
+            },
+            "title": "Breaks",
+            "type": "array"
           },
           "clock_in": {
             "examples": [
@@ -548,6 +559,7 @@
           "clock_out",
           "hours",
           "auto_clocked_out",
+          "breaks",
           "started_earlier"
         ],
         "title": "BoardShift",
@@ -566,6 +578,116 @@
           "file"
         ],
         "title": "Body_admin_shifts_import",
+        "type": "object"
+      },
+      "BreakAnswer": {
+        "properties": {
+          "break": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShiftBreakAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duplicate": {
+            "title": "Duplicate",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "break_added",
+              "break_changed",
+              "break_removed"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "shift": {
+            "$ref": "#/components/schemas/KioskShift"
+          }
+        },
+        "required": [
+          "result",
+          "duplicate",
+          "break",
+          "shift",
+          "message"
+        ],
+        "title": "BreakAnswer",
+        "type": "object"
+      },
+      "BreakChange": {
+        "description": "Only what changes, besides ``employee_id``.",
+        "properties": {
+          "employee_id": {
+            "maxLength": 64,
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "examples": [
+                  "2026-12-25T15:00:00-05:00"
+                ],
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start"
+          }
+        },
+        "required": [
+          "employee_id"
+        ],
+        "title": "BreakChange",
+        "type": "object"
+      },
+      "BreakChoices": {
+        "properties": {
+          "default_minutes": {
+            "title": "Default Minutes",
+            "type": "integer"
+          },
+          "max_future_seconds": {
+            "title": "Max Future Seconds",
+            "type": "integer"
+          },
+          "minutes": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Minutes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "minutes",
+          "default_minutes",
+          "max_future_seconds"
+        ],
+        "title": "BreakChoices",
         "type": "object"
       },
       "BreakRule": {
@@ -6807,6 +6929,13 @@
             "title": "Auto Clocked Out",
             "type": "boolean"
           },
+          "breaks": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftBreakAnswer"
+            },
+            "title": "Breaks",
+            "type": "array"
+          },
           "clock_in": {
             "examples": [
               "2026-12-25T15:00:00-05:00"
@@ -6898,7 +7027,8 @@
           "clock_in",
           "clock_out",
           "hours",
-          "auto_clocked_out"
+          "auto_clocked_out",
+          "breaks"
         ],
         "title": "KioskShift",
         "type": "object"
@@ -7334,6 +7464,41 @@
         "title": "MoveTo",
         "type": "object"
       },
+      "NewBreak": {
+        "description": "A break on the shift someone is clocked in on. ``break_id`` is made by\nthe device, like a ``punch_id``.",
+        "properties": {
+          "break_id": {
+            "format": "uuid",
+            "title": "Break Id",
+            "type": "string"
+          },
+          "employee_id": {
+            "maxLength": 64,
+            "title": "Employee Id",
+            "type": "string"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "start": {
+            "examples": [
+              "2026-12-25T15:00:00-05:00"
+            ],
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "break_id",
+          "employee_id",
+          "start",
+          "minutes"
+        ],
+        "title": "NewBreak",
+        "type": "object"
+      },
       "NewEmployeeName": {
         "properties": {
           "first_name": {
@@ -7565,6 +7730,13 @@
             "title": "Auto Clocked Out",
             "type": "boolean"
           },
+          "breaks": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftBreakAnswer"
+            },
+            "title": "Breaks",
+            "type": "array"
+          },
           "clock_in": {
             "examples": [
               "2026-12-25T15:00:00-05:00"
@@ -7672,6 +7844,7 @@
           "clock_out",
           "hours",
           "auto_clocked_out",
+          "breaks",
           "scheduled_close"
         ],
         "title": "OpenShift",
@@ -20647,6 +20820,233 @@
           }
         },
         "summary": "Kiosk Board"
+      }
+    },
+    "/api/v1/kiosk/breaks": {
+      "post": {
+        "description": "Put a break on someone's open shift, in place of clocking out and in.\nSafe to send again with the same ``break_id``: it's added once.",
+        "operationId": "kiosk_breaks_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewBreak"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakAnswer"
+                }
+              }
+            },
+            "description": "Sent before."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`employee_not_found`."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_clocked_in`: there's no open shift."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Kiosk Break"
+      }
+    },
+    "/api/v1/kiosk/breaks/{break_id}": {
+      "delete": {
+        "description": "Take a break off someone's open shift: a mistaken tap.",
+        "operationId": "kiosk_breaks_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "break_id",
+            "required": true,
+            "schema": {
+              "title": "Break Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "employee_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Employee Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`employee_not_found`, or `not_found`: that break isn't on their open shift."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_clocked_in`: there's no open shift."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Kiosk Break Remove"
+      },
+      "patch": {
+        "description": "Change when a break starts, or how long it is, while its shift is open.",
+        "operationId": "kiosk_breaks_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "break_id",
+            "required": true,
+            "schema": {
+              "title": "Break Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BreakChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BreakAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`validation_failed`: see `fields`."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`employee_not_found`, or `not_found`: that break isn't on their open shift."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`not_clocked_in`: there's no open shift."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Refused: the error envelope."
+          }
+        },
+        "summary": "Kiosk Break Change"
       }
     },
     "/api/v1/kiosk/punches": {

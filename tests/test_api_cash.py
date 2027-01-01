@@ -1177,7 +1177,7 @@ class TestPayWeekStart:
         got = approved().get(f"{V1}/kiosk/board").json()
         assert got["pay_week_start"] == began
         assert set(got) == {"departments", "pay_week_start", "dialog_rules", "clock_safety",
-                            "version"}
+                            "break_choices", "version"}
 
     def test_what_the_board_goes_back_to(self, lan, make_employee, make_shift, monkeypatch):
         now = datetime(2026, 12, 30, 12)

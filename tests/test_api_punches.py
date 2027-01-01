@@ -130,7 +130,7 @@ class TestInAndOut:
         assert got["shift"] == {
             "week_key": "2026-11-15", "employee_id": "e1", "role_id": "r1", "role_title": "Cook",
             "department": "Restaurant", "clock_in": to_offset_iso(clock.now), "clock_out": None,
-            "hours": None, "auto_clocked_out": False}
+            "hours": None, "auto_clocked_out": False, "breaks": []}
         clock.now += 2.5 * H
         got = done(ipad, make("out", clock.now))
         assert got["result"] == "clocked_out" and got["shift"]["id"] == shift_id
