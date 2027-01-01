@@ -657,6 +657,11 @@ differently: see [The iPad and Mac app](#the-ipad-and-mac-app).
   and a form or data post sent by another website. Pages also can't be shown
   inside another site's frame. A PC that isn't approved can only look at the
   setup page (and download the certificate); it can't send anything.
+- **A PC that stalls can't hold up the others:** what a page sends has to
+  arrive whole within 10 seconds, before its turn to save, and can be 256 KB
+  (5 MB for a CSV import) with up to 2,000 fields. Otherwise that page says
+  nothing was saved. Restoring a Cash backup, on the main PC only, isn't
+  limited this way.
 - **The kiosk uses the main PC's clock**, so another PC's wrong clock doesn't
   change the time a shift is recorded at.
 - **Editing on two PCs at once:** saves are made one at a time, so two at

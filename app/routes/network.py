@@ -82,10 +82,12 @@ def _refuse(path: str, code: str, message: str, status: int):
     return PlainTextResponse(message, status_code=status)
 
 
-def _blocked(request: Request, title: str, message: str, approved: bool):
+def _blocked(request: Request, title: str, message: str, approved: bool, status: int = 403,
+             headers: dict | None = None):
     return templates.TemplateResponse(
         request, "network_blocked.html",
-        {"title": title, "message": message, "approved": approved}, status_code=403)
+        {"title": title, "message": message, "approved": approved}, status_code=status,
+        headers=headers)
 
 
 def _set_cookie(response, key: str) -> None:
@@ -135,8 +137,8 @@ async def gate(request: Request, call_next):
     API. Turning "other PCs" off blocks them at once, even before the restart
     that stops the app listening on the network.
 
-    Every refusal under /api/ is JSON (api/errors.py). An API request's body
-    is read whole before it waits its turn to save.
+    Every refusal under /api/ is JSON (api/errors.py). What a request sends is
+    read whole before it waits its turn to save (api/bodies.py).
     """
     # The path routing will use. Not request.url.path: Starlette before 1.0.1
     # rebuilds that from the Host header (GHSA-86qp-5c8j-p5mr).
@@ -149,13 +151,27 @@ async def gate(request: Request, call_next):
         if access.is_api(path):
             response = await _api(request, call_next, path)
         elif request.method in UNSAFE_METHODS:
-            async with _one_save_at_a_time():
-                response = _admit(request, path) or await _answer(request, call_next)
+            response = await _page_save(request, call_next, path)
         else:
             response = _admit(request, path) or await _answer(request, call_next)
     for name, value in HARDENING_HEADERS.items():
         response.headers.setdefault(name, value)
     return response
+
+
+async def _page_save(request: Request, call_next, path: str):
+    """What a web page sends: admitted, read, then its turn to save. Checked
+    again then, in case the device was removed while it waited."""
+    response = _admit(request, path)
+    if response is not None:
+        return response
+    try:
+        await bodies.read_page(request, path)
+    except ApiError as exc:
+        return _blocked(request, "Nothing was saved", exc.message, approved=True,
+                        status=exc.status, headers=exc.headers)
+    async with _one_save_at_a_time():
+        return _admit(request, path) or await _answer(request, call_next)
 
 
 async def _api(request: Request, call_next, path: str):
