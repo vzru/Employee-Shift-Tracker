@@ -5,7 +5,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from . import (
-    cash, changes, device, employees, home, kiosk, reference, settings, shifts, signin,
+    cash, changes, device, employees, home, kiosk, reference, schedule, settings, shifts, signin,
+    templates,
 )
 from .access import V1
 from .auth import begin
@@ -23,5 +24,7 @@ router.include_router(kiosk.router)
 router.include_router(home.router)
 router.include_router(employees.router)
 router.include_router(shifts.router)
+router.include_router(schedule.router)
+router.include_router(templates.router)
 router.include_router(settings.router)
 router.include_router(cash.router)

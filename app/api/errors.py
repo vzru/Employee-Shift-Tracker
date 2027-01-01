@@ -106,10 +106,12 @@ def _name(loc: tuple) -> str:
 
 def _fields(errors: list) -> dict[str, str]:
     """Each field's place and message. Nothing else pydantic gives: its
-    ``input`` and ``ctx`` hold what was sent, a password included."""
+    ``input`` and ``ctx`` hold what was sent, a password included. And not the
+    message that names a class of this code."""
     out: dict[str, str] = {}
     for e in errors:
-        out.setdefault(_name(tuple(e["loc"])), str(e["msg"]).removeprefix("Value error, "))
+        text = "Input should be an object" if e["type"] == "model_type" else str(e["msg"])
+        out.setdefault(_name(tuple(e["loc"])), text.removeprefix("Value error, "))
     return out
 
 

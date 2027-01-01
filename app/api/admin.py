@@ -12,10 +12,10 @@ from typing import Annotated, Iterable, Iterator, Optional
 from fastapi import Query
 
 from .. import schedule
-from ..checks import Invalid
+from ..checks import Gone, Invalid
 from ..models import Settings
 from ..timeutil import now_local, week_start_for
-from .errors import ErrorEnvelope, invalid
+from .errors import ApiError, ErrorEnvelope, invalid
 from .schemas import AnyDay, ApiModel
 
 Week = Annotated[Optional[AnyDay], Query(
@@ -52,9 +52,11 @@ def touched(weeks: Iterable[date]) -> list[WeekVersion]:
 
 @contextmanager
 def rules() -> Iterator[None]:
-    """The domain's refusal of a value (checks.Invalid) as the API's."""
+    """The domain's refusals (app/checks.py) as the API's."""
     try:
         yield
+    except Gone as exc:
+        raise ApiError(404, "not_found", str(exc)) from None
     except Invalid as exc:
         raise invalid(exc.fields) from None
 
@@ -72,6 +74,7 @@ _WHEN = {
     "expired": (404, "`import_expired`: upload the file again."),
     "stale": (409, "`version_conflict`: changed since. `details.current` is how it is now."),
     "confirm": (409, "`confirm_required`: send it again with `confirm: true` to go ahead."),
+    "undo": (409, "`undo_unavailable`: something changed since. Read the screen again."),
     "too_large": (413, "`body_too_large`: over 5 MB."),
     "version": (428, "`version_required`: send `version`."),
     "if_match": (428, "`version_required`: send the version in `If-Match`."),

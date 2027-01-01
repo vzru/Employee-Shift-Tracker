@@ -63,7 +63,7 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any, Iterable, Iterator, Optional
 
-from . import audit, paths, repo, storage, versions
+from . import audit, changes, paths, repo, storage, versions
 from .models import Employee, ScheduledShift
 from .timeutil import now_local, parse_iso, to_iso
 
@@ -216,9 +216,11 @@ def _push(rec: Recording) -> None:
 
     with storage.locked():
         data = _load()
+        dropped = [e for e in data["redo"] if touched & _touches(e)]
         data["undo"] = _trim(data["undo"] + [entry])
         data["redo"] = [e for e in data["redo"] if not touched & _touches(e)]
         storage.write_json(paths.schedule_undo_file(), data, compact=True)
+    changes.undo_changed(touched.union(*map(_touches, dropped)))
 
 
 # --- Undo and redo -----------------------------------------------------------
@@ -240,8 +242,9 @@ class Target:
                 "whose": self.whose}
 
 
-# A PC's name that already says what it is ("Bar PC", "Office laptop").
-_DEVICE_WORDS = {"pc", "computer", "laptop", "desktop", "tablet"}
+# A device's name that already says what it is ("Bar PC", "Office iPad").
+_DEVICE_WORDS = {"pc", "computer", "laptop", "desktop", "tablet",
+                 "ipad", "iphone", "mac", "macbook", "imac"}
 
 
 def on_pc(name: str) -> str:
@@ -373,6 +376,7 @@ def _apply(kind: str, entry_id: str, weeks: Optional[Iterable[date]]) -> dict:
         data[kind] = [e for e in data[kind] if e is not entry]
         data[other] = _trim(data[other] + [moved])
         storage.write_json(paths.schedule_undo_file(), data, compact=True)
+    changes.undo_changed(_touches(moved))
     return moved
 
 

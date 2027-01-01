@@ -33,7 +33,7 @@
 {% if pending %}
 <section class="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
   <h2 class="font-semibold text-slate-900">Pending time off</h2>
-  <ul class="mt-1 space-y-0.5">{% for p in pending %}<li>{{ p.name }}: {{ p.label }}{% if p.t.reason %} ({{ p.t.reason }}){% endif %}</li>{% endfor %}</ul>
+  <ul class="mt-1 space-y-0.5">{% for p in pending %}<li>{{ p.name }}: {{ p.label }}{% if p.time_off.reason %} ({{ p.time_off.reason }}){% endif %}</li>{% endfor %}</ul>
   <a href="/admin/schedule/availability" class="text-indigo-600 hover:underline">Approve or deny</a>
 </section>
 {% endif %}

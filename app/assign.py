@@ -43,7 +43,7 @@ class Candidate:
 
 
 # A candidate's warning that gives away their pay: only the admin sees it
-# (routes/schedule.candidates_json leaves it out for a manager).
+# (schedule_pages.candidates and autofill leave it out for a manager).
 BELOW_MIN_WAGE = "Rate below minimum wage"
 
 
@@ -157,11 +157,13 @@ class AutofillReport:
 
 
 def autofill(week_start: date, settings: Optional[Settings] = None,
-             allow_warnings: bool = False, include_needs: bool = True) -> AutofillReport:
+             allow_warnings: bool = False, include_needs: bool = True,
+             show_pay: bool = True) -> AutofillReport:
     """Assign the week's open shifts, earliest first, each to the best
     candidate who is free (and, unless ``allow_warnings``, has no warnings).
     Each assignment is saved before the next is chosen, so hours and overlaps
-    add up as it goes. A draft; ``undo_autofill`` reverts it."""
+    add up as it goes. A draft; ``undo_autofill`` reverts it. ``show_pay``
+    False: the report says nothing of anyone's rate."""
     settings = settings or repo.load_settings()
     employees = repo.load_employees()
     wsw = settings.overtime.week_start_weekday
@@ -183,7 +185,9 @@ def autofill(week_start: date, settings: Optional[Settings] = None,
                 why = "everyone is busy or off"
             else:
                 best = next(c for c in found if not c.blockers)
-                why = f"best fit {best.employee.name}: {best.warnings[0][0].lower()}{best.warnings[0][1:]}"
+                said = [w for w in best.warnings if show_pay or w != BELOW_MIN_WAGE]
+                reason = said[0] if said else "Ask the admin"
+                why = f"best fit {best.employee.name}: {reason[0].lower()}{reason[1:]}"
             report.left_open.append((label, why))
             continue
         replace_shift(week_start, s.model_copy(update={"employee_id": pick.employee.id}), wsw)

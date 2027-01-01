@@ -211,6 +211,7 @@ for clocking in and out are under
 | 409 | `admin_not_set_up` | The first admin password hasn't been set at the main PC | Later |
 | 409 | `manager_disabled` | Manager sign-in is turned off | Later |
 | 409 | `version_conflict` | Someone changed it first. `details.current` is the record now (not for a cash sheet: read it again) | From the new version |
+| 409 | `undo_unavailable` | [Undo and Redo](#undo-and-redo): something changed since. Undoing a punch uses it too: see [the kiosk](#undoing-a-tap) | After reading the screen again |
 | 409 | `confirm_required` | [Settings](#settings-and-passwords): show `message`, and send it again with `confirm: true` if they want to go ahead | With `confirm` |
 | 409 | `records_off` | Cash: nothing is saved while the Cash tab is only a calculator | After the admin turns on Keep records |
 | 409 | `sheet_final` | Cash: the sheet is final, or the shift change is signed off | Once it's reopened |
@@ -219,7 +220,7 @@ for clocking in and out are under
 | 422 | `invalid_request` | Something couldn't be read: see `fields` | No |
 | 422 | `offset_required` | A date-time without its UTC offset | No |
 | 422 | `idempotency_key_reused` | That key was sent with a different body | With a new key |
-| 428 | `version_required` | An update or delete without the record's version | With it |
+| 428 | `version_required` | An update or delete without the record's version. `details.weeks`: the schedule weeks whose versions are missing | With it |
 | 429 | `too_many_attempts` | Wrong passwords. `details.retry_after_seconds` | After that |
 | 429 | `too_many_requests` | Asking for approval | After `retry_after_seconds`, or later |
 | 500 | `server_error` | Something broke on the main PC | Yes, a little later |
@@ -302,12 +303,12 @@ curl --cacert ca.pem -H "$K" \
 |---|---|---|
 | `board` | Employees, settings, a shift, a schedule, or special hours | `/kiosk/board` |
 | `reference` | Employees or settings | `/reference` |
-| `employees` | An employee | `/admin/employees`, `/admin/home`; any other screen with their names or roles: the staff schedule, `/admin/shifts`, schedule, payroll |
-| `settings` | Settings or a password | `/admin/settings`, `/admin/home`, `/admin/employees` (pay weeks and minimum wages), `/admin/shifts`; the staff schedule; `/auth/session` while someone is signed in (a changed password signs people out); payroll |
+| `employees` | An employee | `/admin/employees`, `/admin/home`; any other screen with their names or roles: the staff schedule, `/admin/shifts`, `/admin/schedule/...`, payroll |
+| `settings` | Settings or a password | `/admin/settings`, `/admin/home`, `/admin/employees` (pay weeks and minimum wages), `/admin/shifts`; the staff schedule, `/admin/schedule/...`; `/auth/session` while someone is signed in (a changed password signs people out); payroll |
 | `shifts:<week_start>` | A recorded shift, or its break | `/admin/shifts` for that week, `/admin/home`; that week's attendance; payroll with a day in it |
-| `schedule:<week_start>` | A planned shift, publishing, or an absence | `/admin/home`, `/admin/employees` (`schedule_problems`); the staff schedule for that week; the schedule editor and attendance for it |
-| `schedule_setup` | Special hours, staffing needs, availability, or time off | `/admin/home`; the staff schedule; the schedule editor; those setup screens |
-| `templates` | Schedule templates | The template list |
+| `schedule:<week_start>` | A planned shift, publishing, an absence, or what Undo offers on that week | `/admin/schedule/overview`, and `week`, `day` or `month` showing that week or one of the two on each side (rest and pay weeks run across); its `history` and `print`; `/admin/home`, `/admin/employees` (`schedule_problems`); the staff schedule and attendance for it |
+| `schedule_setup` | Special hours, staffing needs, availability, or time off | `/admin/home`; the staff schedule; `/admin/schedule/...`; those setup screens |
+| `templates` | Schedule templates | `/admin/schedule/templates` |
 | `holidays` | Who gets holiday pay | Holiday pay; payroll |
 | `cash:<date>` | A cash sheet of that business date | `/cash/days/{date}`, the open sheets of that day, its `/summary`, and `/cash/history` |
 | `cash_settings` | Cash settings, or a new name for the suggestions | `/cash/settings`; `/reference` and `/time` (the cutoff); `/cash/days/{date}`; `names` on an open sheet |
@@ -521,7 +522,8 @@ list in `view`. It changes no shift; those are fixed on the
 
 These need a device with `admin` and someone signed in. Each method and path,
 who may use it and what it needs, is in [ENDPOINTS.md](ENDPOINTS.md). Home,
-employees, recorded shifts, the CSV import and settings are built.
+employees, recorded shifts, the CSV import, settings, the schedule and its
+templates are built.
 
 ```sh
 curl --cacert ca.pem -H "$K" -b jar https://main-pc.local:8765/api/v1/admin/employees
@@ -618,6 +620,118 @@ restarting its program loses them: `import_expired` means upload the file again.
   sent. A new admin password signs the admin out on every other device, and any
   change to the manager password signs every manager out. These take no
   `Idempotency-Key`.
+
+### The schedule
+
+A week has a **draft**, which these endpoints change, and a **published** copy,
+which the kiosk shows. Nothing reaches the kiosk until someone publishes.
+
+```sh
+curl --cacert ca.pem -H "$K" -b jar \
+     "https://main-pc.local:8765/api/v1/admin/schedule/week?week=2026-11-10"
+# {"week_start": "2026-11-08", "version": "5d0e...", "status": "draft", "shifts": [...], ...}
+curl --cacert ca.pem -H "$K" -b jar -X PATCH -H 'Content-Type: application/json' \
+     -d '{"week_key": "2026-11-08", "version": "a41c...", "note": "League night"}' \
+     https://main-pc.local:8765/api/v1/admin/schedule/shifts/77b0...
+# {"result": {"shift_ids": ["77b0..."], "week_key": "2026-11-08", "shift": {...}},
+#  "message": "Shift updated", "view": {...}, "weeks": [{"week_start": "2026-11-08", "version": "e6f2..."}]}
+```
+
+**Reading**
+
+- `overview`, `week`, `day` and `month` are the web's four screens. A month is
+  every week with a day in it; its `month_hours`, `month_open` and `month_cost`
+  count the month's own days only.
+- Every shift is in `shifts`, once. `rows` (the people) and `open_shift_ids` name
+  them by `id`.
+- `blocking` on a shift stops the week being published. `warnings` are worth a
+  look, and `notes` only inform. `issues` has the week's, in one list.
+- `coverage` and `needed` have a number for each hour from `window_start` to
+  `window_end`. A day's own screen has an hour more on each side than the same
+  day in the week.
+- `candidates` says who can work a shift, best first. Anyone with `blockers` can
+  still be given it, but the week can't be published like that.
+- `quick-shifts` is what fills in a new shift in one tap: the standard shifts
+  still missing that day, and the person's recent ones.
+
+**Versions**
+
+- **Changing a shift** (`PATCH`) takes the shift's own `version`, so two people can
+  edit different shifts of a week.
+- **Everything else** takes the week's `version`: in the body, and for a delete in
+  `If-Match`. On a `version_conflict`, `details.current` is the week now.
+- **`move-to` and `swap`** take `versions`, `{"<week_start>": "<version>"}`: the
+  week the shift is in, and for `move-to` also the one it goes to. One that's
+  missing is 428 with `details.weeks`. Load that week first.
+- **Adding, pasting, and applying a template** take none. What's there already
+  stays, unless `mode` says to replace it. A paste takes the shifts as they are
+  now, and with `"mode": "cut"` takes the originals out.
+
+**Answers**
+
+- Every change answers `{result, message, view, weeks}`. `view` is the week it was
+  done on, just as `GET week` gives it. `weeks` are all the weeks it changed, with
+  their new versions.
+- For one shift, `result` has `shift_ids` (every shift added, changed or deleted),
+  the `shift` as it is now, and its `week_key`, which changes when it moves to
+  another week.
+- Bulk actions, auto-fill, copying and pasting do what they can, and count the
+  rest in `result`. `message` says it in words. Nothing to do is a 200 too, with
+  an empty `weeks`; but a copy into chosen weeks or days, or a paste, that adds
+  nothing is 400.
+
+**Shifts**
+
+- **Add** takes `dates`, up to 7, with `start_time` and `end_time` as `HH:MM`. An end
+  at or before the start is the next morning. `repeat_until` repeats each of them
+  every week up to that day, for up to 53 weeks. Leave out `break_minutes` for the
+  usual break, and `employee_id` for an open shift.
+- **Change** takes date-times, and only the fields sent. `"scope": "following"`
+  changes the later ones of a weekly repeat too: new times move them all by as
+  much. What isn't sent stays as it is on each, so send only what was changed, or
+  the others get this one's person and note as well. If one of them can't be
+  changed, none are, and the message names its date.
+- New times without `break_start` move the break along. If it no longer fits, its
+  time is cleared.
+- `move` is for dragging on the timeline, and `move-to` for dragging to another day
+  or person. Overlaps are allowed in a draft: they come back as `blocking`.
+- Times are kept as they're sent. Round to 15 minutes in the app.
+
+**The week**
+
+- **Publish** is refused (400) while `blocking_count` isn't 0. **Unpublish** hides the
+  week from the kiosk and keeps the draft.
+- **Auto-fill** gives the open shifts to people who can work them, and says why for
+  each one it left. `autofill_left` is how many shifts its own undo would open
+  again.
+- `mode` for a week that already has shifts: `skip` leaves it alone, `add` adds to
+  it, and `replace` takes its draft shifts out first. Copying a day has the same,
+  but adds unless told otherwise.
+
+### Undo and Redo
+
+Every change to a draft can be undone, for the last 30 on a week, whoever made it
+and on whichever device. Publishing can't be; unpublish instead.
+
+- `week`, `day`, `month` and every answer have `undo` and `redo`: null, or what the
+  button would do now. Show `label`, with `whose` after it. When `ok` is false,
+  turn the button off and show `why`.
+- `POST /admin/schedule/undo` with `{"weeks": [...], "entry_id": "..."}`: the weeks on
+  the screen, and the `id` it came with. If that isn't the newest change any more,
+  it's 409 `undo_unavailable`, and nothing is undone. Load the screen again.
+- One Undo takes back the whole action, in every week it changed.
+
+### Week templates
+
+- A template is a week without dates. `day` is 0 to 6 from the week's first day, and
+  `break_after_minutes` is how long after the start the break begins.
+- `POST /admin/schedule/templates` saves a week as one. `PATCH` changes its `name`, its
+  `shifts` (replaced whole), or both. Someone who has left can stay on the shifts
+  they're on already.
+- `apply` lays it onto `count` weeks from `week_start`, or every second, third or
+  fourth week with `every`. `apply-rotation` takes turns: A, B, A, B.
+- With `keep_employees` false, every shift is made open. Otherwise, people who can't
+  work one leave it open, and `opened` counts those.
 
 ## Cash
 
@@ -899,3 +1013,29 @@ In step 4 (the admin screens):
 32. **A year before 1900 or after 2199 is refused** for the hire date, last day and
     date of birth, for the web too. One like 9999 used to be saved, and then the
     home and Employees pages couldn't load.
+
+In step 5 (the schedule):
+
+33. **Undo and Redo instead of "restore the previous draft",** which the web has no
+    more. The contract's test is one of undoing a series edit.
+34. **What the web has gained since the contract is there too:** pasting, copying a
+    day, copying a week into chosen weeks, and quick fill.
+35. **A change to a shift and its later repeats changes only the fields sent,** each
+    keeping the rest of its own. The web's form sends every field, so there they
+    all become the same.
+36. **A move to another week needs that week's version as well.** So the app has to
+    have loaded it.
+37. **Adding, pasting and applying a template need no version.** They don't change
+    what's there, unless the person chose to replace it or cut it. Undo takes any
+    of them back.
+38. **Some values the web brings into range are refused:** how many weeks, a note
+    over 80 characters, a template's name over 60, a break with a time and no
+    minutes, and a repeat of over 53 weeks.
+39. **The `schedule:<week>` area also covers what Undo offers** on a week, which can
+    change when the week itself doesn't.
+40. **An open hour, a need and a print row have more in them** than the contract
+    lists: where the hours come from, who fills a need, and the day's open shifts.
+41. **Auto-fill doesn't tell a manager that someone's pay is why** they weren't given a
+    shift: it says to ask the admin. The web is the same now.
+42. **The web's template editor stopped with an error** on a shift that wasn't one.
+    It's refused now.

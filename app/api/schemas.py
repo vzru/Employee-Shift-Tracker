@@ -5,6 +5,7 @@ Types the API's request and response models share.
 uses, the main PC's own wall time (naive, with ``fold`` in the repeated
 hour). On the wire it always carries a UTC offset, and never a fraction of a
 second. A value sent without an offset is refused (offset_required).
+``ClockTime`` is a time of day on its own, and ``Month`` a month.
 """
 
 from __future__ import annotations
@@ -44,6 +45,34 @@ LocalTime = Annotated[
     WithJsonSchema({"type": "string", "format": "date-time",
                     "examples": ["2026-12-25T15:00:00-05:00"]}),
 ]
+
+
+def _read_clock(value: Any) -> str:
+    if isinstance(value, str) and re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", value):
+        return value
+    raise PydanticCustomError("clock_time", "Send a time like 09:30 or 16:00.")
+
+
+# A time of day without a date, as the app's own forms have it.
+ClockTime = Annotated[str, PlainValidator(_read_clock),
+                      WithJsonSchema({"type": "string", "pattern": r"^([01]\d|2[0-3]):[0-5]\d$",
+                                      "examples": ["16:00"]})]
+
+
+def _read_month(value: Any) -> date:
+    if isinstance(value, date):
+        return value
+    match = re.fullmatch(r"(2[01][0-9][0-9])-(0[1-9]|1[0-2])", value) if isinstance(value, str) else None
+    if match is None:
+        raise PydanticCustomError("month", "Send a month like 2026-12.")
+    return date(int(match[1]), int(match[2]), 1)
+
+
+# A month, as its first day.
+Month = Annotated[date, PlainValidator(_read_month),
+                  PlainSerializer(lambda d: f"{d:%Y-%m}", return_type=str, when_used="json"),
+                  WithJsonSchema({"type": "string", "pattern": r"^2[01]\d\d-(0[1-9]|1[0-2])$",
+                                  "examples": ["2026-12"]})]
 
 
 # A date asked for (``?week=``): one whose week can be worked out.

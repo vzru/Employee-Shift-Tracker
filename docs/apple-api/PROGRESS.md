@@ -10,33 +10,27 @@ has its Cash screens). The spec is
 | 2 | The kiosk: board, staff schedule, punches, batch, undo, review list, sweep lock and timer | **Done** (2026-12-26) |
 | 3 | The change feed and Bonjour | **Done** (2026-12-26). The app can test the kiosk now |
 | 4 | [ENDPOINTS.md](ENDPOINTS.md); employees, shifts, CSV import, settings, home | **Done** (2027-01-01) |
-| 5 | Schedule editing and templates | Next. Questions 1 and 2 first |
+| 5 | Schedule editing and templates | **Done** (2027-01-01) |
+| | "Take a break" on the kiosk (question 3) | Next |
 | 6 | Schedule setup and attendance | |
 | 7 | Payroll and holiday pay | |
 | 8 | Cash | **Done** (2026-12-31), before steps 4 to 7, from the app developer's longer spec |
 | 9 | Final docs, README section, Windows build | |
 
-## Open questions for the user
+## Answered by the user
 
-1. **Undo and Redo (step 5).** The contract asks for "restore the previous
-   draft" and names `schedule.snapshot`. Both were replaced on 2026-12-22 by
-   Undo and Redo (`app/schedule_undo.py`), which cover every schedule change.
-   Suggested: the API gets undo and redo instead, and the contract's test
-   becomes "a series edit through the API can be undone with Undo".
-2. **Newer schedule tools (step 5).** Also added since the contract was
-   written, so not named in its section 6: paste, copy a day, copy a week into
-   chosen weeks (month view), and quick fill. Section 6 says every web feature
-   needs an equivalent. Suggested: cover them. (`ENDPOINTS.md` has them as
-   *Proposed*.)
-3. **Breaks on the kiosk.** Since 2026-12-28 the web kiosk has "Take a break"
-   (`app/breaks.py`, `POST /break`, `Shift.breaks`), which the contract doesn't
-   have: the app can't start a break, and its shapes don't show one. Payroll
-   figures from the API do take breaks off. Suggested: `breaks` on the board's
-   shifts and endpoints to add, change and remove one.
+On 2027-01-01, all yes:
 
-Salaried employees (`Employee.fixed_hours`), once question 4, are built in step 4:
-section 6 asks for everything the web admin can do, and managers may use them on
-the web too.
+1. **Undo and Redo** in place of the contract's "restore the previous draft".
+   Built in step 5.
+2. **The newer schedule tools**: pasting, copying a day, copying a week into
+   chosen weeks, and quick fill. Built in step 5.
+3. **"Take a break" in the app's kiosk.** Since 2026-12-28 the web kiosk has it
+   (`app/breaks.py`, `POST /break`, `Shift.breaks`), and the contract doesn't.
+   Not built yet: it needs `breaks` on the board's shifts, and endpoints to add,
+   change and remove one.
+
+Nothing is open now.
 
 ## What step 1 left ready
 
@@ -74,15 +68,13 @@ the web too.
   needs a line there or in `NO_AREAS` in `tests/test_api_changes.py`, which
   fails until it has one. Anything that writes or removes a data file without
   `write_json` calls `changes.saved(file)` itself.
-- `app/api/changes.py` is the endpoint. `schedule_undo.json` bumps nothing: it's
-  saved after the week's `schedule.json`, so if step 5 shows whether there's
-  something to undo, it needs an area of its own (ask the user: the contract's
-  table has none).
+- `app/api/changes.py` is the endpoint. `schedule_undo.json` is in no area itself:
+  `app/schedule_undo.py` calls `changes.undo_changed(weeks)` (since step 5).
 - `app/bonjour.py` announces the service, started beside the timer. Tests never
   send anything: they replace `AsyncZeroconf`.
 - Tests: `running()` in `tests/test_api_changes.py` serves the app on a real
   port, through `main._serve`.
-- The README's area table names screens from steps 4 to 8 in words. Put in their
+- The README's area table names screens from steps 6 and 7 in words. Put in their
   paths as they're built.
 
 ## What step 4 left ready
@@ -104,6 +96,27 @@ the web too.
   `schedule_undo`'s `rec.changed_weeks()` the weeks an action changed.
 - The full pay walk is in `tests/test_api_admin_home.py::TestPay`. It finds new
   GETs by itself; add changes and their 409s to `test_changes_and_conflicts`.
+
+## What step 5 left ready
+
+- `app/schedule_actions.py` has every change to a schedule, with its rules, its
+  Undo entry and its audit line, and `app/schedule_pages.py` what each screen
+  shows. The web's routes and `app/api/schedule.py` only translate. An action
+  gives a `Done`: what to say, and the weeks it changed.
+- `checks.Gone` is a refusal for something that isn't there. `with rules():` makes
+  it a 404.
+- `app/api/schedule_schemas.py` has the shapes, and `changed(done, week, role)`, the
+  answer to any change. Step 6's setup screens don't need it, but fixing a shift
+  from Attendance might.
+- Step 6's web routes are `app/routes/schedule_setup.py` and
+  `app/routes/attendance.py`. Their rules are still in the routes: share them the
+  same way.
+- Tests: the fixtures `setup`, `manager`, `admin` and `web`, and the helpers `done`,
+  `post`, `version` and `drafts`, in `tests/test_api_schedule.py`.
+- A model's class name is its name in `openapi.json`. Two alike rename both, old
+  one included, so a test checks for that.
+- Left alone: the web's schedule pages show an error for an address with a year
+  like 0001 or 9999. Nothing links to one, and nothing is saved.
 
 ## What step 8 left ready
 

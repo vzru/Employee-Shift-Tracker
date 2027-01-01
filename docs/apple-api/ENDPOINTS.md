@@ -11,13 +11,11 @@ endpoints exist.
 - **A step that isn't built yet** is a plan: paths and field names here are what
   will be built, unless building it shows a reason to change one. Changes are
   listed at the [end](#changes).
-- **Proposed** marks what the contract doesn't name. Don't build screens on
-  those before the step is done.
 
 | Step | | |
 |---|---|---|
 | 4 | [Home](#home), [employees](#employees), [recorded shifts](#recorded-shifts), [CSV import](#csv-import), [settings](#settings) | Built |
-| 5 | [The schedule](#the-schedule), [templates](#templates) | Planned |
+| 5 | [The schedule](#the-schedule), [templates](#templates) | Built |
 | 6 | [Staffing needs](#staffing-needs), [open hours](#open-hours), [availability and time off](#availability-and-time-off), [attendance](#attendance) | Planned |
 | 7 | [Payroll](#payroll), [holiday pay](#holiday-pay) | Planned |
 
@@ -129,7 +127,7 @@ Reading:
 | GET | `/schedule/day?date=` | Staff | | A day's timeline, in the week's day shape |
 | GET | `/schedule/month?month=` | Staff | | A month (`YYYY-MM`) as its weeks |
 | GET | `/schedule/candidates` | Staff | | Who can work a shift, best first: `?department=&role_title=&date=&start_time=&end_time=&break_minutes=&shift_id=` |
-| GET | `/schedule/quick-shifts` | Staff | | *Proposed.* The shift dialog's quick fill: `?date=&employee_id=&shift_id=` |
+| GET | `/schedule/quick-shifts` | Staff | | The shift dialog's quick fill: `?date=&employee_id=&shift_id=` |
 | GET | `/schedule/weeks/{week_start}/history` | Staff | | The published versions, and what changed between them |
 | GET | `/schedule/weeks/{week_start}/print?version=` | Staff | | What the printed week shows: `published` or `draft` |
 
@@ -138,14 +136,15 @@ Shifts:
 | | Path | Who | Needs | What |
 |---|---|---|---|---|
 | POST | `/schedule/shifts` | Staff | key | Add one, on up to 7 `dates`, and repeating weekly until `repeat_until`. Without `break_minutes` it gets the usual break |
-| PATCH | `/schedule/shifts/{id}` | Staff | version | `{week_key, scope: "one" or "following", ...}`: the shift's own version |
+| PATCH | `/schedule/shifts/{id}` | Staff | version | `{week_key, scope: "one" or "following", ...}` and the fields that change: the shift's own version |
 | DELETE | `/schedule/shifts/{id}?week_key=&scope=` | Staff | If-Match | The week's version |
 | POST | `/schedule/shifts/{id}/move` | Staff | week version | `{week_key, start, end}`: new times, as when dragged on the timeline |
 | POST | `/schedule/shifts/{id}/move-to` | Staff | `versions`, key | `{week_key, date, employee_id, duplicate}`: another day or person. `employee_id: null` makes it open |
 | POST | `/schedule/shifts/swap` | Staff | `versions` | `{week_key, shift_ids: [a, b]}`: swap the people on them |
 | POST | `/schedule/weeks/{week_start}/bulk` | Staff | week version, key | `{shift_ids, action: "open", "assign", "delete", "move" or "copy", employee_id, days}` |
 
-`versions` is `{"<week_start>": "<version>"}`, for every week the action reads.
+`versions` is `{"<week_start>": "<version>"}`, for the week the shift is in and the
+one it goes to.
 
 The week:
 
@@ -158,11 +157,11 @@ The week:
 | POST | `/schedule/weeks/{week_start}/plan-breaks` | Staff | week version | `{date, keep_planned}` |
 | POST | `/schedule/weeks/{week_start}/fill-needs` | Staff | week version, key | `{date}`: open shifts for what staffing needs are missing |
 | POST | `/schedule/weeks/{week_start}/copy-forward` | Staff | week version, key | `{count, keep_employees, mode: "skip", "add" or "replace"}` |
-| POST | `/schedule/weeks/{week_start}/copy-to` | Staff | week version, key | *Proposed.* `{weeks, keep_employees, mode}`: into chosen weeks |
-| POST | `/schedule/days/{date}/copy-to` | Staff | week version, key | *Proposed.* `{dates, more_weeks, keep_employees, mode, department}` |
-| POST | `/schedule/paste` | Staff | `versions`, key | *Proposed.* `{items: [{week_key, shift_id}], mode: "copy" or "cut", date, assign: "keep", "open" or "employee", employee_id}` |
-| POST | `/schedule/undo` | Staff | | *Proposed.* `{weeks, entry_id}`: in place of the contract's "restore the previous draft", which the web no longer has |
-| POST | `/schedule/redo` | Staff | | *Proposed.* The same |
+| POST | `/schedule/weeks/{week_start}/copy-to` | Staff | week version, key | `{weeks, keep_employees, mode}`: into chosen weeks |
+| POST | `/schedule/days/{date}/copy-to` | Staff | week version, key | `{dates, more_weeks, keep_employees, mode, department}`: a day onto other days, and the same days of up to 12 `more_weeks` |
+| POST | `/schedule/paste` | Staff | key | `{items: [{week_key, shift_id}], mode: "copy" or "cut", date, assign: "keep", "open" or "employee", employee_id}` |
+| POST | `/schedule/undo` | Staff | | `{weeks, entry_id}`: the weeks on the screen, and the `id` in its `undo` |
+| POST | `/schedule/redo` | Staff | | The same, with its `redo` |
 
 ## Templates
 
@@ -268,3 +267,6 @@ the two itself.
 - **Step 4** was built as listed, and the endpoints for fixed weekly hours are no
   longer a proposal. How each screen works is in the
   [README](README.md#the-admin-screens).
+- **Step 5** was built as listed, with what was proposed: quick fill, copying a week
+  into chosen weeks, copying a day, pasting, Undo and Redo. One change: pasting
+  takes no `versions`.

@@ -21,6 +21,13 @@ class Invalid(ValueError):
         self.fields = fields
 
 
+class Gone(Invalid):
+    """What it's about isn't there (any more)."""
+
+    def __init__(self, message: str):
+        super().__init__({"id": message})
+
+
 @dataclass
 class Checked:
     values: Any

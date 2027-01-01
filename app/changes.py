@@ -20,7 +20,7 @@ import secrets
 import threading
 from collections import deque
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
 
 from . import paths
 
@@ -77,12 +77,25 @@ def areas_of(file: Path) -> tuple[str, ...]:
 
 def saved(file: Path) -> None:
     """Note that a data file was just written (or removed)."""
-    global _seq
     areas = areas_of(file)
     if areas:
-        with _lock:
-            _seq += 1
-            _log.append(areas)
+        _note(areas)
+
+
+def _note(areas: tuple[str, ...]) -> None:
+    global _seq
+    with _lock:
+        _seq += 1
+        _log.append(areas)
+
+
+def undo_changed(weeks: Iterable[str]) -> None:
+    """Note that what Undo or Redo offers on these schedule weeks may have
+    changed. That's saved after the weeks themselves (app/schedule_undo.py),
+    and can be offered on a week that didn't change."""
+    areas = tuple(f"schedule:{week}" for week in sorted(set(weeks)))
+    if areas:
+        _note(areas)
 
 
 def start_over() -> None:

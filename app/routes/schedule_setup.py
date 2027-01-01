@@ -20,7 +20,7 @@ from ..models import (
     StaffingMinimum, StaffingSlot, TimeOff,
 )
 from ..timeutil import now_local, to_iso, week_start_for
-from .schedule import _back, _parse_date, _recording
+from .schedule import _back, _parse_date
 
 router = APIRouter(prefix="/admin/schedule")
 
@@ -221,27 +221,6 @@ async def needs_budgets(request: Request, _: str = Depends(require_admin)):
     staffing.save(plan)
     audit.log("staffing_budgets_saved", "admin", budgets=budgets, employer_cost_percent=employer)
     return redirect("/admin/schedule/needs?ok=Budgets+saved")
-
-
-@router.post("/needs/fill")
-def needs_fill(request: Request, week: str = Form(...), day: str = Form(""),
-               return_to: str = Form("/admin/schedule"), _: str = Depends(require_staff)):
-    """Create open shifts for the unfilled places in a week's (or a day's)
-    staffing needs, to assign afterwards."""
-    settings = repo.load_settings()
-    ws = _parse_date(week)
-    if ws is None:
-        return _back(return_to, err="Invalid week.")
-    ws = week_start_for(ws, settings.overtime.week_start_weekday)
-    wp = schedule.analyze_week(ws, settings)
-    on = _parse_date(day)
-    with _recording("Added open shifts for staffing needs" + (f" on {on:%a}" if on else ""),
-                    return_to, [ws]):
-        added = schedule.fill_needs(wp, settings, on)
-    if added:
-        audit.log("schedule_needs_filled", "admin", week=ws.isoformat(), day=day or None, added=added)
-        return _back(return_to, ok=f"Added {added} open shift(s) for the unfilled needs. Assign them by clicking each one.")
-    return _back(return_to, ok="Every staffing need already has a shift.")
 
 
 # --- Open hours --------------------------------------------------------------
